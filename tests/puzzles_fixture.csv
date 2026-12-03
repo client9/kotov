@@ -1,0 +1,6 @@
+PuzzleId,FEN,Moves,Rating,RatingDeviation,Popularity,NbPlays,Themes,GameUrl,OpeningTags,DailyDate
+00008,r6k/pp2r2p/4Rp1Q/3p4/8/1N1P2R1/PqP2bPP/7K b - - 0 24,f2g3 e6e7 b2b1 b3c1 b1c1 h6c1,1819,77,95,10446,crushing hangingPiece long middlegame,https://lichess.org/game/787zsVup/black#48,,
+0000D,5rk1/1p3ppp/pq3b2/8/8/1P1Q1N2/P4PPP/3R2K1 w - - 2 27,d3d6 f8d8 d6d8 f6d8,1433,75,96,37700,advantage endgame short,https://lichess.org/game/F8M8OS71#53,,
+01zWA,8/2r5/1b5k/1P1PpRq1/4Q2p/6pP/6P1/2r2B1K w - - 6 41,f5g5 c1f1,597,80,100,160,endgame hangingPiece mate mateIn1 oneMove,https://lichess.org/game/NOitNpvw#81,,
+0HdXY,8/1p3rp1/p1p2k2/3pR1p1/3P1rP1/1P1R1PKP/1P6/8 b - - 6 37,f4d4 e5f5 f6g6 d3d4,1467,82,78,166758,crushing endgame hangingPiece intermezzo rookEndgame short,https://lichess.org/game/KhbmFoyd/black#74,,1609397834727
+0Mbjw,r1bqr1k1/pppn1pbp/5np1/8/1PP1p3/2N3P1/PB1NPPBP/R2Q1RK1 w - - 1 13,c3e4 f6e4 b2g7 e4d2 d1d2 g8g7,1439,79,91,24510,advantage hangingPiece long opening,https://lichess.org/game/eO60NKqv#25,Indian_Defense Indian_Defense_Kings_Indian_Variation,

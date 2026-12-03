@@ -1,0 +1,5 @@
+#!/bin/sh
+# UCI engine launcher for chess GUIs and lichess-bot (they need one executable).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+PY="${HC_PYTHON:-$DIR/.venv/bin/python}"
+exec "$PY" "$DIR/uci.py" "$@"

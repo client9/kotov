@@ -1,0 +1,273 @@
+"""
+Fit positional weights to Stockfish evaluations, keeping every choice explainable.
+
+Data: the Lichess evaluation database (FEN -> Stockfish cp, White's view).
+    make evals   (streams the first 200k positions into data/evals/)
+
+Rules, in order:
+1. Quiet positions only: side to move not in check and has no capture that wins
+   material by SEE; |cp| <= 1000; mate scores skipped. Otherwise the target
+   mostly measures tactics, which the search handles.
+2. Model: our_cp = material + sum over terms of k_t * textbook_cp_t.
+   Each term keeps its textbook middlegame/endgame *shape*; the data only sets
+   its *size* k_t ("passed pawns are worth 1.4x the textbook value").
+   Material stays at our piece values (P=100 ...); one scale `a` converts our
+   centipawns to Stockfish's: stockfish_cp ~ a * our_cp.
+3. Fit in win-probability space (Texel tuning): minimise the squared error
+   between win%(a * our_cp) and win%(stockfish_cp), using Lichess's win% curve,
+   which the engine also uses. A 100 cp error matters less when one side is
+   already +800, and the engine's decisions are made in win%.
+4. Sign rule: k_t >= 0, so each term keeps the direction chess principle gives
+   it (enforced by projected gradient descent). An explanation must never cite
+   a reason backwards. Terms that end at k_t = 0 are reported as dropped.
+5. Use the fitted weights only if they beat both the textbook weights (all
+   k_t = 1) and the weights currently in fitted_weights.json ("previous") on
+   held-out positions (every 5th), measured by the rule-3 error. The error is
+   also reported on held-out positions with a named pawn structure, where the
+   structure-specific terms can matter.
+
+History (kept because it explains the rules): a first version fitted separate
+middlegame and endgame weights by least squares in cp: 40 free numbers, many
+implausible, and it lost to the textbook weights on held-out data. A second
+version fitted one multiplier per term by least squares in cp; it still lost
+(MAE 107.1 vs 104.7), because squared cp error is dominated by lopsided
+positions. Fitting in win% (rule 3) is what the engine needs.
+
+Writes fitted_weights.json, which positional.py loads when "use" is true.
+
+Usage:
+    python fit_weights.py data/evals/evals_sample.jsonl [--limit 200000] [--jobs 10]
+"""
+
+import argparse
+import json
+from multiprocessing import Pool
+
+import chess
+import numpy as np
+
+from features import VALUES, see
+from positional import MAX_PHASE, TERMS, TEXTBOOK_WEIGHTS, game_phase, term_values
+
+OUT = "fitted_weights.json"
+WIN_K = 0.00368208          # Lichess's win% curve, same constant as search.win_probability
+
+
+def _quiet(board):
+    if board.is_check():
+        return False
+    for mv in board.legal_moves:
+        if board.is_capture(mv) and see(board, mv) > 0:
+            return False
+    return True
+
+
+def _has_structure(board):
+    from structures import classify
+    return bool(classify(board))
+
+
+MAX_CP = 1000   # positions Stockfish rates beyond this are left out (--max-cp)
+MATE_CP = 3000  # --mates: a forced mate counts as this (win% 99.998)
+
+
+def _row(line, max_cp=None, mate_max_phase=None):
+    max_cp = MAX_CP if max_cp is None else max_cp
+    d = json.loads(line)
+    ev = max(d["evals"], key=lambda e: e.get("depth", 0))
+    pv = ev["pvs"][0]
+    board = chess.Board(d["fen"] + " 0 1")
+    if "cp" in pv:
+        if abs(pv["cp"]) > max_cp:
+            return None
+        cp = pv["cp"]
+    elif mate_max_phase is not None and pv.get("mate") and game_phase(board) <= mate_max_phase:
+        cp = MATE_CP if pv["mate"] > 0 else -MATE_CP
+    else:
+        return None
+    if not _quiet(board):
+        return None
+    phase = game_phase(board) / MAX_PHASE
+    mat = sum((VALUES[p.piece_type] if p.color else -VALUES[p.piece_type])
+              for p in board.piece_map().values() if p.piece_type != chess.KING)
+    v, _, _ = term_values(board, chess.WHITE)
+    x = [mat]
+    for t in TERMS:
+        _, mg, eg = TEXTBOOK_WEIGHTS[t]
+        x.append(v[t] * (mg * phase + eg * (1 - phase)))   # textbook cp for this term
+    return x, cp, _has_structure(board), game_phase(board)
+
+
+def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None):
+    with open(path) as f:
+        lines = [l for _, l in zip(range(limit), f)]
+    with Pool(jobs) as pool:
+        rows = [r for r in pool.starmap(_row, ((l, max_cp, mate_max_phase) for l in lines), chunksize=500) if r]
+    X = np.array([r[0] for r in rows], dtype=float)
+    y = np.array([r[1] for r in rows], dtype=float)
+    structured = np.array([r[2] for r in rows], dtype=bool)
+    phase = np.array([r[3] for r in rows], dtype=int)
+    return X, y, structured, phase, len(lines)
+
+
+def win(cp):
+    return 50 + 50 * (2 / (1 + np.exp(-WIN_K * cp)) - 1)
+
+
+def our_cp(X, k):
+    return X @ np.concatenate([[1.0], k])
+
+
+def win_error(X, y, k, a):
+    """Mean squared error in win-% points."""
+    return float(np.mean((win(a * our_cp(X, k)) - win(y)) ** 2))
+
+
+def fit_scale(X, y, k, grid=np.linspace(0.3, 2.0, 171)):
+    """Best scale `a` for fixed multipliers (grid search; one number, so this is cheap)."""
+    return float(min(grid, key=lambda a: win_error(X, y, k, a)))
+
+
+def fit(X, y, steps=3000, lr=0.02, k0=None, free=None):
+    """Projected Adam on (log a, k >= 0) minimising win-% squared error.
+
+    k0 / free: start from multipliers k0 and update only the terms where free is True
+    (--only: add terms without rescaling the others).
+    """
+    n_terms = X.shape[1] - 1
+    k = np.ones(n_terms) if k0 is None else np.array(k0, dtype=float)
+    free = np.ones(n_terms, dtype=bool) if free is None else np.asarray(free)
+    la = np.log(fit_scale(X, y, k))
+    params = np.concatenate([[la], k])
+    m = np.zeros_like(params)
+    v = np.zeros_like(params)
+    target = win(y)
+    for step in range(1, steps + 1):
+        a, k = np.exp(params[0]), params[1:]
+        z = our_cp(X, k)
+        p = win(a * z)
+        # d win / d cp = 100 * WIN_K * s * (1 - s), s = sigmoid(WIN_K * cp)
+        s = 1 / (1 + np.exp(-WIN_K * a * z))
+        dwin = 100 * WIN_K * s * (1 - s)
+        r = 2 * (p - target) * dwin / len(y)
+        g_la = float(r @ (a * z))
+        g_k = a * (X[:, 1:].T @ r) * free
+        g = np.concatenate([[g_la], g_k])
+        m = 0.9 * m + 0.1 * g
+        v = 0.999 * v + 0.001 * g * g
+        mh, vh = m / (1 - 0.9 ** step), v / (1 - 0.999 ** step)
+        params -= lr * mh / (np.sqrt(vh) + 1e-12)
+        params[1:] = np.maximum(params[1:], 0.0)       # rule 4: k >= 0
+    return params[1:], float(np.exp(params[0]))
+
+
+def weights_for(k):
+    return {t: (TEXTBOOK_WEIGHTS[t][0], round(k[i] * TEXTBOOK_WEIGHTS[t][1], 1),
+                round(k[i] * TEXTBOOK_WEIGHTS[t][2], 1)) for i, t in enumerate(TERMS)}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("path")
+    ap.add_argument("--limit", type=int, default=200_000)
+    ap.add_argument("--jobs", type=int, default=10)
+    ap.add_argument("--only", nargs="+", metavar="TERM",
+                    help="fit only these terms; the others keep their multipliers from "
+                         "the existing fitted_weights.json")
+    ap.add_argument("--max-cp", type=int, default=MAX_CP,
+                    help="leave out positions Stockfish rates beyond this (default %(default)s; "
+                         "decided endgames, such as an unstoppable passer, are often beyond it)")
+    ap.add_argument("--mates", action="store_true",
+                    help="with --max-phase: also use mate-scored positions with phase <= N "
+                         "(as win%% 100/0); decided endgames are mostly mate-scored")
+    ap.add_argument("--max-phase", type=int, metavar="N",
+                    help="fit (with --only) on positions with game phase <= N only, e.g. 4 = "
+                         "at most a rook each; the scale is still fitted on all positions, and "
+                         "rule 5 is checked on both the subset and all positions")
+    args = ap.parse_args(argv)
+    if args.max_phase is not None and not args.only:
+        raise SystemExit("--max-phase needs --only (the other terms must keep their all-position fit)")
+
+    if args.mates and args.max_phase is None:
+        raise SystemExit("--mates needs --max-phase")
+    X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
+                                           args.max_phase if args.mates else None)
+    test = np.arange(len(y)) % 5 == 0
+    Xtr, ytr, Xte, yte = X[~test], y[~test], X[test], y[test]
+    ste = structured[test]
+    sub = phase <= args.max_phase if args.max_phase is not None else np.ones(len(y), dtype=bool)
+    sub_tr, sub_te = sub[~test], sub[test]
+    print(f"Read {n_read} positions; {len(y)} quiet ({len(y) / n_read:.0%}); "
+          f"train {len(ytr)}, held out {len(yte)} ({int(ste.sum())} with a named structure).\n")
+
+    try:
+        with open(OUT) as f:
+            prev = json.load(f)["multipliers"]
+    except (OSError, KeyError):
+        prev = None
+    if args.only:
+        unknown = set(args.only) - set(TERMS)
+        if unknown or prev is None:
+            raise SystemExit(f"--only needs known terms and an existing fit ({sorted(unknown)})")
+        k0 = [prev.get(t, 1.0) if t not in args.only else 1.0 for t in TERMS]
+        k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=[t in args.only for t in TERMS])
+    else:
+        k_fit, _ = fit(Xtr, ytr)
+    models = {"material only": np.zeros(len(TERMS)), "textbook": np.ones(len(TERMS)), "fitted": k_fit}
+    if prev is not None:
+        models["previous"] = np.array([prev.get(t, 0.0) for t in TERMS])   # new terms: 0
+    scores = {}
+    # The scale converts our cp to Stockfish's for win%; fit it on cp-scored positions only
+    # (with --mates the mate-scored ones would shift it and the win% labels with it).
+    cp_tr = np.abs(ytr) < MATE_CP
+    for name, k in models.items():
+        a = fit_scale(Xtr[cp_tr], ytr[cp_tr], k)
+        pred = a * our_cp(Xte, k)
+        scores[name] = {"win_rmse": float(np.sqrt(win_error(Xte, yte, k, a))),
+                        "win_rmse_structured": float(np.sqrt(win_error(Xte[ste], yte[ste], k, a))),
+                        "cp_mae": float(np.mean(np.abs(pred - yte))), "scale": a}
+        if args.max_phase is not None:
+            scores[name]["win_rmse_subset"] = float(np.sqrt(win_error(Xte[sub_te], yte[sub_te], k, a)))
+
+    fitted = weights_for(k_fit)
+    print(f"  {'term':<24} {'textbook mg/eg':>14}  {'k':>5}  {'fitted mg/eg':>14}")
+    for i, t in enumerate(TERMS):
+        tb, ft = TEXTBOOK_WEIGHTS[t], fitted[t]
+        mark = "  dropped (k = 0)" if k_fit[i] == 0 else ""
+        print(f"  {t:<24} {tb[1]:>6} {tb[2]:>6}  {k_fit[i]:5.2f}  {ft[1]:>6} {ft[2]:>6}{mark}")
+    print("\nHeld-out error (each model gets its best scale a):")
+    sub_head = f" {f'(phase<={args.max_phase})':>12}" if args.max_phase is not None else ""
+    print(f"  {'model':<14} {'win% RMSE':>9} {'(structured)':>12}{sub_head} {'cp MAE':>7} {'scale':>6}")
+    for name, sc in scores.items():
+        sub_col = f" {sc['win_rmse_subset']:12.3f}" if args.max_phase is not None else ""
+        print(f"  {name:<14} {sc['win_rmse']:9.3f} {sc['win_rmse_structured']:12.3f}{sub_col} "
+              f"{sc['cp_mae']:7.1f} {sc['scale']:6.2f}")
+    if args.max_phase is not None:
+        print(f"  (fitted on {int(sub_tr.sum())} positions with phase <= {args.max_phase}; "
+              f"{int(sub_te.sum())} held out)")
+
+    rivals = [n for n in ("textbook", "previous") if n in scores]
+    if args.max_phase is None:
+        use = all(scores["fitted"]["win_rmse"] < scores[n]["win_rmse"] for n in rivals)
+        rule = f"must beat {' and '.join(rivals)} on held-out win% error"
+    else:
+        f, prev_sc = scores["fitted"], scores.get("previous")
+        use = (all(f["win_rmse_subset"] < scores[n]["win_rmse_subset"] for n in rivals)
+               and (prev_sc is None or f["win_rmse"] <= prev_sc["win_rmse"]))
+        rule = (f"must beat {' and '.join(rivals)} on held-out positions with phase <= "
+                f"{args.max_phase}, and not be worse than previous on all positions")
+    print(f"\nDecision: {'use the new fit' if use else 'keep the existing weights'} (rule 5: {rule}).")
+    if not use:
+        print("Not writing fitted_weights.json.")
+        return
+    with open(OUT, "w") as f:
+        json.dump({"use": use,
+                   "weights": {t: list(fitted[t]) for t in TERMS},
+                   "multipliers": {t: round(float(k_fit[i]), 3) for i, t in enumerate(TERMS)},
+                   "dropped": [t for i, t in enumerate(TERMS) if k_fit[i] == 0],
+                   "heldout": scores, "quiet_positions": int(len(y))}, f, indent=1)
+    print(f"Wrote {OUT}.")
+
+
+if __name__ == "__main__":
+    main()
