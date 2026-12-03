@@ -3,6 +3,7 @@
 PY ?= .venv/bin/python
 
 env:
+        brew install stockfish
 	python3 -m venv .venv
 	.venv/bin/pip install --upgrade pip
 	.venv/bin/pip install chess pytest numpy
