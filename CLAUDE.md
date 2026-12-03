@@ -40,7 +40,7 @@ Planned output for any position:
 - Data in git (not reproducible, or needed by the engine and tests): `data/positions/` (the game-position benchmark sets), `data/puzzles_bench.csv` (the benchmark puzzles, first 5,000 of the sample, frozen: Lichess regenerates its puzzle file monthly), `data/book/book.json`, `data/openings/`. Downloaded and git-ignored, rebuilt by make: `make puzzles` (full 300k sample, for theme searches), `make evals` (Stockfish evaluations for fitting), `make broadcast` / `make broadcast-feb` (master test games, January / February 2024), `make games`, `make openings`, `make book` (12 months of master games → `data/book/book.json`). `data/cache/` (results, generator and Stockfish caches) and `data/played/` (our games) are git-ignored; `data/cache/stockfish.sqlite` saves hours of Stockfish time, worth a backup.
 - **Play:** `make play` (us vs Stockfish 1320), `make bench-play` (the phase 2 sweep: 20 games per level vs Stockfish 1320/1600/2000, ~35 min), or `python play.py --white human --black us`; `--depth`, `--book-choice weighted`, `--moves "e4 c5"`, `--fen`. A GUI loads `./human-chess-uci` as the engine. Read a game: `python export.py data/played/<game>.pgn` writes `<game>.html`. Diagnose a run's blunders: `make blunder-report RUN=data/played/<run>` writes `<run>/blunders/index.html`.
 - **Tests:** `make test` (~25 s, skips tests marked `slow`), `make test-all` (~1 min).
-- **Benchmarks** (details and all results: `docs/experiments.md`):
+- **Benchmarks** (how changes are tested, current understanding and an index of everything tried: `docs/experiments.md`; full details of earlier experiments: `docs/experiments-archive.md`):
   - Puzzles, the primary benchmark: `make bench-dev` (first 500; `COMPARE=1` compares with the last run), `make bench-search` (first 2,000), `make bench-heldout` (2,001–4,000, see the rule below). `bench_search.py --save/--compare` gives the paired comparison: puzzles newly solved / lost and the sign test z.
   - Master games (January 2024 broadcasts, classical, ≥ 2400): `make bench-masters` (does our move match the master's?) and `make bench-stockfish` (Stockfish 19 judges our move, the master's and a random one; needs `stockfish` on PATH). `--plies 0-23` = opening slice (moves 1–12; default moves 9–40); `--no-book` turns the book off.
   - **Game positions** (`make bench-positions`, ~10 min; `bench_positions.py`): 1,000 fixed positions where our engine moved in its games against Stockfish (out of book, from six sweeps; `data/positions/game_positions.json`), re-searched and judged by Stockfish, paired with `--compare` (sign test on positions whose loss changed by > 2 win%). Deterministic, unlike sweeps: the unchanged engine replayed a 60-game sweep 27.5 / 60 after 31.5, so sweeps are a rating check, not a keep test. Baseline (commit 06a944a): mean loss 3.61 (middlegame 4.78), 98 moves losing 10+, 26 losing 30+. A second, disjoint set (`game_positions_b.json`, `--positions`) confirms a change: baseline 3.55, 104 / 16. `--set NAME=VALUE` switches a search.py constant for an A/B run.
@@ -80,6 +80,8 @@ Run any module on a position: `python <module>.py "<FEN>"` (`openings.py` / `boo
 
 ## Current results
 
+**These results and the weaknesses below were measured on the old depth-3 tree** (the opponent got one quiet move per line, we got two). They are being replaced by the symmetric tree (`docs/plan-symmetric-search.md`); until step 5 of that plan is done, treat conclusions about the evaluation and depth as unconfirmed.
+
 | benchmark | result |
 |---|---|
 | Puzzles, first 2,000 (top-1 / top-3 / top-5) | 86.1% / 93.3% / 95.8% (from 51% top-1 for the candidate order alone) |
@@ -88,17 +90,17 @@ Run any module on a position: `python <module>.py "<FEN>"` (`openings.py` / `boo
 | Master games moves 9–40: master's move in our top-1 / top-5 | 37.3% / 67.2% |
 | Master games moves 9–40, Stockfish loss (win%): ours vs masters | mean 4.4 vs 1.2; our move loses ≥ 20 in 5.7% vs 1.0% |
 | Master games moves 1–12, with book | loss 1.5 (masters 0.3), master's move = ours 52% (without book: 3.0, 22%); February confirms (1.9, 44%) |
-| Games vs Stockfish (0.2 s/move, 20 games per level) | 1320: 90%; **1600: 52.5% (≈ equal)**; 2000: 15% (second sweep; first: 97.5 / 52.5 / 2.5%). Our middlegame moves lose 3.8 win% on average; 27 of 32 blunders were classified "several equal moves". In blunder positions our candidate ranking barely agrees with Stockfish's (the refutation is usually searched; the position after it is misjudged: see `docs/experiments.md`) |
+| Games vs Stockfish (0.2 s/move, 20 games per level) | 1320: 90%; **1600: 52.5% (≈ equal)**; 2000: 15% (second sweep; first: 97.5 / 52.5 / 2.5%). Our middlegame moves lose 3.8 win% on average; 27 of 32 blunders were classified "several equal moves". In blunder positions our candidate ranking barely agrees with Stockfish's (the refutation is usually searched; the position after it is misjudged: see `docs/experiments-archive.md`) |
 | Explanations | 100% faithful: every main line ends in a position whose named terms add up to the score |
 
-## Where the engine is weak (see `docs/experiments.md` for the diagnoses)
+## Where the engine is weak (see `docs/experiments-archive.md` for the diagnoses)
 
 1. **Endgames.** Non-mate endgame puzzles trail the rest by 10 points at top-1, 18 points at rating 2000+. Near-ties (solution within 5 win% of our move) are mostly endgames and trades into won endings: the end-of-line evaluation misjudges them. Endgame terms (material lead, king race in pawn endings, rule of the square) improved calibration but not play; search-side fixes only reshuffled near-ties.
 2. **Quiet middlegame moves.** In master games our moves lose ~4× more than the masters'. The bottleneck is choosing among quiet moves, not generating them (raising the number of positional candidates didn't help); about a quarter of master moves aren't generated (prophylaxis, multi-move plans).
 3. **Depth.** Depth 3 with extensions; depth 4 was worse (the extra ply mostly gives the opponent a last move in this lopsided tree). Long quiet lines (king walks, pawn races) are beyond reach.
 4. **Leaving the book.** The opening is good while the book lasts (moves 1–6); moves 9–12 are as weak as before.
 5. **Perception gaps:** only mate-in-1 is scored as a threat (a double-attack term was tried: worse in games); forks, skewers, discovered attacks and overloaded defenders aren't named features (trapped pieces are named, description only: `features.trapped`); salience rules aren't applied to the feature report; the waiting side's threats aren't computed when in check.
-6. **Games:** about Stockfish's 1600 setting. Most game-losing mistakes are middlegame moves the engine called "several equal moves" (`make bench-play`; `docs/experiments.md`).
+6. **Games:** about Stockfish's 1600 setting. Most game-losing mistakes are middlegame moves the engine called "several equal moves" (`make bench-play`; `docs/experiments-archive.md`).
 
 ## Next steps
 

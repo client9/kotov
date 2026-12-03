@@ -1,8 +1,9 @@
 # Plan: a symmetric search tree as the new baseline
 
-Status (2026-12-03): decided, not started. Results that led here: `docs/experiments.md`,
-entries "Candidate ranking fitted to Stockfish", "Deepening the critical candidates",
-"Where a wrong score comes from" and "Symmetric tree".
+Status (2026-12-03): decided, not started. Results that led here: `docs/experiments.md`
+section 2 (the error split and the symmetric-tree result); details of the earlier
+experiments in `docs/experiments-archive.md` ("Candidate ranking fitted to Stockfish",
+"Deepening the critical candidates", "Where a wrong score comes from", "Symmetric tree").
 
 Principle (from the user): make it right, then make it fast. CPU time is not a reason to
 reject a correct design; speed is a later optimization (Rust port, pruning).
