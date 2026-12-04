@@ -49,6 +49,18 @@ def test_qsearch_resolves_exchanges():
     assert [m.uci() for m in line][:1] == ["d5e4"]
 
 
+def test_qsearch_sees_quiet_mate_at_line_end(monkeypatch):
+    # Ra8# is not a capture: without LEAF_MATE quiescence stood pat on the static score.
+    b = chess.Board("7k/8/6K1/8/8/8/8/R7 w - - 0 1")
+    s = Searcher(eval="material")
+    score, line = s.qsearch(b, -10 * MATE, 10 * MATE, 0)
+    assert score == MATE - 1
+    assert [m.uci() for m in line] == ["a1a8"]
+    monkeypatch.setattr(search, "LEAF_MATE", False)
+    score, _ = s.qsearch(b, -10 * MATE, 10 * MATE, 0)
+    assert score < MATE - 1000
+
+
 def test_search_finds_mate_in_one_and_scores_it():
     b = board_from_moves("f3 e5 g4")
     r = analyze_moves(b, depth=1, eval="material")
@@ -126,8 +138,11 @@ def test_roughly_equal_when_gap_small():
 
 
 def test_best_by_depth_recorded():
+    # Iterative search over depths of the same parity: stability compares d with d - 2.
+    r = analyze_moves(board_from_moves("e4 e5 Nf3 d5"), depth=4, eval="material")
+    assert r["depths"] == [2, 4] and len(r["best_by_depth"]) == 2
     r = analyze_moves(board_from_moves("e4 e5 Nf3 d5"), depth=3, eval="material")
-    assert len(r["best_by_depth"]) == 3
+    assert r["depths"] == [1, 3] and len(r["best_by_depth"]) == 2
     r = analyze_moves(board_from_moves("e4 e5 Nf3 d5"), depth=2, iterative=False, eval="material")
     assert len(r["best_by_depth"]) == 1 and r["stable"]
 
@@ -163,13 +178,14 @@ def test_sacrificial_check_reaches_the_root():
 def test_check_extension_sees_past_a_spite_check():
     # Lichess 007gO: ...Qg5 threatens mate on g2 and the rook on c1. Without the
     # extension, Qd4+ e5 used up the plies and the line ended before the threats.
+    # Depth 2: at the default depth 4 the symmetric tree finds Qg5 even without extensions.
     import search
     b = chess.Board("2r3rk/5p2/4p2p/4q3/1Q6/8/1P3PPP/2R2RK1 b - - 1 31")
-    assert search.analyze_moves(b)["ranked"][0]["move"] == "Qg5"
+    assert search.analyze_moves(b, depth=2)["ranked"][0]["move"] == "Qg5"
     old = search.EXTENSIONS
     try:
         search.EXTENSIONS = 0
-        assert search.analyze_moves(b)["ranked"][0]["move"] != "Qg5"
+        assert search.analyze_moves(b, depth=2)["ranked"][0]["move"] != "Qg5"
     finally:
         search.EXTENSIONS = old
 

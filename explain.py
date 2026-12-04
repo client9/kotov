@@ -8,9 +8,10 @@ features at the end, and compare:
   - best move vs each alternative: why the best move is better
 
 Features are framed from the side to move at the root ("us"). Two kinds:
-  scored   - what the search evaluates: mate, material, and (with the
-             positional evaluation) each named positional term in centipawns
-             (positional.py). Their difference accounts for the score gap.
+  scored   - what the search evaluates: mate, a draw (repetition of a game
+             position, stalemate, insufficient material), material,
+             and (with the positional evaluation) each named positional term in
+             centipawns (positional.py). Their difference accounts for the score gap.
   context  - not in the evaluation: threats left on the board (and, with the
              material-only evaluation, king safety). Shown only when the scored
              features tie, marked "not scored", so the explanation doesn't
@@ -20,17 +21,19 @@ Differences are ranked by a rough centipawn weight per unit (the "sensitivity"
 salience rule). The weights rank explanations; they are not an evaluation.
 
 Usage:
-    python explain.py "<FEN>" [--depth 3]
+    python explain.py "<FEN>" [--depth 4]
     python explain.py                 # the EXAMPLES from features.py
 """
 
 import argparse
 
 import chess
+import chess.polyglot
 
 from features import (COLOR_NAME, EXAMPLES, board_from_moves, hanging,
                       king_safety, mate_threats, material, trapped)
 from positional import TERMS, active_weights, evaluate_breakdown
+import search
 from search import DEFAULT_DEPTH, DEFAULT_EVAL, analyze_moves, is_mate_score, report_book, report_threat
 from openings import opening, report_opening
 from structures import describe as describe_structure, report_structure
@@ -39,7 +42,15 @@ from structures import describe as describe_structure, report_structure
 # Used with eval="material" (the earlier engine).
 FEATURES = [
     ("mate", "scored", 100_000, +1, "checkmate"),
+    # A line the search scored 0 because it ends in a draw (DRAWS: repeating a position
+    # from the game, search.REPETITION_DRAW; stalemate; insufficient material). Good or bad
+    # depends on the other line: compare() takes its impact from the score totals.
+    ("draw", "scored", 0, +1, "draw"),
     ("material", "scored", 1, +1, "material"),
+    # Standing pat at a line's end with a piece en prise (search.STAND_PAT_ESCAPES): if no
+    # escape is better, the search counts the piece as lost (SEE) though no move shows it.
+    # + when the opponent's piece is lost, - when ours.
+    ("en_prise_end", "scored", 1, +1, "piece left en prise at the line's end, counted as lost"),
     ("mate_threat_on_us", "context", 2_000, -1, "{them} threatens mate"),
     ("mate_threat_on_them", "context", 2_000, +1, "{us} threatens mate"),
     ("threat_on_us", "context", 0.5, -1, "{them} threatens to win material"),
@@ -59,11 +70,13 @@ FEATURES = [
 THREAT_CONTEXT = [f for f in FEATURES if f[0].startswith(("mate_threat", "threat", "trapped"))]
 ALARMS = {"trapped_us", "trapped_them"}   # context cited even when scored features differ
 # Used with eval="positional": positional terms are scored, in cp (weight 1).
-POSITIONAL_FEATURES = (FEATURES[:2]
+POSITIONAL_FEATURES = (FEATURES[:4]
                        + [(f"term:{t}", "scored", 1, +1, active_weights()[t][0]) for t in TERMS]
                        + THREAT_CONTEXT)
 SPECS = {"material": FEATURES, "positional": POSITIONAL_FEATURES, "plans": POSITIONAL_FEATURES}
 MAX_REASONS = 3
+# Values of the "draw" feature (0 = no draw).
+DRAWS = {1: "repetition of an earlier position", 2: "stalemate", 3: "insufficient material"}
 
 
 def _play(board, pv_uci):
@@ -79,8 +92,36 @@ def _max_threat(board, victim):
     return max((e["loses"] for e in ep), default=0)
 
 
-def end_features(board, us, eval=DEFAULT_EVAL):
-    """Named scalar features of `board`, from `us`'s point of view."""
+def repeats_game_position(board, pv_uci):
+    """Does the line (from `board`, with its move stack) end in a position that occurred
+    in the game before `board`? The search's rule (search.Searcher._repeated): it scores
+    such a position as a draw unless the line contains a pass."""
+    if not search.REPETITION_DRAW or not pv_uci or "0000" in pv_uci:
+        return False
+    s = search.Searcher()
+    s.set_history(board)
+    return chess.polyglot.zobrist_hash(_play(board, pv_uci)) in s.history
+
+
+def draw_kind(root, pv_uci, score):
+    """The "draw" value (DRAWS) for a line from `root` that the search scored `score`.
+    Only a line scored 0 counts: the main search scores these draws 0, but quiescence (the
+    captures at a line's end) checks none of them and evaluates such a position normally."""
+    if score != 0:
+        return 0
+    if repeats_game_position(root, pv_uci):
+        return 1
+    end = _play(root, pv_uci)
+    if end.is_stalemate():
+        return 2
+    if end.is_insufficient_material():
+        return 3
+    return 0
+
+
+def end_features(board, us, eval=DEFAULT_EVAL, draw=0):
+    """Named scalar features of `board`, from `us`'s point of view. `draw`: the line ending
+    here was scored as a draw (draw_kind; a DRAWS key)."""
     them = not us
     spec = {f[0]: f for f in SPECS[eval]}
     f = {}
@@ -88,6 +129,8 @@ def end_features(board, us, eval=DEFAULT_EVAL):
         f["mate"] = 1 if board.turn == them else -1
     else:
         f["mate"] = 0
+    f["draw"] = 0 if f["mate"] else draw
+    f["en_prise_end"] = 0          # set by explain() from the line's score (given_up)
     m = material(board)
     f["material"] = m[us] - m[them]
     mt_them = mate_threats(board, them)    # them mating us
@@ -112,12 +155,31 @@ def end_features(board, us, eval=DEFAULT_EVAL):
         for name in f:
             if name not in ("mate", "material"):
                 f[name] = 0
+    if f["draw"]:
+        # A draw ends the game: the score is 0, so every other scored term is 0 too.
+        for name in f:
+            if name != "draw":
+                f[name] = 0
     return f
 
 
 def scored_total(f):
-    """Material + positional terms: should equal the search score (faithfulness)."""
-    return f["material"] + sum(v for k, v in f.items() if k.startswith("term:"))
+    """Material + positional terms (+ a piece given up at the end): should equal the
+    search score (faithfulness)."""
+    return f["material"] + f.get("en_prise_end", 0) + sum(v for k, v in f.items() if k.startswith("term:"))
+
+
+def given_up(end, us, f, score):
+    """The en_prise_end value for a line ending at `end` (features `f` without it) that the
+    search scored `score`: the side to move's largest en prise loss, if the score shows the
+    search counted it (stand_pat gave the piece up), else 0."""
+    if not search.STAND_PAT_ESCAPES or f["mate"] or f["draw"] or end.is_check():
+        return 0
+    losses = search.en_prise_losses(end)
+    if not losses:
+        return 0
+    v = max(losses.values()) * (-1 if end.turn == us else 1)
+    return v if scored_total(f) + v == score else 0
 
 
 def compare(a, b, us, eval=DEFAULT_EVAL):
@@ -128,9 +190,11 @@ def compare(a, b, us, eval=DEFAULT_EVAL):
         delta = a[name] - b[name]
         if not delta:
             continue
+        # A draw is worth 0: its impact is the score it replaces (good when losing).
+        impact = scored_total(a) - scored_total(b) if name == "draw" else sign * delta * weight
         out.append({
             "feature": name, "kind": kind, "a": a[name], "b": b[name], "delta": delta,
-            "impact": sign * delta * weight, "text": desc.format(**names),
+            "impact": impact, "text": desc.format(**names),
         })
     out.sort(key=lambda d: (d["kind"] != "scored", -abs(d["impact"])))
     return out
@@ -145,8 +209,11 @@ def explain(board, analysis=None, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
     ends = []
     for m in r["ranked"]:
         end_board = _play(board, m["pv_uci"])
+        draw = draw_kind(board, m["pv_uci"], m["score"])
+        f = end_features(end_board, us, eval, draw=draw)
+        f["en_prise_end"] = given_up(end_board, us, f, m["score"])
         ends.append({"move": m["move"], "score": m["score"], "win": m["win"],
-                     "pv": m["pv"], "features": end_features(end_board, us, eval)})
+                     "pv": m["pv"], "features": f})
     out = {"fen": board.fen(), "to_move": us, "eval": eval, "analysis": r, "start": start,
            "opening": opening(board), "structure": describe_structure(board), "lines": ends, "achieves": None, "versus": []}
     if not ends:
@@ -172,12 +239,14 @@ def explain(board, analysis=None, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
 # ---------------------------------------------------------------------------
 
 def _value(feature, v):
-    if feature == "material":
+    if feature in ("material", "en_prise_end"):
         return f"{v:+d}"
     if feature == "mate":
         return {1: "mates", 0: "no mate", -1: "gets mated"}[v]
     if feature.startswith("mate_threat"):
         return "yes" if v else "no"
+    if feature == "draw":
+        return DRAWS.get(v, "no")
     if feature.startswith("term:"):
         return f"{v:+d}"
     return str(v)
@@ -189,11 +258,13 @@ NOT_CITED = {"term:tempo"}
 
 
 def select(diffs, limit=MAX_REASONS):
-    """Salience: mate alone if it differs; else scored features; context only on a scored tie."""
+    """Salience: mate alone if it differs; then a draw alone; else scored features;
+    context only on a scored tie."""
     diffs = [d for d in diffs if d["feature"] not in NOT_CITED]
-    mate = [d for d in diffs if d["feature"] == "mate"]
-    if mate:
-        return mate, []
+    for decisive in ("mate", "draw"):
+        hit = [d for d in diffs if d["feature"] == decisive]
+        if hit:
+            return hit, []
     scored = [d for d in diffs if d["kind"] == "scored"][:limit]
     alarms = [d for d in diffs if d["feature"] in ALARMS]
     others = [d for d in diffs if d["kind"] == "context" and d["feature"] not in ALARMS]
@@ -208,7 +279,7 @@ def _describe(diffs, a_label, b_label, arrow=False):
         a, b = _value(d["feature"], d["a"]), _value(d["feature"], d["b"])
         if arrow:   # a = after, b = before
             text = f"{d['text']} {b} \u2192 {a}"
-            if d["kind"] == "scored" and d["impact"] > 0:
+            if d["kind"] == "scored" and (d["impact"] > 0 or d["feature"] == "draw" and not d["impact"]):
                 return text
             return f"{text} ({'good' if d['impact'] > 0 else 'bad'})"
         text = f"{d['text']} ({a_label}: {a}; {b_label}: {b})"

@@ -34,6 +34,7 @@ import chess.engine
 import book
 import play
 import positional
+import search
 
 OPENING_CP = 60
 DRAW_RULE = (80, 20, 10)     # after ply 80, referee within ±20 cp for 10 plies: draw
@@ -197,7 +198,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--levels", nargs="+", default=["1320", "1600", "2000"])
     ap.add_argument("--openings", type=int, default=10, help="openings per level (each played with both colours)")
-    ap.add_argument("--depth", type=int, default=3)
+    ap.add_argument("--depth", type=int, default=search.DEFAULT_DEPTH)
     ap.add_argument("--movetime", type=float, default=0.2, help="Stockfish seconds per move")
     ap.add_argument("--referee-nodes", type=int, default=play.REFEREE_NODES)
     ap.add_argument("--max-moves", type=int, default=150)

@@ -1,9 +1,11 @@
 import chess
+import pytest
 
 import search
 
 from bench_explain import context_score, score_puzzle, summarize, format_summary, theme_family
-from explain import compare, end_features, explain, report_explanations, select
+from explain import (compare, draw_kind, end_features, explain, given_up, repeats_game_position,
+                     report_explanations, scored_total, select)
 from features import board_from_moves
 
 SCHOLAR = "e4 e5 Bc4 Nc6 Qh5"
@@ -36,6 +38,77 @@ def test_end_features_checkmate_clears_context():
     assert all(f[k] == 0 for k in f if k not in ("mate", "material"))
 
 
+# Lichess 000jr after 33...Kg8: Qd5+ Kf8 Qf5+ returns to the position before the puzzle
+# (search.REPETITION_DRAW scores it 0).
+PERPETUAL = ("5k2/1p4pp/p5n1/5Q2/3BpP2/1P2PP1K/P1q4P/7r b - - 1 33", "f8g8")
+
+
+def perpetual_board():
+    b = chess.Board(PERPETUAL[0])
+    b.push_uci(PERPETUAL[1])
+    return b
+
+
+def test_repetition_of_a_game_position_is_a_draw_feature():
+    b = perpetual_board()
+    line = ["f5d5", "g8f8", "d5f5"]
+    assert repeats_game_position(b, line)
+    assert not repeats_game_position(b, line[:2])
+    assert not repeats_game_position(b, ["0000", "g8f8", "d5f5"])   # a pass: not the game's position
+    end = b.copy()
+    for u in line:
+        end.push_uci(u)
+    assert draw_kind(b, line, 0) == 1 and draw_kind(b, line, 25) == 0   # only a line scored 0
+    f = end_features(end, chess.WHITE, "plans", draw=1)
+    assert f["draw"] == 1 and scored_total(f) == 0                 # the search's score
+    assert all(v == 0 for k, v in f.items() if k != "draw")
+    g = end_features(end, chess.WHITE, "plans")
+    assert g["draw"] == 0 and scored_total(g) != 0
+    # A draw is worth 0: good against a lost line, bad against a won one.
+    lost = dict(g, material=-900)
+    assert compare(f, lost, chess.WHITE, "plans")[0]["impact"] == -scored_total(lost)
+    assert [d["feature"] for d in select(compare(f, lost, chess.WHITE, "plans"))[0]] == ["draw"]
+
+
+@pytest.mark.slow
+def test_explanation_names_the_repetition_draw():
+    e = explain(perpetual_board())
+    draws = [l for l in e["lines"] if l["features"]["draw"]]
+    assert draws and all(l["score"] == 0 and scored_total(l["features"]) == 0 for l in draws)
+    assert "draw (Qd5+: repetition of an earlier position" in report_explanations(e)
+
+
+def test_draw_by_insufficient_material():
+    # Lichess 00XCT: Rh5+ Kg7 Rg5+ Kh8 Rxg8+ Kxg8 leaves king against king.
+    b = chess.Board("6QK/8/2k5/3r4/8/8/8/8 b - - 6 82")
+    line = []
+    x = b.copy()
+    for san in "Rh5+ Kg7 Rg5+ Kh8 Rxg8+ Kxg8".split():
+        line.append(x.push_san(san).uci())
+    assert draw_kind(b, line, 0) == 3
+    assert draw_kind(b, line, 14) == 0      # scored by quiescence: not a draw for the search
+    f = end_features(x, chess.BLACK, "plans", draw=3)
+    assert scored_total(f) == 0
+
+
+def test_piece_given_up_at_the_line_end_is_named():
+    # Lichess 0009B: Bf1 Qd4 Bxc5 Bxc5 ends with White to move and the a1 rook en prise
+    # (Qxa1). With STAND_PAT_ESCAPES the search counts it as lost (SEE 500) when no escape
+    # is better; the explanation must name it for the terms to add up to the score.
+    b = chess.Board("r2qr1k1/b1p2ppp/p5n1/P1p1p3/4P1n1/B2P2Pb/3NBP1P/RN1QR1K1 w - - 0 17")
+    end = b.copy()
+    for san in "Bf1 Qd4 Bxc5 Bxc5".split():
+        end.push_san(san)
+    f = end_features(end, chess.WHITE, "plans")
+    static = scored_total(f)
+    assert given_up(end, chess.WHITE, f, static - 500) == -500
+    assert given_up(end, chess.WHITE, f, static) == 0           # the search kept the piece
+    fb = end_features(end, chess.BLACK, "plans")                  # from Black: White's loss is a gain
+    assert given_up(end, chess.BLACK, fb, scored_total(fb) + 500) == 500
+    f["en_prise_end"] = -500
+    assert scored_total(f) == static - 500
+
+
 def test_compare_signs_and_order():
     a = {**end_features(chess.Board(), chess.WHITE, "material"), "material": 300, "shield_them": 1}
     b = end_features(chess.Board(), chess.WHITE, "material")
@@ -65,7 +138,9 @@ def test_explanation_counter_capture():
     e = explain(chess.Board(COUNTER_CAPTURE), eval="material")
     best = e["lines"][0]
     assert best["move"] == "Nxd5"
-    assert best["pv"][:3] == ["Nxd5", "Bxd8", "Nxe3"]
+    # White's reply is a material tie (Bxd8 Nxe3 or Qc1 Qc7: Black +320 either way); the
+    # depth-4 tree picks Qc1, the old depth-3 tree Bxd8. Check the score, not the tie-break.
+    assert best["pv"][0] == "Nxd5" and best["score"] == 320
     scored, _ = select(e["achieves"])
     assert scored[0]["feature"] == "material" and scored[0]["a"] == 320
     text = report_explanations(e)

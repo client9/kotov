@@ -3,17 +3,22 @@ Shallow selective search over candidate moves, with win probability,
 a stability check and move classification.
 
 The tree is small enough to show: the root searches only the candidates from
-candidates.py (each with its reasons), the opponent answers with its own top
-candidates, and deeper plies try forcing moves only.
+candidates.py (each with its reasons), and every later ply of the main search
+answers with that side's own top candidates. The same algorithm at every ply:
 
-  ply 0 (us)       generate()[:ROOT_WIDTH]          candidates with reasons
-  plies 1..2       generate()[:REPLY_WIDTH] + pass  includes threat answers
-  ply 3+           forcing moves[:FORCING_WIDTH] + pass
-  leaves           captures-only search (quiescence) on material
+  ply 0 (us)            generate()[:ROOT_WIDTH] + all checks   candidates with reasons
+  plies 1..depth-1      generate()[:REPLY_WIDTH] + checks + pass   includes threat answers
+  leaves                captures-only search (quiescence)
 
-Every ply within the default depth uses the full generator, because a side
-facing a threat made on the previous ply needs threat answers (e.g. ...Nf6
-against a renewed Qxf7# threat), not just forcing moves.
+Extensions (checks, mate threats) add plies of the same kind: the line stays in full
+generation until its nominal depth is used up. (Until 2026-12 plies 3+ tried forcing
+moves only; with depth 3 that gave us two quiet moves per line and the opponent one:
+docs/plan-symmetric-search.md.)
+
+Depth parity: with full generation everywhere, an odd depth gives the side to move one
+quiet move more than the opponent (depth 3: 2 vs 1; depth 5: 3 vs 2). Use even depths
+(DEFAULT_DEPTH 4: two each). The iterative search runs over depths of the requested
+depth's parity (2, 4), and the stability check compares the last two (d with d - 2).
 
 "pass" (a null move) stands for "some quiet move that changes nothing". It
 lets the opponent's threats count: if we pass and they win a piece, a quiet
@@ -28,7 +33,7 @@ curve after converting our centipawns to Stockfish's scale (positional.EVAL_SCAL
 fitted in fit_weights.py; 1.0 for the material evaluation).
 
 Usage:
-    python search.py "<FEN>" [--depth 3]
+    python search.py "<FEN>" [--depth 4]
     python search.py                 # the EXAMPLES from features.py
 """
 
@@ -48,16 +53,22 @@ from features import EXAMPLES, VALUES, _see_square, board_from_moves, material, 
 INF = 10 * MATE
 ROOT_WIDTH = 10
 REPLY_WIDTH = 5
-FULL_PLIES = 2          # plies (after the root) that use the full generator
-FORCING_WIDTH = 6
+FORCING_WIDTH = 6       # forcing_moves() default (no longer used by the search)
 QSEARCH_MAX = 8
 # Standing pat at a line's end assumes the side to move can keep its score. Not when one of
 # its pieces is en prise: then it must show an escape (a move of that piece, searched with
 # quiescence after it) or give up the piece (static score minus the loss). Skewers, forks
 # and hunted pieces otherwise score as if nothing were attacked (22.Qxh7? Rh8 23.Rd1+ Kc8
 # stood pat with the queen skewered to Bh5: docs/experiments.md).
-STAND_PAT_ESCAPES = False   # tried: neutral on both position sets (docs/experiments.md)
-DEFAULT_DEPTH = 3
+# On since 2026-12-03, for explanations (keep rule 4): depth 4, combined game positions
+# z +1.3, loss 3.43 -> 3.28; a line no longer ends with a pinned queen scored as safe.
+STAND_PAT_ESCAPES = True
+# Quiescence tries captures only, so at a line's end a quiet mate for the side to move
+# (Rh8#) was scored by the static evaluation (found in the big-loss report, 2026-12-04:
+# docs/experiments.md). At quiescence depth 0 (the end of the main line), not in check:
+# any checking move that mates scores as mate.
+LEAF_MATE = True
+DEFAULT_DEPTH = 4       # even: each side gets two quiet moves per line (see the docstring)
 # Fixes from the puzzle-miss diagnosis (CLAUDE.md), switchable for measurement:
 ROOT_ALL_CHECKS = True    # search every check at the root, not only the top ROOT_WIDTH
 ALL_CHECKS_FULL = True    # ... and at every full-generation ply, not only the top REPLY_WIDTH
@@ -94,14 +105,13 @@ REPETITION_DRAW = True
 # as with Nh5 Bf8 Nf6+).
 # Deepen the critical candidates (as a strong player prunes, then calculates the moves the
 # position hinges on): after the normal search, the top DEEPEN_TOP candidates within
-# DEEPEN_GAP win% of the best are searched again with DEEPEN_PLIES more depth, full
-# generation DEEPEN_FULL plies further, and DEEPEN_REPLY_WIDTH replies (None = unchanged).
+# DEEPEN_GAP win% of the best are searched again with DEEPEN_PLIES more depth (keep it
+# even) and DEEPEN_REPLY_WIDTH replies (None = unchanged). Tried on the old tree only.
 # The deepened moves are ranked among themselves, ahead of the rest.
 DEEPEN = False
 DEEPEN_TOP = 3
 DEEPEN_GAP = 10
 DEEPEN_PLIES = 2
-DEEPEN_FULL = 0
 DEEPEN_REPLY_WIDTH = None
 THREAT_SEARCH = True
 THREAT_DEPTH = 2
@@ -140,7 +150,7 @@ EVALS = {
     "material": (evaluate_material, 1.0, False, False),
     "positional": (positional.evaluate, positional.EVAL_SCALE, True, False),
     # + pawn-structure plans, at the root only: plans are strategic ideas for the move
-    # to choose now; inside the 3-ply tree forcing moves and threat answers decide.
+    # to choose now; inside the tree forcing moves and threat answers decide.
     # (Plans at every node gave identical puzzle results at 4x the time.)
     "plans": (positional.evaluate, positional.EVAL_SCALE, True, True),
 }
@@ -201,11 +211,27 @@ def _quiescence_moves(board):
 # Search
 # ---------------------------------------------------------------------------
 
+def en_prise_losses(board):
+    """{square: material the opponent would win there (SEE)} for the side to move's pieces
+    (not pawns) that are en prise. Used by stand_pat; explain.py names the loss."""
+    us, them = board.turn, not board.turn
+    board.push(chess.Move.null())          # the opponent to move: what could it win?
+    losses = {}
+    for pt in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT):
+        for sq in chess.scan_forward(board.pieces_mask(pt, us) & board.occupied_co[us]):
+            if board.attackers_mask(them, sq):
+                gain = _see_square(board, sq)
+                if gain > 0:
+                    losses[sq] = gain
+    board.pop()
+    return losses
+
+
 class Searcher:
-    def __init__(self, reply_width=REPLY_WIDTH, forcing_width=FORCING_WIDTH, eval=DEFAULT_EVAL):
+    def __init__(self, reply_width=None, forcing_width=FORCING_WIDTH, eval=DEFAULT_EVAL):
         self.evaluate, self.scale, self.positional, self.plans = EVALS[eval]
-        self.reply_width = reply_width
-        self.full_plies = FULL_PLIES
+        # Read REPLY_WIDTH now, not at import, so --set REPLY_WIDTH=N (bench_positions) works.
+        self.reply_width = REPLY_WIDTH if reply_width is None else reply_width
         self.forcing_width = forcing_width
         self.nodes = 0
         self._gen_cache = {}
@@ -254,6 +280,14 @@ class Searcher:
                 return -(MATE - ply), []
             best = -INF
         else:
+            if qd == 0 and LEAF_MATE:
+                for mv in board.legal_moves:
+                    if board.gives_check(mv):
+                        board.push(mv)
+                        mate = board.is_checkmate()
+                        board.pop()
+                        if mate:
+                            return MATE - (ply + 1), [mv]
             stand = self.evaluate(board)
             if qd == 0 and escapes and STAND_PAT_ESCAPES:
                 stand, esc_pv = self.stand_pat(board, stand, alpha, beta, ply, qd)
@@ -288,16 +322,7 @@ class Searcher:
         pieces (not pawns) is en prise. Then the better of giving up the most valuable one
         (static - loss) and the best move of an en prise piece (followed by quiescence).
         Returns (score, line)."""
-        us, them = board.turn, not board.turn
-        board.push(chess.Move.null())          # the opponent to move: what could it win?
-        losses = {}
-        for pt in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT):
-            for sq in chess.scan_forward(board.pieces_mask(pt, us) & board.occupied_co[us]):
-                if board.attackers_mask(them, sq):
-                    gain = _see_square(board, sq)
-                    if gain > 0:
-                        losses[sq] = gain
-        board.pop()
+        losses = en_prise_losses(board)
         if not losses:
             return static, []
         best, best_pv = static - max(losses.values()), []
@@ -337,12 +362,8 @@ class Searcher:
             return self.qsearch(board, alpha, beta, ply)
 
         in_check = board.is_check()
-        # Plies gained by extensions shift the full-generation window too, so a
-        # reply after an extended check can still retreat a threatened piece.
-        if ply - (EXTENSIONS - ext) <= self.full_plies:
-            moves = self._candidates(board, self.reply_width)
-        else:
-            moves = [(m, ()) for m in forcing_moves(board, self.forcing_width)]
+        # Full generation at every ply of the main search (extended plies included).
+        moves = self._candidates(board, self.reply_width)
 
         if ply == 1 and self.threat is not None and self.threat in board.legal_moves:
             # The opponent's threat (found at the root) is always a reply, tried first.
@@ -358,15 +379,6 @@ class Searcher:
             board.pop()
             best, best_pv = -v, [chess.Move.null()] + pv
             alpha = max(alpha, best)
-        elif ply > self.full_plies and not in_check:
-            # Forcing moves only and no pass (we just answered a pass): the side may
-            # still decline them all and keep the static evaluation, as in quiescence.
-            # Otherwise it is forced into a losing capture or check, and a sacrifice
-            # before it looks sound (found with the check extension, CLAUDE.md).
-            best = self.evaluate(board)
-            if STAND_PAT_ESCAPES:
-                best, best_pv = self.stand_pat(board, best, alpha, beta, ply, 0)
-            alpha = max(alpha, best)
         for mv, reasons in moves:
             if alpha >= beta:
                 break
@@ -380,7 +392,7 @@ class Searcher:
             if v > best:
                 best, best_pv = v, [mv] + pv
             alpha = max(alpha, v)
-        if best == -INF:   # no moves tried (in check is handled by forcing_moves)
+        if best == -INF:   # no candidates and no pass (after a pass, or in check)
             return self.evaluate(board), []
         return best, best_pv
 
@@ -500,7 +512,10 @@ def analyze_moves(board, depth=DEFAULT_DEPTH, root_width=ROOT_WIDTH, iterative=T
         have = {c["uci"] for c in cands}
         cands += [{"uci": m["uci"], "move": m["san"], "reasons": [why[m["uci"]]]}
                   for m in bmoves if m["uci"] not in have]
-    depths = list(range(1, depth + 1)) if iterative else [depth]
+    # Iterate over depths of the same parity only (4 -> 2, 4): an odd depth gives the side
+    # to move an extra quiet move, so comparing depths of different parity measures the
+    # tilt, not stability.
+    depths = list(range(2 - depth % 2, depth + 1, 2)) if iterative else [depth]
 
     def root_row(i, c, d):
         mv = chess.Move.from_uci(c["uci"])
@@ -534,12 +549,11 @@ def analyze_moves(board, depth=DEFAULT_DEPTH, root_width=ROOT_WIDTH, iterative=T
     if DEEPEN and depth >= 2 and len(final) >= 2:
         top = [r for r in final[:DEEPEN_TOP] if final[0]["win"] - r["win"] <= DEEPEN_GAP]
         if len(top) >= 2:
-            saved = (s.reply_width, s.full_plies)
+            saved = s.reply_width
             s.reply_width = DEEPEN_REPLY_WIDTH or s.reply_width
-            s.full_plies += DEEPEN_FULL
             deep = [dict(root_row(r["cand_index"], cands[r["cand_index"]], depth + DEEPEN_PLIES),
                          deepened=True) for r in top]
-            s.reply_width, s.full_plies = saved
+            s.reply_width = saved
             deep.sort(key=lambda r: -r["score"])
             done = {r["uci"] for r in deep}
             final = deep + [r for r in final if r["uci"] not in done]
@@ -547,7 +561,7 @@ def analyze_moves(board, depth=DEFAULT_DEPTH, root_width=ROOT_WIDTH, iterative=T
     if threat_info and final:
         threat_info = _describe_threat(board, threat_info, final)
     best_by_depth = [bd["ranked"][0]["move"] if bd["ranked"] else None for bd in by_depth]
-    stable = len(set(best_by_depth[-2:])) == 1
+    stable = len(set(best_by_depth[-2:])) == 1     # depth d vs d - 2
     cls = classify(final)
     gap = cls["gap"] or 0
     roughly_equal = len(final) > 1 and (gap < EQUAL_GAP or (not stable and gap < 10))
@@ -577,6 +591,7 @@ def analyze_moves(board, depth=DEFAULT_DEPTH, root_width=ROOT_WIDTH, iterative=T
         "nodes": s.nodes,
         "ranked": final,
         "best_by_depth": best_by_depth,
+        "depths": depths,      # the depths best_by_depth refers to
         "stable": stable,
         "classification": cls,
         "verdict": verdict,

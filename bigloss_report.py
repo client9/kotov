@@ -100,9 +100,14 @@ def diagnose(row):
                     sb = chess.Move.from_uci(sf_best)
                     rank = g.index(sf_best) + 1 if sf_best in g else None
                     tree_ply = k + 1          # plies from the root of our search (root move = ply 1)
-                    full = tree_ply <= search.FULL_PLIES
-                    width = search.REPLY_WIDTH if full else search.FORCING_WIDTH
-                    looked = pos.gives_check(sb) or (rank is not None and rank <= width)
+                    # Full generation at every ply of the main search, then quiescence
+                    # (captures and promotions; every move when in check). Extensions not counted.
+                    full = tree_ply < search.DEFAULT_DEPTH
+                    width = search.REPLY_WIDTH if full else None
+                    if full:
+                        looked = pos.gives_check(sb) or (rank is not None and rank <= width)
+                    else:
+                        looked = pos.is_check() or pos.is_capture(sb) or bool(sb.promotion)
                     missed = {"after_ply": k + 1, "sf_reply": pos.san(sb), "our_reply": pos.san(ours_reply),
                               "gain": round(sf_w - w_ours, 1), "rank": rank, "searched": looked,
                               "width": width, "full": full, "n_gen": len(g)}
@@ -171,11 +176,11 @@ def _case(i, c):
     side = "White" if c["us"] else "Black"
     m = c["missed"]
     if m:
-        where = "full generation" if m["full"] else "forcing moves only"
+        where = f"full generation, width {m['width']}" if m["full"] else "quiescence: captures only"
         missed = (f"<p><b>Missed reply</b> after ply {m['after_ply']}: Stockfish's <b class=\"mv\">{E(m['sf_reply'])}</b> "
                   f"instead of our line's <span class=\"mv\">{E(m['our_reply'])}</span>, worth {m['gain']:.0f} win% to them. "
                   f"In our generator it ranks {m['rank'] or 'nowhere'} of {m['n_gen']} "
-                  f"({where}, width {m['width']}): {'searched' if m['searched'] else '<b>not searched</b>'}.</p>")
+                  f"({where}): {'searched' if m['searched'] else '<b>not searched</b>'}.</p>")
     else:
         missed = "<p class=\"muted\">No opponent reply along our line is 10+ win% worse for them than Stockfish's choice.</p>"
     terms = "".join(f"<li>{E(l)} <span class=\"num\">{cp:+d}</span></li>" for l, cp in c.get("end_terms", []))

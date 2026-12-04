@@ -44,6 +44,7 @@ from openings import opening
 
 from candidates import generate
 from positional import game_phase
+import search
 from search import EVALS, analyze_moves
 
 KS = (1, 3, 5)
@@ -225,7 +226,7 @@ def main(argv=None):
                     help=f"plies to sample from (default {PLY_MIN}-{PLY_MAX}; opening slice: 0-23)")
     ap.add_argument("--source", choices=SOURCES, default="lichess")
     ap.add_argument("--min-elo", type=int, default=None, help="default: 2200 lichess, 2400 broadcast")
-    ap.add_argument("--depth", type=int, default=3)
+    ap.add_argument("--depth", type=int, default=search.DEFAULT_DEPTH)
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--evals", default="material,positional")
     ap.add_argument("--no-cache", action="store_true",

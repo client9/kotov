@@ -386,7 +386,7 @@ def to_html(cases, run_name, min_loss):
             f"<td class=\"mv\">{E(c['sf_best'])}</td><td class=\"mv\">{E(c['refutation'] or '-')}</td>"
             f"<td class=\"num\">{c['ref_rank'] or '-'}</td>"
             f"<td><span class=\"chip c-{_slug(c['cause'])}\">{E(c['cause'])}</span></td>"
-            f"<td>{'<span class=\"chip ok\">' + E(now['move']) + '</span>' if c['fixed'] else '<span class=\"muted\">no</span>'}</td></tr>")
+            "<td>" + ('<span class="chip ok">' + E(now['move']) + '</span>' if c['fixed'] else '<span class="muted">no</span>') + "</td></tr>")
     causes_text = "; ".join(f"{k}: {v}" for k, v in by_cause.items() if v)
     return f"""<title>Blunder Report</title>
 <meta name="claude:viewport-fit-sides" content="cover">

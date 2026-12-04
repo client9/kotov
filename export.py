@@ -425,7 +425,7 @@ h1 .vs { color: var(--muted); font-weight: 500; }
     if (n.kind === "book") h += ` <span class="muted">${n.book_share}% of ${n.book_games.toLocaleString()} master games reached this position and played it</span>`;
     if (n.kind === "only move" || n.kind === "best of several") h += ` <span class="muted">next best ${esc(n.next_move)} at ${n.next_win}%${n.next_label ? " (" + esc(n.next_label) + ")" : ""}</span>`;
     if (n.kind === "roughly equal" && n.close) h += ` <span class="muted">${n.close.map((c) => `${esc(c.move)} ${c.win}%`).join(", ")}</span>`;
-    if (n.best_by_depth) h += `<div class="muted" style="font-size:.85rem;margin-top:4px">Best move at search depth 1/2/3: ${n.best_by_depth.map(esc).join(" → ")} (changed with depth, so the preference is weak)</div>`;
+    if (n.best_by_depth) h += `<div class="muted" style="font-size:.85rem;margin-top:4px">Best move at successive search depths (2 then 4 by default): ${n.best_by_depth.map(esc).join(" → ")} (changed with depth, so the preference is weak)</div>`;
     h += `</div>`;
     if (n.reasons && n.reasons.length) h += `<div><div class="label">Why this move</div><ul class="reasons">${n.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>`;
     if (n.expects) h += `<div><div class="label">Line it expects</div><div class="line">${esc(p.san)} ${esc(n.expects).replace(/\(quiet\)/g, '<span class="muted" title="the side makes some quiet move">(quiet)</span>')}</div></div>`;

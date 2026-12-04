@@ -13,7 +13,11 @@ Record every new experiment here, including negative results.
    A + B test is allowed when fixed before B is run.
 2. Puzzles 1-2,000: paired comparison (solved / lost), z >= 2 for puzzle-aimed changes;
    held-out puzzles 2,001-4,000 only after a change is accepted, never to choose.
-3. Master games (Stockfish) are a regression guard; February 2024 confirms January.
+3. Master games (Stockfish): occasional, not per change (since 2026-12-04). Run at
+   milestones (a depth or evaluation overhaul, before a large commit) or when sets A and
+   B disagree. Kept for human-likeness (master's move in our top 5), as an outside sample
+   (sets A and B come from our own games) and for leaving the book (moves 1-12).
+   February 2024 confirms January.
 4. Neutral changes are kept only when explanations need them, and the docs say so.
 
 **Benchmarks**
@@ -28,7 +32,7 @@ Record every new experiment here, including negative results.
 - **Puzzles** (`data/puzzles_bench.csv`, the first 5,000 of the Lichess sample, frozen):
   `make bench-dev` (1-500), `make bench-search` (1-2,000), `make bench-heldout`
   (2,001-4,000). `bench_search.py --save/--compare` gives the paired comparison.
-- **Master games** (January 2024 broadcasts, classical, >= 2400): `make bench-masters`
+- **Master games** (occasional, rule 3; January 2024 broadcasts, classical, >= 2400): `make bench-masters`
   (master's move in our top 1/3/5), `make bench-stockfish` (Stockfish loss: ours, the
   master's, a random move). `--plies 0-23` = opening slice.
 - **Candidate ranking yardstick** (`rank_data.py`, `rank_fit.py`, `move_features.py`):
@@ -76,6 +80,136 @@ line ending with us to move and standing pat. Decided: adopt it as the baseline,
 explanations (keep rule 4); plan in `docs/plan-symmetric-search.md` (even depths only;
 depth 6 as the check).
 
+**Symmetric tree implemented (2026-12-03, plan steps 1-4).** `search.py`: full generation
+(top 5 + checks + threat move + pass) at every ply of the main search, then quiescence;
+`FULL_PLIES` and the forcing-only stage are gone (dropped, not kept for extension plies:
+extensions shift the full-generation window, so with full generation to depth - 1 the
+forcing-only stage was already unreachable, extended plies included). `DEFAULT_DEPTH` 4.
+The iterative search runs over depths of the target's parity (4 -> 2, 4; 3 -> 1, 3), and
+"stable" compares d with d - 2; results carry `depths`. Check: the first 100 set-A
+positions give identical rows (move, loss, classification) to the old code with
+`--depth 4 --set FULL_PLIES=3`. UCI clock: falls back from 4 to 2 (two plies, never odd;
+the old second step is gone), Depth option 1-6, assumed time per move 6 s (uncached depth 4:
+1.4-14 s on six game positions, depth 2: 0.2-1.1 s). `bench_play.py` / `bench_games.py`
+default to `DEFAULT_DEPTH` (were 3). `bigloss_report.py`: a missed reply past the nominal
+depth is judged against quiescence (captures), not forcing moves. Tests changed (3):
+`test_best_by_depth_recorded` (depths 2, 4 and 1, 3); `test_check_extension_sees_past_a_spite_check`
+now at depth 2 (at depth 4 Qg5 is found even without extensions: the extra ply covers the
+spite check); `test_explanation_counter_capture` checks Nxd5's score (+320), not the line
+(White's reply is a material tie, Bxd8 Nxe3 vs Qc1 Qc7; depth 4 picks the second). Test
+time: `make test` 25 -> 72 s, `make test-all` ~1 -> 4.5 min.
+
+**New baselines, depth 4 (plan step 5; saved in `data/cache/`, old depth-3 files in
+`data/cache/old/`).** Paired against the last depth-3 runs of the same engine:
+- Game positions A (`pos_d4.json`, 70 min cold): loss 3.48 (middlegame 4.55, late 1.98,
+  endgame 2.31; >= 10: 94, >= 20: 44, >= 30: 22). vs `pos_head` (3.61): 258 changed,
+  71 better / 62 worse, z +0.8. Reproduces the experiment (`pos_sym4`: 1 move changed,
+  no loss change).
+- Game positions B (`posb_d4.json`, 62 min): 3.38 (middlegame 4.43, late 2.24, endgame
+  1.88; 92 / 40 / 15). vs `posb_head` (3.55): 255 changed, 72 / 65, z +0.6. Reproduces
+  `posb_sym4` (1 move changed).
+- Puzzles 1-2,000 (`search_d4.json`, 2.4 h cold): top-1/3/5 87.5% / 94.4% / 95.9%
+  (candidate order 47.0 / 69.7 / 83.1, unchanged). Paired vs the depth-3 run of the same
+  generator (`old/speed_2000.json`: 86.1 / 93.7 / 95.9): top-1 65 solved / 38 lost,
+  **z +2.7**; top-5 8 / 8. (CLAUDE.md's 93.3 / 95.8 at top-3/5 was an older generator,
+  `book_2000`.) By type: mate 99.8%, endgame theme 83.2%, rating 2000-2499 72.1%,
+  2500+ 47.1%. "several equal moves" 359 puzzles at 49.0% top-1; "only move" 99.2%.
+- Held-out puzzles 2,001-4,000 (`heldout_d4.json`, 2.2 h): 87.9% / 94.0% / 95.3% (endgame
+  theme 84.2%). Paired vs `old/heldout_results.json` (85.8 / 92.7 / 94.5; Nov 30, an older
+  engine, so this also includes later changes): top-1 80 / 38, z +3.9; top-5 21 / 4, z +3.4.
+- Masters, moves 9-40 (Stockfish, `sf_jan_d4.json`, `sf_feb_d4.json`): January our loss
+  3.9 (masters 1.2), >= 20 in 5.7%; February 4.2 (masters 1.8), 5.5%. Paired vs the depth-3
+  runs of the same generator (`old/sf_tord`, `old/feb_tord`, Dec 2): January 4.24 -> 3.90,
+  47 better / 35 worse, z +1.3; February 4.77 -> 4.20, 64 / 37, z +2.7. Master's move in
+  our top-1/3/5 (`bench_games.py`): January 40.2 / 61.0 / 68.3%, February 42.0 / 65.0 /
+  73.0% (generated 69.3 / 74.3%). Old: 37.3 / - / 67.2% (January).
+- Masters, moves 1-12 with book (`--plies 0-23`): January loss 1.6 (masters 0.3), our move =
+  master's 52.0%; February 1.7 (0.5), 46.0%. vs `old/opening_after` / `old/feb_after`
+  (Dec 1, older engine): 1.55 -> 1.62 (26 / 28, z -0.3), 1.92 -> 1.66 (30 / 27, z +0.4).
+- Explanations (`bench_explain.py`, 1,000 puzzles): 8,341 of 8,349 main lines faithful
+  (99.9%; depth 3: 100%). The 8 exceptions all score 0 and end in checks that repeat a
+  position from the game before the root (`REPETITION_DRAW`; checked on 000jr: Qd5+ Kf8
+  Qf5+ returns to the position before the puzzle). The search is right; `explain.py` has
+  no "repetition (draw)" feature to name it. The deeper tree reaches such perpetuals more.
+  Theme agreement: mate 100%, material 94%. Tie-breaking: 15 ties, context picks the
+  solution alone in 0.
+
+**Draws named in explanations (`explain.py`).** New scored feature `draw` (repetition of a
+game position, stalemate, insufficient material), set only when the search scored the line
+0 (quiescence checks none of these rules and evaluates such positions normally); a drawn
+line zeroes every other term, and its impact in comparisons is the score it replaces.
+Faithfulness 8,341 -> 8,349 of 8,349 (100%); the 8th case was king against king (00XCT).
+Tests: `test_repetition_of_a_game_position_is_a_draw_feature`,
+`test_draw_by_insufficient_material`, `test_explanation_names_the_repetition_draw` (slow).
+Side note: quiescence scores a stalemate or a bare-kings position by the evaluation, not as
+a draw (a search fix to test separately).
+
+**Reply width 5 -> 8 at depth 4 (neutral).** `--set REPLY_WIDTH=8` (needed a fix:
+`Searcher` read REPLY_WIDTH at import, so the override never reached it; now read at
+construction, same results at the default). Set A (`pos_w8.json`): 87 moves changed,
+29 better / 19 worse, z +1.4, loss 3.48 -> 3.40 (middlegame 4.55 -> 4.43). Set B
+(`posb_w8.json`): 72 changed, 26 / 20, z +0.9, 3.38 -> 3.35. Combined (fixed before
+either ran): 159 changed, 55 / 39, **z +1.7**, 3.43 -> 3.38. Below the bar; the user
+decides. The big-loss case it was aimed at (Qxb2, refutation Qe3 ranked 7th) still loses
+43 with Qe3 searched: scored wrongly, not unseen.
+
+**Python 3.9 -> 3.15 (Homebrew; `make env`).** Same results: the first 100 set-A
+positions give identical rows. Uncached depth 4 on six game positions 38.5 -> 24.2 s
+(1.6x); `make test` 72 -> 52 s.
+
+**Stand-pat escapes re-tested on depth 4 (neutral by the bar).** `--set
+STAND_PAT_ESCAPES=True` vs `pos_d4` / `posb_d4`; set B regardless of A; combined A + B
+z >= 2 passes (fixed before either ran). Aimed at lines that end with a piece pinned or
+attacked (big loss h5, 43: Rb7 pins the queen at the last ply and Black stands pat).
+Set A (`pos_esc_d4.json`): 175 changed, 57 better / 41 worse, z +1.6, loss 3.48 -> 3.24
+(middlegame 4.55 -> 4.23; >= 20: 44 -> 38). Set B (`posb_esc_d4.json`): 193 changed,
+57 / 54, z +0.3, 3.38 -> 3.31. Combined: 368 changed, 114 / 95, **z +1.3**, 3.43 -> 3.28
+(-0.15). Fixes three of the big losses the user picked from the report: h5 43 -> 0 (Rg2+),
+Qh6 38 -> 0 (Qf6), Qxb2 43 -> 8 (Bb7); new big losses include e3g5 (42), Qxc4 (51),
+f4e3 (34). Runs took 5-7 min per set (warm generator cache, Python 3.15).
+**Switched on (user, 2026-12-03), for explanations (keep rule 4):** a line no longer ends
+with a pinned or attacked piece scored as safe. New baseline (`*_d4e.json`), vs step 5:
+game positions A 3.24 / B 3.31 (identical to the `--set` runs); puzzles 1-2,000 87.4% /
+94.2% / 96.1% (top-1 15 / 16, z -0.2; top-5 4 / 0, z +2.0); held-out 88.1% / 94.0% / 95.3%
+(13 / 9, z +0.9); masters January 3.8 (>= 20 in 5.2%), February 4.2 (5.3%).
+Explanations first fell to 97.8% faithful (8,163 / 8,349): a piece given up at the line's
+end (stand_pat: static - SEE loss) is in the score but no move shows it. Fixed in
+`explain.py`: scored feature `en_prise_end` (the side to move's largest en prise loss,
+from `search.en_prise_losses`, factored out of `stand_pat` with identical results: set A
+0 rows changed), set when the score shows the search counted it. Back to 100% (8,349).
+Reads e.g. "vs Bf1 (11%): mainly piece left en prise at the line's end, counted as lost
+(Bxg4: +0; Bf1: -500)". Test: `test_piece_given_up_at_the_line_end_is_named`.
+
+Summary of step 5: on every benchmark depth 4 is at least as good as depth 3, and better
+where the test has power: puzzles z +2.7 (first 2,000), held-out z +3.9 (older baseline),
+February masters z +2.7, January z +1.3; game positions neutral (z +0.8, +0.6; combined
++1.0). The cost is ~4x time per move.
+
+**Big losses on depth 4 (plan step 7, first part).** `bigloss_report.py` on `pos_d4.json`
+(`pos_d4_bigloss.html/.json`; published as the artifact "Big Losses, depth 4"). 44 positions
+losing >= 20 (depth 3: 43). Good move searched 31 / no good candidate 13 (depth 3: 30 / 13);
+end misjudged 29 / line wrong 15 (27 / 16). First missed opponent reply (>= 10 win%) in 29
+(26): searched 12, not searched 17, not generated 7 (16 / 10 / 6). Reading: the extra
+opponent ply mostly moves the miss from "searched, scored too low" to "generated but outside
+the 5 replies"; reply width is the obvious re-test on this tree. (Fixed on the way:
+`blunder_report.py` used a backslash inside an f-string expression, valid only on Python
+3.12+; the venv was 3.9.)
+
+**Where the moves that change come from (2026-12-04, analysis of saved runs, no new
+search).** Question: are game-position results noisy because small scoring changes flip
+near-tied candidates? Yes. Our own classification calls 73% of positions "several equal
+moves" (top candidates within EQUAL_GAP); those produce 89-95% of all changed moves in four
+paired runs (escapes and width 8, sets A and B; flip rate 9-25% vs 2-5% for "best of
+several good" and 0 for "only move"). In 37-48% of changed moves Stockfish's loss moves by
+<= 2 win% (a true tie, ignored by the sign test); the rest split close to evenly (escapes
+A 57 / 41, B 57 / 54; width 8 A 29 / 19, B 26 / 20). The "several equal" positions carry
+82-84% of the total loss (mean 3.7 vs 1.8-2.4 elsewhere) and 70 / 84 of the moves losing
+10+. So the evaluator calls moves equal that Stockfish separates, and a change is
+measured mostly through which tied move it happens to pick. The sign test stays unbiased
+(a change with no effect flips evenly), but its power is low: a real improvement shows as
+a slight tilt in a coin-flip process. Script: scratchpad `flips.py` (`kind` field of
+`pos_*.json`).
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -88,7 +222,7 @@ depth 6 as the check).
 - Named move features (pieces attacked, pinned pieces defended, king-zone squares covered,
   safe squares, ...) alone order 78% of near pairs the way Stockfish does.
 
-**Old baselines (depth-3 tree, commit 06a944a)**, to be replaced by step 5 of the plan:
+**Old baselines (depth-3 tree, commit 06a944a)**, replaced by the depth-4 baselines above:
 game positions A 3.61 (middlegame 4.78), B 3.55; puzzles 1-2,000 top-1/3/5 86.1% /
 93.3% / 95.8%, held-out 85.8% / 92.7% / 94.5%; masters (moves 9-40) loss 4.4 vs masters'
 1.2.
@@ -122,7 +256,9 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Halved weights; textbook weights | neutral (weights not the lever) | yes |
 | Queen-raid extension | rejected: pooled z +1.1 | maybe |
 | Hunted-queen term | pooled z +3.0, dropped by decision (patch for one symptom) | if the symptom remains |
-| Stand-pat escapes (`STAND_PAT_ESCAPES`) | neutral, switched off | yes |
+| Stand-pat escapes (`STAND_PAT_ESCAPES`) | depth 4: combined z +1.3, loss -0.15; **on since 2026-12-03, for explanations** | done |
 | Candidate ranking fitted to Stockfish (linear, and gradient-boosted trees) | no gain over the search's own ranking (z +0.1 to +2.1, inconsistent) | yes, the end-of-line features came from lopsided lines |
 | Deepening the top 3 candidates (`DEEPEN`) | neutral (z 0.0 to +0.9) | superseded by the symmetric tree |
-| **Symmetric tree, depth 4 (full generation plies 1-3)** | **neutral for play (z +1.0 on 2,000); adopted for explanations** | the new baseline |
+| **Symmetric tree, depth 4 (full generation plies 1-3)** | **game positions neutral (z +1.0 on 2,000); puzzles z +2.7, Feb masters z +2.7; the baseline since 2026-12-03** | |
+| Reply width 5 -> 8 on the symmetric tree | neutral: combined z +1.7, loss -0.05; not kept (user to decide) | |
+| Depth 6 on the symmetric tree | dropped for now (big losses are evaluation and generation, not depth) | later |

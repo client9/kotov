@@ -1,6 +1,7 @@
 # Plan: a symmetric search tree as the new baseline
 
-Status (2026-12-03): decided, not started. Results that led here: `docs/experiments.md`
+Status (2026-12-03): steps 1-5 done (results in `docs/experiments.md` section 2); step 6 changed
+(width 8 instead of depth 6, see below); step 7 started (big-loss report). Results that led here: `docs/experiments.md`
 section 2 (the error split and the symmetric-tree result); details of the earlier
 experiments in `docs/experiments-archive.md` ("Candidate ranking fitted to Stockfish",
 "Deepening the critical candidates", "Where a wrong score comes from", "Symmetric tree").
@@ -82,6 +83,23 @@ Estimates per 1,000-position set: depth 4 ~12 min (measured), depth 6 ~5-10 h.
      add up to the score).
 6. **Depth 6 check, overnight.** `--depth 6` against the depth-4 baseline on set A; if
    z >= 2, set B; if both pass, depth 6 becomes the baseline and step 5 is repeated.
+   Changed by the user (2026-12-03): run set B regardless of set A's z (z >= 2 is a high
+   bar; a sub-threshold gain may still matter). Fixed before either set was run: report
+   per set and the combined A + B paired test (2,000 positions) vs depth 4; combined
+   z >= 2 passes; below that the user decides from z, mean loss, >= 20 losses and phase.
+   **Inserted before depth 6 (user, 2026-12-03): reply width 5 -> 8 at depth 4**
+   (`--set REPLY_WIDTH=8`), because the depth-4 big-loss report moved the first missed
+   opponent reply from "searched, scored too low" to "generated, outside the 5 replies"
+   (17 of 29). Same rules, fixed before it ran: sets A and B vs `pos_d4` / `posb_d4`, B
+   regardless of A, combined A + B z >= 2 passes, otherwise the user decides. Width and
+   depth 6 are each tested against the width-5 depth-4 baseline, not combined. (Needed a
+   behaviour-neutral fix: `Searcher` read REPLY_WIDTH at import, so `--set` didn't reach it;
+   installed by the queue after step 5, per the rule below.)
+   **Depth 6 dropped (user, 2026-12-03)** after reading the depth-4 big-loss report: of the
+   44 losses >= 20, 29 are "end of line misjudged", and in 26 Stockfish's move (always
+   quiet; 5 king tucks) is never generated. Depth or width would fix few of them, and the
+   depth-6 run (~20 h) would block the CPU needed for evaluation work. Width 8 still runs
+   (one night). Depth 6 can be run later, e.g. over a weekend.
 7. **Rebuild the diagnostics on the new baseline:** `bigloss_report.py` on
    `pos_d4.json` (publish as before), the error split (line wrong vs end misjudged;
    scripts were in the session scratchpad, re-create from the description in

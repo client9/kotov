@@ -8,15 +8,16 @@ Commands: uci, isready, ucinewgame, setoption, position startpos|fen ... [moves 
 go [depth N] [movetime MS] [wtime/btime/winc/binc MS] [infinite], stop, quit.
 
 The search runs in a worker thread, so stop / isready / quit are answered while it runs.
-The search is iterative (depths 1..Depth); stop returns the best move of the last
-completed depth (or, before depth 1 completes, the first candidate).
+The search is iterative over depths of Depth's parity (2, 4 for the default 4: an odd
+depth gives the side to move an extra quiet move, search.py); stop returns the best move
+of the last completed depth (or, before the first completes, the first candidate).
 
 Time management, first version: full depth unless the clock is short. The budget per
 move is (time left) / 20 + 0.8 x increment (or movetime); if the average time of our
-full-depth moves so far exceeds it, search one ply less, and two plies less below a fifth
-of it. A timer stops the search at a hard limit (movetime, or a tenth of the time left).
+full-depth moves so far exceeds it, search two plies less (never below 2, so the depth
+stays even). A timer stops the search at a hard limit (movetime, or a tenth of the time left).
 
-Options: Depth (1-5), Book (on/off), BookChoice (popular/weighted), Explain (send the
+Options: Depth (1-6), Book (on/off), BookChoice (popular/weighted), Explain (send the
 move's reasoning as "info string").
 """
 
@@ -33,7 +34,7 @@ import search
 from candidates import MATE
 
 NAME = "human-chess"
-DEFAULT_AVG = 4.0       # assumed seconds per full-depth move before we have measured any
+DEFAULT_AVG = 6.0       # assumed seconds per full-depth move before we have measured any (depth 4: 1-14 s, mean ~6)
 
 
 class Stop(Exception):
@@ -69,7 +70,7 @@ class Engine:
         if cmd == "uci":
             self.send(f"id name {NAME} {play.engine_version()}")
             self.send("id author human-chess")
-            self.send(f"option name Depth type spin default {search.DEFAULT_DEPTH} min 1 max 5")
+            self.send(f"option name Depth type spin default {search.DEFAULT_DEPTH} min 1 max 6")
             self.send("option name Book type check default true")
             self.send("option name BookChoice type combo default popular var popular var weighted")
             self.send("option name Explain type check default true")
@@ -101,7 +102,7 @@ class Engine:
         j = args.index("value") if "value" in args else len(args)
         name, value = " ".join(args[i + 1:j]).lower(), " ".join(args[j + 1:])
         if name == "depth":
-            self.depth = max(1, min(5, int(value)))
+            self.depth = max(1, min(6, int(value)))
         elif name == "book":
             self.use_book = value.lower() == "true"
         elif name == "bookchoice" and value in ("popular", "weighted"):
@@ -140,11 +141,9 @@ class Engine:
             return self.depth, None
         avg = sum(self.times[-10:]) / len(self.times[-10:]) if self.times else DEFAULT_AVG
         depth = self.depth
-        if avg > budget:
-            depth -= 1
-        if avg / 5 > budget:
-            depth -= 1
-        return max(1, depth), hard
+        if avg > budget and depth > 2:
+            depth = max(2, depth - 2)    # same parity: an odd depth tilts the tree
+        return depth, hard
 
     def go(self, args):
         params, i = {}, 0
