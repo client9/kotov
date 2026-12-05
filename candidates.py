@@ -69,7 +69,8 @@ def _captured_value(board, move):
 
 
 def best_reply(board):
-    """The side to move's best immediate gain: mate-in-1, else its best capture by SEE.
+    """The side to move's best immediate gain: mate-in-1, else its best capture or queen
+    promotion by SEE (a promotion threat is a threat to win material: 00AuR h7 threatens h8=Q).
 
     Returns {"move": san or None, "loss": centipawns (>= 0), "mates": bool}, where
     "loss" is from the point of view of the side that just moved.
@@ -78,7 +79,7 @@ def best_reply(board):
     for mv in board.legal_moves:
         if gives_mate(board, mv):
             return {"move": board.san(mv), "loss": 0, "mates": True}
-        if board.is_capture(mv) and (not mv.promotion or mv.promotion == chess.QUEEN):
+        if (board.is_capture(mv) and not mv.promotion) or mv.promotion == chess.QUEEN:
             v = see(board, mv)
             if v > best["loss"]:
                 best = {"move": board.san(mv), "loss": v, "mates": False}

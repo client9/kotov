@@ -76,12 +76,14 @@ def _see_square(board, sq):
 
 
 def see(board, move):
-    """Net material won by `move` (a capture) after the full exchange on that square."""
+    """Net material won by `move` (a capture or a promotion) after the full exchange on
+    that square."""
     b = board.copy(stack=False)
     if b.is_en_passant(move):
         gain = VALUES[chess.PAWN]
     else:
-        gain = VALUES[b.piece_type_at(move.to_square)]
+        captured = b.piece_type_at(move.to_square)
+        gain = VALUES[captured] if captured else 0
     if move.promotion:
         gain += VALUES[move.promotion] - VALUES[chess.PAWN]
     b.push(move)

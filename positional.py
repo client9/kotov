@@ -31,7 +31,7 @@ import sys
 
 import chess
 
-from features import VALUES, king_shelter
+from features import VALUES, _see_square, king_shelter
 
 MAX_PHASE = 24
 PHASE_UNITS = {chess.KNIGHT: 1, chess.BISHOP: 1, chess.ROOK: 2, chess.QUEEN: 4}
@@ -82,7 +82,16 @@ TEXTBOOK_WEIGHTS = {
     # Pawns ahead in material; 0 in the middlegame, so a lead counts more as pieces
     # come off ("when ahead, trade pieces").
     "material_lead":        ("material lead as pieces come off",    0,  15),
+    # A pawn that queens on its side's next move: on the 7th rank, its side not to move
+    # (with the move, quiescence plays the promotion), the queening square free or a
+    # capture, and the queen not won back there (SEE). At a line's end the side to move
+    # stands pat, so the coming queen was counted as a pawn: puzzle 00EUu (2026-12-04),
+    # Kxh6 c1=Q+ g5 Qc6+ g6 Qc1+ Kg7 ends with f7 / h7 about to queen and scored below Kg7,
+    # whose line had White's queen inside it. A material fact, not fitted: FIXED_WEIGHTS.
+    "promotion_next":       ("pawn about to queen",              700, 700),
 }
+# Terms whose weight is material, not fitted: used as is with the fitted weights too.
+FIXED_WEIGHTS = ("promotion_next",)
 # (A king-attack term - attackers on the king zone, weighted, squared, with the queen -
 # was tried and removed: neutral on the game-position benchmark; see docs/experiments.md.
 # features.king_attack remains as a perception feature.)
@@ -105,6 +114,8 @@ if os.path.exists(_FIT_PATH):
         # Terms added after this fit have no fitted weight yet: they count 0 until refit.
         for _t, (_label, _mg, _eg) in TEXTBOOK_WEIGHTS.items():
             FITTED_WEIGHTS.setdefault(_t, (_label, 0, 0))
+        for _t in FIXED_WEIGHTS:
+            FITTED_WEIGHTS[_t] = TEXTBOOK_WEIGHTS[_t]
         EVAL_SCALE = _fit["heldout"]["fitted"]["scale"]
 
 TERMS = list(TEXTBOOK_WEIGHTS)
@@ -262,7 +273,51 @@ def side_counts(board, color):
                 c["unstoppable_passers"] += 1
     lead = _material(board, color) - _material(board, them)
     c["material_lead"] = max(0, lead) / 100
+    if board.turn == them:
+        c["promotion_next"] = promotion_next(board, color)
     return c
+
+
+def promotion_next(board, color):
+    """1 if a `color` pawn could queen safely on `color`'s next move (`color` not to move)
+    and no quiet reply of the side to move stops it. Safely: queen minus pawn, plus any
+    capture, minus what the side to move then wins back on the square (SEE), is positive.
+    Stops: after the reply no promotion is safe (the pawn taken or blocked, the square
+    guarded). Checks don't count as stopping it: they only delay it (00EUu). Else 0."""
+    seventh = chess.BB_RANK_7 if color == chess.WHITE else chess.BB_RANK_2
+    if not board.pieces_mask(chess.PAWN, color) & seventh:
+        return 0
+    b = board.copy(stack=False)
+    b.turn = color
+    b.ep_square = None
+    if not _safe_promotion(b, color, seventh):
+        return 0
+    b = board.copy(stack=False)
+    for mv in list(b.legal_moves):
+        if b.gives_check(mv):
+            continue
+        b.push(mv)
+        safe = _safe_promotion(b, color, seventh)
+        b.pop()
+        if not safe:
+            return 0
+    return 1
+
+
+def _safe_promotion(b, color, seventh):
+    """`color` (to move in b) can queen a pawn and keep a gain: see promotion_next."""
+    pawns = b.pieces_mask(chess.PAWN, color) & seventh
+    for mv in b.generate_pseudo_legal_moves(from_mask=pawns):
+        if mv.promotion != chess.QUEEN or not b.is_legal(mv):
+            continue
+        captured = b.piece_type_at(mv.to_square)
+        gain = VALUES[chess.QUEEN] - VALUES[chess.PAWN] + (VALUES[captured] if captured else 0)
+        b.push(mv)
+        gain -= _see_square(b, mv.to_square)
+        b.pop()
+        if gain > 0:
+            return True
+    return False
 
 
 def _promotion_ply(moves, to_move):
