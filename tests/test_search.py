@@ -61,6 +61,18 @@ def test_qsearch_sees_quiet_mate_at_line_end(monkeypatch):
     assert score < MATE - 1000
 
 
+def test_qsearch_sees_mate_after_stand_pat_escape(monkeypatch):
+    # Puzzle 00dRh line: the attacked Bb7 escapes to c8, but then White mates with Qe8#.
+    # Without LEAF_MATE_ESCAPES the escape stood on the static score.
+    b = chess.Board("7k/1b2Q1pp/pb3p2/1p6/1P2P2K/PB6/6q1/3RR3 b - - 3 28")
+    s = Searcher()
+    _, line = s.qsearch(b, -10 * MATE, 10 * MATE, 0)
+    assert [m.uci() for m in line][:1] != ["b7c8"]
+    monkeypatch.setattr(search, "LEAF_MATE_ESCAPES", False)
+    _, line = s.qsearch(b, -10 * MATE, 10 * MATE, 0)
+    assert [m.uci() for m in line][:1] == ["b7c8"]
+
+
 def test_search_finds_mate_in_one_and_scores_it():
     b = board_from_moves("f3 e5 g4")
     r = analyze_moves(b, depth=1, eval="material")
@@ -287,3 +299,15 @@ def test_threat_is_searched_and_named():
     bh7 = next(x for x in r["ranked"] if x["move"] == "Bh7")
     assert "allows Nh5" in bh7["reasons"] and bh7["pv"][1] == "Nh5"
 
+
+
+@pytest.mark.slow
+def test_four_extensions_see_the_rook_check(monkeypatch):
+    # Lichess 00Upm: Rh1+ is solved with 4 extensions per line; with 2 the forcing
+    # line ran out and cxd4 ranked first.
+    import search
+    b = chess.Board("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30")
+    monkeypatch.setattr(search, "EXTENSIONS", 4)
+    assert search.analyze_moves(b)["ranked"][0]["move"] == "Rh1+"
+    monkeypatch.setattr(search, "EXTENSIONS", 2)
+    assert search.analyze_moves(b)["ranked"][0]["move"] == "cxd4"

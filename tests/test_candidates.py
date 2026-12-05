@@ -217,3 +217,11 @@ def test_reason_text_drops_plain_check_when_named():
     assert reason_text(["check", "discovered check by Rook h3", "stops threat Rd3+"]) == \
         "discovered check by Rook h3, stops threat Rd3+"
     assert reason_text(["check", "captures Pawn e5"]) == "check, captures Pawn e5"
+
+
+def test_best_reply_counts_queen_promotion():
+    # A pawn on the 7th threatens to queen (00AuR: h7 threatens h8=Q); a guarded square doesn't.
+    b = chess.Board("8/P7/7k/8/8/8/8/K7 w - - 0 1")
+    assert best_reply(b) == {"move": "a8=Q", "loss": 800, "mates": False}
+    assert best_reply(chess.Board("1r6/P7/7k/8/8/8/8/K7 w - - 0 1"))["move"] == "axb8=Q"
+    assert best_reply(chess.Board("r7/P7/7k/8/8/8/8/K7 w - - 0 1"))["move"] is None

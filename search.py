@@ -68,6 +68,9 @@ STAND_PAT_ESCAPES = True
 # docs/experiments.md). At quiescence depth 0 (the end of the main line), not in check:
 # any checking move that mates scores as mate.
 LEAF_MATE = True
+# ... and after a stand-pat escape too: a line ending with a piece escaping (Bc8) was scored
+# by the static evaluation though the other side then mates in one (Qe8#, puzzle 00dRh).
+LEAF_MATE_ESCAPES = True
 DEFAULT_DEPTH = 4       # even: each side gets two quiet moves per line (see the docstring)
 # Fixes from the puzzle-miss diagnosis (CLAUDE.md), switchable for measurement:
 ROOT_ALL_CHECKS = True    # search every check at the root, not only the top ROOT_WIDTH
@@ -76,7 +79,9 @@ ALL_CHECKS_FULL = True    # ... and at every full-generation ply, not only the t
 # calculates a forcing line to its end. At most EXTENSIONS per line, shared by:
 # (Extending forced replies, <= 2 legal moves, was tried: no change, since such
 # replies almost always answer a check. A budget of 3 gained 0.1 point for +15% nodes.)
-EXTENSIONS = 2
+# 4 since 2026-12-05: puzzles z +3.9 (15 / 0), set A z +2.0, set B z +1.3, +42% nodes;
+# 6 added 3 puzzles (00dRh) for +107% nodes, identical on game positions.
+EXTENSIONS = 4
 # Opening book (book.py): book moves join the root candidates; those the search finds within
 # BOOK_MAX_LOSS win% of its own best move are played first, most played first (or, with
 # book_choice="weighted", one picked in proportion to how often masters played it).
@@ -280,7 +285,7 @@ class Searcher:
                 return -(MATE - ply), []
             best = -INF
         else:
-            if qd == 0 and LEAF_MATE:
+            if LEAF_MATE and (qd == 0 or (LEAF_MATE_ESCAPES and not escapes)):
                 for mv in board.legal_moves:
                     if board.gives_check(mv):
                         board.push(mv)

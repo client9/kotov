@@ -222,3 +222,15 @@ def test_bf6_rg8_costs_black_kingside_castling():
     assert king_stuck_centre(b, chess.WHITE) == 0
 
 
+
+
+def test_promotion_next():
+    # White's a7 pawn queens next move and nothing Black plays stops it.
+    assert positional.promotion_next(chess.Board("8/P7/7k/8/8/8/8/K7 b - - 0 1"), chess.WHITE) == 1
+    # A quiet reply stops it: ...Rb8 (or ...Ra2) guards the queening square.
+    assert positional.promotion_next(chess.Board("8/P7/7k/8/8/8/1r6/7K b - - 0 1"), chess.WHITE) == 0
+    # Only checks stop it (...Nb6+ or ...Nf6+ against Kd5): checks only delay it (00EUu).
+    assert positional.promotion_next(chess.Board("8/P2n4/7k/3K4/8/8/8/8 b - - 0 1"), chess.WHITE) == 1
+    # No pawn on the 7th, or the queening square is guarded now.
+    assert positional.promotion_next(chess.Board("8/8/P6k/8/8/8/8/K7 b - - 0 1"), chess.WHITE) == 0
+    assert positional.promotion_next(chess.Board("r7/P7/7k/8/8/8/8/K7 b - - 0 1"), chess.WHITE) == 0

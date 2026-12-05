@@ -331,3 +331,11 @@ def test_king_attack_queen_and_pawns_near_the_king():
     assert a["units"] == 7 and a["danger"] == 49
     b.remove_piece_at(chess.G6)
     assert king_attack(b, chess.BLACK)["danger"] == 0
+
+
+def test_see_of_non_capturing_promotion():
+    # a8=Q wins queen minus pawn; with a rook on b8 the new queen is taken; axb8=Q wins both.
+    assert see(chess.Board("8/P7/7k/8/8/8/8/K7 w - - 0 1"), mv("a7a8q")) == 800
+    b = chess.Board("1r6/P7/7k/8/8/8/8/K7 w - - 0 1")
+    assert see(b, mv("a7a8q")) == 800 - 900
+    assert see(b, mv("a7b8q")) == 500 + 800

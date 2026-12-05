@@ -14,6 +14,7 @@ import argparse
 import json
 import time
 from collections import defaultdict
+import ast
 from multiprocessing import Pool
 
 import chess
@@ -159,6 +160,12 @@ def format_comparison(old, new):
     return "\n".join(lines)
 
 
+def _set_consts(consts):
+    import search
+    for k, v in consts:            # --set NAME=VALUE: a search.py switch, for A/B runs
+        setattr(search, k, v)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("path")
@@ -173,6 +180,8 @@ def main(argv=None):
                     help="print N puzzles where search made the rank worse")
     ap.add_argument("--save", help="write per-puzzle results (JSON) for a later --compare")
     ap.add_argument("--compare", help="results JSON from an earlier --save: list puzzles solved/lost at top-1")
+    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                    help="switch a search.py constant, for A/B runs (as bench_positions.py)")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
     args = ap.parse_args(argv)
@@ -183,8 +192,10 @@ def main(argv=None):
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.offset + args.limit))[args.offset:]
     work = [(row, args.depth, args.eval) for row in rows]
+    consts = [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)]
+    _set_consts(consts)
     if args.jobs > 1:
-        with Pool(args.jobs) as pool:
+        with Pool(args.jobs, initializer=_set_consts, initargs=(consts,)) as pool:
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
