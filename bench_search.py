@@ -35,8 +35,10 @@ def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, consts=()):
     first = solution[0]
     m1 = gives_mate(board, first)
     t0 = time.time()
-    # The setup move is the game history (repetition).
-    r = rust_client.analyze_board(board, depth=depth, eval=eval, set=dict(consts))
+    # The setup move is the game history (repetition). All legal moves when the generator
+    # has none, as in games (play.py).
+    r = rust_client.analyze_board(board, depth=depth, eval=eval, fallback_all=True,
+                                  set=dict(consts))
     elapsed = time.time() - t0
     # Candidate order = root order before search (depth-independent).
     cand_rows = sorted(r["ranked"], key=lambda x: x["cand_index"])
