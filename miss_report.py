@@ -109,8 +109,10 @@ def which_wrong(chosen, good):
             else "our move overrated" if over else "near-tie")
 
 
-def _missed_reply(pos, k, line, sf_w, sf_best):
-    """The opponent's reply after ply k+1 when Stockfish's is MISSED+ win% better for them."""
+def _missed_reply(pos, k, line, sf_w, sf_best, root_threat=None):
+    """The opponent's reply after ply k+1 when Stockfish's is MISSED+ win% better for them.
+    `root_threat`: the opponent's threat found at the root (uci); the search tries it first
+    as the reply to every root move."""
     ours_reply = chess.Move.from_uci(line[k + 1])
     if sf_best == ours_reply.uci():
         return None
@@ -125,7 +127,9 @@ def _missed_reply(pos, k, line, sf_w, sf_best):
     switches = rust_client.switches()
     full = k + 1 < switches["DEFAULT_DEPTH"]
     width = switches["REPLY_WIDTH"] if full else None
-    if full:
+    if k == 0 and sf_best == root_threat:
+        looked = True
+    elif full:
         looked = pos.gives_check(sb) or (rank is not None and rank <= width)
     else:
         looked = pos.is_check() or pos.is_capture(sb) or bool(sb.promotion)
@@ -134,7 +138,7 @@ def _missed_reply(pos, k, line, sf_w, sf_best):
             "width": width, "full": full, "n_gen": len(g)}
 
 
-def follow(board, line, us, our_win, puzzle_line=None, check_replies=False):
+def follow(board, line, us, our_win, puzzle_line=None, check_replies=False, root_threat=None):
     """Our expected line from `board`: our and Stockfish's win% (for us) after every ply,
     the puzzle's move at each ply, a missed opponent reply, and the end position."""
     pos = board.copy()
@@ -155,7 +159,7 @@ def follow(board, line, us, our_win, puzzle_line=None, check_replies=False):
                       "ours": _ours(pos, us)})
         if (check_replies and missed is None and pos.turn != us and k + 1 < len(line)
                 and line[k + 1] != "0000"):
-            missed = _missed_reply(pos, k, line, sf_w, sf_best)
+            missed = _missed_reply(pos, k, line, sf_w, sf_best, root_threat)
     last = next((t for t in reversed(trace) if t["sf"] is not None), None)
     out = {"trace": trace, "diverge": diverge, "missed": missed, "end_fen": pos.fen(),
            "end_sf": last["sf"] if last else None,
@@ -208,7 +212,8 @@ def diagnose(board, meta, reference=None, puzzle_line=None):
         out["which"] = which_wrong(chosen, good)
         out["good_line"] = follow(board, good["pv_uci"], us, good["win"],
                                   puzzle_line if good is ref_row else None)
-    out["our_line"] = follow(board, chosen["pv_uci"], us, chosen["win"], check_replies=True)
+    threat = (a.get("threat") or {}).get("uci")
+    out["our_line"] = follow(board, chosen["pv_uci"], us, chosen["win"], check_replies=True, root_threat=threat)
     if out["cause"] != "our move also good":
         after = board.copy()
         after.push(chess.Move.from_uci(chosen["uci"]))
