@@ -185,6 +185,11 @@ fn features(
     };
     match ending {
         Ending::Mate => add(Feature::Mate, "checkmate", score),
+        Ending::UnprovenMate => add(
+            Feature::Mate,
+            "checkmate, not checked against every defense",
+            score,
+        ),
         Ending::Draw(draw) => add(Feature::Draw, draw_text(draw), 0),
         Ending::Evaluation | Ending::SurrenderedPiece(_) => {
             add(
@@ -315,6 +320,8 @@ fn draw_text(draw: Draw) -> &'static str {
         Draw::Repetition => "repetition of an earlier position",
         Draw::Stalemate => "stalemate",
         Draw::InsufficientMaterial => "insufficient material",
+        Draw::FiftyMoves => "50-move rule",
+        Draw::SeventyFiveMoves => "75-move rule",
     }
 }
 
@@ -349,10 +356,14 @@ fn describe_difference(
     best_name: &str,
     other_name: &str,
 ) -> String {
-    if matches!(best.ending, Ending::Mate) || matches!(other.ending, Ending::Mate) {
+    let mates =
+        |features: &Features| matches!(features.ending, Ending::Mate | Ending::UnprovenMate);
+    if mates(best) || mates(other) {
         let mate_text = |features: &Features| match features.ending {
             Ending::Mate if features.total() > 0 => "mates",
             Ending::Mate => "gets mated",
+            Ending::UnprovenMate if features.total() > 0 => "likely mates",
+            Ending::UnprovenMate => "likely gets mated",
             _ => "no mate",
         };
         return format!(

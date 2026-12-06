@@ -163,8 +163,7 @@ def switches():
 
 
 def terms():
-    """Every evaluation term in order: [{"term", "label", "mg", "eg"}] with the textbook
-    weights (cp per unit, middlegame and endgame)."""
+    """Evaluation terms in order, with textbook weights (mg, eg) and a fixed-weight flag."""
     return _get().request({"terms": True})["terms"]
 
 

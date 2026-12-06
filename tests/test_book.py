@@ -1,3 +1,6 @@
+import shutil
+import subprocess
+
 import chess
 import pytest
 
@@ -24,3 +27,17 @@ def test_lookup_lists_book_moves_most_played_first():
 
 def test_out_of_book_is_empty():
     assert book.lookup(board("a3 h6 h3")) == []
+
+
+@pytest.mark.skipif(not shutil.which("zstd"), reason="requires zstd")
+def test_failed_decompression_preserves_the_existing_book(tmp_path, monkeypatch):
+    pgn = b'[Event "Classical"]\n[WhiteElo "2500"]\n[BlackElo "2500"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n'
+    frame = subprocess.check_output(["zstd", "-qc"], input=pgn)
+    source = tmp_path / "broadcast_2024-03.pgn.zst"
+    source.write_bytes(frame + frame[:len(frame) // 2])
+    output = tmp_path / "book.json"
+    output.write_text("original")
+    monkeypatch.setattr(book, "BOOK_PATH", output)
+    with pytest.raises(subprocess.CalledProcessError):
+        book.build([source], jobs=1)
+    assert output.read_text() == "original"

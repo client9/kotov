@@ -1,10 +1,13 @@
 import io
+import shutil
+import subprocess
 from pathlib import Path
 
 import chess
+import pytest
 
 from bench_puzzles import (captured_square, format_summary, iter_puzzles, main,
-                           puzzle_position, score_hanging_piece, summarize)
+                           open_puzzles, puzzle_position, score_hanging_piece, summarize)
 
 FIXTURE = Path(__file__).parent / "puzzles_fixture.csv"
 
@@ -27,6 +30,18 @@ def test_iter_puzzles_filters_by_theme_and_limit():
     assert "0000D" not in fixture_rows("hangingPiece")
     with open(FIXTURE, newline="") as f:
         assert len(list(iter_puzzles(f, "hangingPiece", limit=2))) == 2
+
+
+@pytest.mark.skipif(not shutil.which("zstd"), reason="requires zstd")
+def test_truncated_puzzle_stream_fails_on_eof_but_allows_a_row_limit(tmp_path):
+    frame = subprocess.check_output(["zstd", "-qc", FIXTURE])
+    path = tmp_path / "puzzles.csv.zst"
+    path.write_bytes(frame + frame[:len(frame) // 2])
+    with open_puzzles(path) as stream:
+        assert len(list(iter_puzzles(stream, limit=1))) == 1
+    with pytest.raises(subprocess.CalledProcessError):
+        with open_puzzles(path) as stream:
+            list(iter_puzzles(stream))
 
 
 def test_puzzle_position_applies_setup_move():

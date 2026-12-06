@@ -26,8 +26,9 @@ def test_self_play_game_finishes_with_legal_pgn():
 def test_game_ends_by_rule():
     us = play.Ours(depth=1, explain=False)
     # White mates in one: Qxf7#.
-    game, records = play.play_game(us, us, moves="e4 e5 Bc4 Nc6 Qh5 Nf6", max_plies=4)
+    game, records = play.play_game(us, us, moves="e4 e5 Bc4 Nc6 Qh5 Nf6", max_plies=1)
     assert game.headers["Result"] == "1-0"
+    assert game.headers["Termination"] == "normal"
     assert records[0]["san"] == "Qxf7#"
     assert "checkmate" in game.end().comment
 

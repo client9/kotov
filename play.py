@@ -270,10 +270,9 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
         board.push(mv)
     players = {chess.WHITE: white, chess.BLACK: black}
     records, streak, quiet, result, how, detail = [], 0, 0, "*", "unterminated", "max plies"
+    outcome = board.outcome(claim_draw=True)
     for _ in range(max_plies):
-        outcome = board.outcome(claim_draw=True)
         if outcome:
-            result, how, detail = outcome.result(), "normal", TERMINATION[outcome.termination]
             break
         player = players[board.turn]
         san_ply = f"{board.fullmove_number}{'.' if board.turn else '...'}"
@@ -289,7 +288,8 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
         before = board.copy(stack=False)
         san = board.san(mv)
         board.push(mv)
-        cp = referee.score(board) if referee and not board.is_game_over() else None
+        outcome = board.outcome(claim_draw=True)
+        cp = referee.score(board) if referee and outcome is None else None
         if cp is not None:
             text = f"{text} {_eval_tag(cp)}" if text else _eval_tag(cp)
         parent = node
@@ -301,6 +301,8 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
                         "analysis": info["analysis"] if info else None})
         log(f"{san_ply} {san:<7} {secs:5.1f}s" + (f"  ref {cp:+d}" if cp is not None else "")
             + (f"  {{{comment(info)}}}" if info else ""))
+        if outcome:
+            break
         if cp is not None:
             sign = (cp >= ADJ_CP) - (cp <= -ADJ_CP)
             streak = streak + sign if sign and (streak == 0 or (streak > 0) == (sign > 0)) else sign
@@ -316,6 +318,8 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
                     result, how = "1/2-1/2", "adjudication"
                     detail = f"referee eval within {dcp} cp for {dplies} plies"
                     break
+    if outcome:
+        result, how, detail = outcome.result(), "normal", TERMINATION[outcome.termination]
     game.headers.update({
         "Event": "human-chess game", "Site": "local",
         "Date": datetime.date.today().strftime("%Y.%m.%d"), "Round": "-",

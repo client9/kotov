@@ -14,12 +14,19 @@ use crate::{
     notation::{color_name, san},
     openings::NamedOpening,
     positional::Weights,
-    search::{Analysis, Threat, mate_in},
+    search::{Analysis, Threat, mate_in, unproven_mate_in},
 };
 
-/// A search score: centipawns, or "#n" for a mate in n ("#-n" when getting mated).
+/// A search score: centipawns, or "#n" for a mate in n ("#-n" when getting mated), "#n?"
+/// for a mate the candidates found but that was not checked against every defense.
 pub fn score_text(score: i32) -> String {
-    mate_in(score).map_or_else(|| format!("{score:+}"), |moves| format!("#{moves}"))
+    if let Some(moves) = mate_in(score) {
+        format!("#{moves}")
+    } else if let Some(moves) = unproven_mate_in(score) {
+        format!("#{moves}?")
+    } else {
+        format!("{score:+}")
+    }
 }
 
 /// Reasons for display: a discovered or double check replaces the plain "check".

@@ -70,7 +70,11 @@ def _init(path, nodes, use_book=True):
 
 def _analyse(board, mv=None):
     """(win% for the side to move, Stockfish's first move); cached. mv=None: free search."""
-    key = f"{_engine_id}|{_nodes}|{board.fen()}|{mv.uci() if mv else 'best'}"
+    # The same final FEN can carry different repetition rights.
+    key = json.dumps([
+        _engine_id, _nodes, board.chess960, board.root().fen(en_passant="fen"),
+        [move.uci() for move in board.move_stack], mv.uci() if mv else None,
+    ], separators=(",", ":"))
     row = _db.execute("SELECT win, best FROM sf WHERE k = ?", (key,)).fetchone()
     if row:
         return row[0], row[1]

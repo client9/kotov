@@ -11,6 +11,7 @@ Rules, in order:
 2. Model: our_cp = material + sum over terms of k_t * textbook_cp_t.
    Each term keeps its textbook middlegame/endgame *shape*; the data only sets
    its *size* k_t ("passed pawns are worth 1.4x the textbook value").
+   Engine terms marked fixed keep their textbook weight throughout the fit.
    Material stays at our piece values (P=100 ...); one scale `a` converts our
    centipawns to Stockfish's: stockfish_cp ~ a * our_cp.
 3. Fit in win-probability space (Texel tuning): minimise the squared error
@@ -44,6 +45,7 @@ Usage:
 
 import argparse
 import json
+from functools import cache
 from multiprocessing import Pool
 
 import chess
@@ -67,18 +69,29 @@ def features(board):
     return e["phase"], e["material"], e["terms"], e["quiet"], e["structured"]
 
 
-_terms = None
+@cache
+def term_specs():
+    return {term["term"]: term for term in rust_client.terms()}
 
 
+@cache
 def textbook():
     """{term: (label, middlegame cp, endgame cp)} in the evaluation's order (the engine's
     textbook weights)."""
-    global _terms
-    if _terms is None:
-        whole = lambda x: int(x) if x == int(x) else x
-        _terms = {t["term"]: (t["label"], whole(t["mg"]), whole(t["eg"]))
-                  for t in rust_client.terms()}
-    return _terms
+    whole = lambda x: int(x) if x == int(x) else x
+    return {name: (term["label"], whole(term["mg"]), whole(term["eg"]))
+            for name, term in term_specs().items()}
+
+
+def fit_parameters(previous, only):
+    """Initial multipliers and the mask of terms the optimizer may update."""
+    free = []
+    initial = []
+    for name, term in term_specs().items():
+        update = not term["fixed"] and (not only or name in only)
+        free.append(update)
+        initial.append(1.0 if term["fixed"] or update else previous.get(name, 0.0))
+    return initial, free
 
 
 def _row(line, max_cp=None, mate_max_phase=None):
@@ -200,6 +213,17 @@ def main(argv=None):
         raise SystemExit("--mates needs --max-phase")
     X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
                                            args.max_phase if args.mates else None)
+    try:
+        with open(OUT) as f:
+            previous_fit = json.load(f)
+            prev = (previous_fit["multipliers"] if previous_fit.get("use", True)
+                    else dict.fromkeys(textbook(), 1.0))
+    except (OSError, KeyError):
+        prev = None
+    if args.only:
+        unfittable = set(args.only) - {name for name, term in term_specs().items() if not term["fixed"]}
+        if unfittable or prev is None:
+            raise SystemExit(f"--only needs tunable terms and an existing fit ({sorted(unfittable)})")
     test = np.arange(len(y)) % 5 == 0
     Xtr, ytr, Xte, yte = X[~test], y[~test], X[test], y[test]
     ste = structured[test]
@@ -208,22 +232,12 @@ def main(argv=None):
     print(f"Read {n_read} positions; {len(y)} quiet ({len(y) / n_read:.0%}); "
           f"train {len(ytr)}, held out {len(yte)} ({int(ste.sum())} with a named structure).\n")
 
-    try:
-        with open(OUT) as f:
-            prev = json.load(f)["multipliers"]
-    except (OSError, KeyError):
-        prev = None
-    if args.only:
-        unknown = set(args.only) - set(textbook())
-        if unknown or prev is None:
-            raise SystemExit(f"--only needs known terms and an existing fit ({sorted(unknown)})")
-        k0 = [prev.get(t, 1.0) if t not in args.only else 1.0 for t in textbook()]
-        k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=[t in args.only for t in textbook()])
-    else:
-        k_fit, _ = fit(Xtr, ytr)
+    k0, free = fit_parameters(prev, args.only)
+    k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=free)
     models = {"material only": np.zeros(len(textbook())), "textbook": np.ones(len(textbook())), "fitted": k_fit}
     if prev is not None:
-        models["previous"] = np.array([prev.get(t, 0.0) for t in textbook()])   # new terms: 0
+        models["previous"] = np.array([1.0 if term["fixed"] else prev.get(name, 0.0)
+                                       for name, term in term_specs().items()])
     scores = {}
     # The scale converts our cp to Stockfish's for win%; fit it on cp-scored positions only
     # (with --mates the mate-scored ones would shift it and the win% labels with it).

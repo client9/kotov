@@ -92,7 +92,9 @@ def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
         if is_mate_score(m["score"]):
             ok = mate is not None and (mate > 0) == (m["score"] > 0)
         else:
-            ok = mate is None and f["total"] == m["score"]
+            # An unproven mate (the line ends in mate, not every defense checked) is scored
+            # below the mate range and named as a mate feature with that score.
+            ok = f["total"] == m["score"]
         if ok:
             faithful += 1
         else:

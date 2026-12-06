@@ -48,7 +48,8 @@ def test_weighted_book_pick():
 def test_evaluate_and_terms_for_the_weight_fit():
     import fit_weights
     terms = rust_client.terms()
-    assert terms[0] == {"term": "passed_pawns", "label": "passed pawns", "mg": 10.0, "eg": 20.0}
+    assert terms[0] == {"term": "passed_pawns", "label": "passed pawns", "mg": 10.0, "eg": 20.0,
+                        "fixed": False}
     assert list(fit_weights.textbook())[:2] == ["passed_pawns", "passed_advance"]
     phase, material, values, quiet, structured = fit_weights.features(chess.Board())
     assert (phase, material, quiet, structured) == (24, 0, True, False)
@@ -59,6 +60,21 @@ def test_evaluate_and_terms_for_the_weight_fit():
     # An isolated queen's pawn: a named structure.
     b = chess.Board("r3r1k1/pb3ppp/1pn5/3p1q2/4n3/PP1BQNP1/1B3P1P/R3R1K1 b - - 2 18")
     assert fit_weights.features(b)[4]
+
+
+def test_fit_keeps_the_engines_fixed_promotion_weight():
+    import fit_weights
+    import numpy as np
+
+    promotion = list(fit_weights.textbook()).index("promotion_next")
+    assert fit_weights.term_specs()["promotion_next"]["fixed"]
+    for only in (None, ["passed_pawns"]):
+        initial, free = fit_weights.fit_parameters({"promotion_next": 0.0}, only)
+        samples = np.zeros((2, 1 + len(initial)))
+        samples[:, 1 + promotion] = [700.0, -700.0]
+        fitted, _ = fit_weights.fit(samples, np.zeros(2), steps=3, k0=initial, free=free)
+        assert not free[promotion]
+        assert fitted[promotion] == 1.0
 
 
 def test_breakdown_is_from_the_given_side():

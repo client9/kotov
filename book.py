@@ -18,16 +18,16 @@ Run: python book.py build             (writes data/book/book.json)
 """
 
 import glob
-import io
 import json
 import os
-import subprocess
 import sys
 from collections import defaultdict
 from multiprocessing import Pool
 
 import chess
 import chess.pgn
+
+from compressed_input import open_zstd
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BOOK_PATH = os.path.join(HERE, "data", "book", "book.json")
@@ -89,27 +89,25 @@ def _count_file(path):
     """(games, {position: {uci: [games, score for the side to move]}}) for one month."""
     counts = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
     games = 0
-    proc = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE)
-    f = io.TextIOWrapper(proc.stdout, encoding="utf-8", errors="replace")
-    while True:
-        try:
-            r = chess.pgn.read_game(f, Visitor=_OpeningMoves)
-        except (ValueError, AssertionError):
-            continue
-        if r is None:
-            break
-        if r is SKIPPED:
-            continue
-        headers, moves = r
-        white = RESULTS[headers["Result"]]
-        b = chess.Board()
-        for mv in moves:
-            c = counts[key(b)][mv.uci()]
-            c[0] += 1
-            c[1] += white if b.turn == chess.WHITE else 1 - white
-            b.push(mv)
-        games += 1
-    proc.wait()
+    with open_zstd(path, errors="replace") as f:
+        while True:
+            try:
+                r = chess.pgn.read_game(f, Visitor=_OpeningMoves)
+            except (ValueError, AssertionError):
+                continue
+            if r is None:
+                break
+            if r is SKIPPED:
+                continue
+            headers, moves = r
+            white = RESULTS[headers["Result"]]
+            b = chess.Board()
+            for mv in moves:
+                c = counts[key(b)][mv.uci()]
+                c[0] += 1
+                c[1] += white if b.turn == chess.WHITE else 1 - white
+                b.push(mv)
+            games += 1
     return games, {k: dict(v) for k, v in counts.items()}
 
 

@@ -9,6 +9,14 @@ use shakmaty::{
     zobrist::Zobrist64,
 };
 
+pub(crate) const FIFTY_MOVE_PLIES: u32 = 100;
+pub(crate) const SEVENTY_FIVE_MOVE_PLIES: u32 = 150;
+
+pub(crate) fn can_claim_fifty_moves(position: &Chess, legal: &[Move]) -> bool {
+    position.halfmoves() >= FIFTY_MOVE_PLIES
+        || (position.halfmoves() == FIFTY_MOVE_PLIES - 1 && legal.iter().any(|mv| !mv.is_zeroing()))
+}
+
 #[derive(Debug)]
 pub enum GameError {
     Fen(ParseFenError),
@@ -56,6 +64,10 @@ impl Game {
 
     pub fn position(&self) -> &Chess {
         &self.position
+    }
+
+    pub fn is_game_over(&self) -> bool {
+        self.position.halfmoves() >= SEVENTY_FIVE_MOVE_PLIES || self.position.is_game_over()
     }
 
     pub fn fen(&self) -> Fen {
@@ -108,7 +120,7 @@ impl Game {
     /// Checks the real game's reversible history before the current root.
     /// Search must skip this check on the root itself and on lines containing a pass.
     pub fn was_played_before_root(&self, position: &Chess) -> bool {
-        self.prior_positions.contains(&repetition_key(position))
+        !self.prior_positions.is_empty() && self.prior_positions.contains(&repetition_key(position))
     }
 
     pub(crate) fn positions_backwards(&self) -> impl Iterator<Item = &Chess> {
@@ -139,7 +151,6 @@ pub(crate) fn pass(position: &Chess) -> Option<Chess> {
         setup.fullmoves = NonZeroU32::new(setup.fullmoves.get().saturating_add(1))
             .expect("fullmove count stays positive");
     }
-    setup.halfmoves = setup.halfmoves.saturating_add(1);
     setup.swap_turn();
     Chess::from_setup(setup, position.castles().mode()).ok()
 }

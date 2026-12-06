@@ -288,7 +288,7 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
         let terms: Vec<_> = Term::all()
             .map(|term| {
                 let (mg, eg) = textbook.weight(term);
-                json!({"term": term.name(), "label": textbook.label(term), "mg": mg, "eg": eg})
+                json!({"term": term.name(), "label": textbook.label(term), "mg": mg, "eg": eg, "fixed": term.is_fixed()})
             })
             .collect();
         return Ok(json!({ "terms": terms }));

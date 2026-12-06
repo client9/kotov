@@ -4,7 +4,10 @@ use human_chess::notation::san;
 use human_chess::{
     game::Game,
     positional::{Weights, material},
-    search::{Analysis, Evaluation, MoveKind, Options, Ply, RankedMove, analyze, win_probability},
+    search::{
+        Analysis, Draw, Ending, Evaluation, MoveKind, Options, Ply, RankedMove, analyze,
+        is_mate_score, unproven_mate_in, win_probability,
+    },
     tactics::MATE,
 };
 use shakmaty::Position;
@@ -112,6 +115,78 @@ fn mate_in_two_is_found() {
     assert_eq!(top.san, "Qh7+");
     assert_eq!(top.score, MATE - 3); // mate on ply 3
     assert_eq!(pv(&analysis, &game, "Qh7+"), ["Qh7+", "Kxh7", "g8=Q#"]);
+}
+
+#[test]
+fn a_mate_score_requires_every_legal_defense_to_lose() {
+    // After Bc7, ...Kb4 escapes mate in three and the candidate generator omits it.
+    let game = fen("8/8/p7/1k1K4/8/5QB1/8/8 w - - 0 1");
+    let result = run(&game, Options::default());
+    let rejected = row(&result, "Bc7").unwrap();
+    assert!(!is_mate_score(rejected.score));
+    assert_eq!(rejected.ending, Ending::UnprovenMate);
+    assert_eq!(rejected.win, 99.4);
+    assert_eq!(unproven_mate_in(rejected.score), Some(3));
+    assert_eq!(human_chess::report::score_text(rejected.score), "#3?");
+    assert_eq!(result.ranked[0].san, "Qb3+");
+    assert!(is_mate_score(result.ranked[0].score));
+    assert_eq!(result.ranked[0].ending, Ending::Mate);
+    assert!(!result.ranked[0].pv.contains(&Ply::Pass));
+}
+
+#[test]
+fn an_unproven_mate_stays_decisive() {
+    // Puzzle 01273: Kh6 wins (Stockfish +9.95; after Kh6 Bd6, Qf1+ Kg3 Qg2# mates), but White's
+    // best defense Qxe3 avoids mate. Scoring the line by static evaluation made it 43%.
+    let game = fen("8/p1B4p/1p3pk1/6p1/3PQ1P1/2P1nP1K/P3q2P/8 b - - 10 36");
+    let result = run(&game, Options::default());
+    let best = &result.ranked[0];
+    assert_eq!(best.san, "Kh6");
+    assert!(!is_mate_score(best.score));
+    assert!(best.win > 99.0, "{}", best.win);
+}
+
+#[test]
+fn the_halfmove_clock_applies_to_quiet_moves_but_mate_takes_precedence() {
+    let game = fen("7k/8/8/8/8/8/8/R5K1 w - - 149 76");
+    let result = run(&game, options(2, Evaluation::Plans));
+    assert!(result.ranked.iter().any(|row| row.san == "Ra7"));
+    assert!(
+        result
+            .ranked
+            .iter()
+            .all(|row| row.score == 0 && row.ending == Ending::Draw(Draw::SeventyFiveMoves))
+    );
+
+    let game = fen("7k/5Q2/6K1/8/8/8/8/8 w - - 149 76");
+    let result = run(&game, options(1, Evaluation::Plans));
+    assert_eq!(result.ranked[0].score, MATE - 1);
+    let game = fen("7k/8/8/8/8/8/8/R5K1 w - - 150 76");
+    assert_eq!(
+        run(&game, Options::default()).verdict,
+        "draw by the 75-move rule"
+    );
+}
+
+#[test]
+fn a_player_can_claim_a_fifty_move_draw_or_play_a_winning_move() {
+    let game = fen("7k/8/8/8/8/8/8/R5K1 w - - 99 50");
+    let result = run(&game, options(1, Evaluation::Plans));
+    assert_eq!(
+        row(&result, "Ra7").unwrap().ending,
+        Ending::Draw(Draw::FiftyMoves)
+    );
+
+    let game = fen("7k/8/8/8/8/8/P7/R5K1 w - - 99 50");
+    let result = run(
+        &game,
+        Options {
+            fallback_all: true,
+            ..options(1, Evaluation::Material)
+        },
+    );
+    assert!(result.ranked[0].score > 0);
+    assert!(result.ranked[0].mv.is_zeroing());
 }
 
 // Stability and classification
@@ -243,6 +318,30 @@ fn only_positions_from_the_game_count_as_repeated() {
             .unwrap();
         line.play_unchecked(mv);
         assert!(!game.was_played_before_root(&line), "{uci}");
+    }
+}
+
+#[test]
+fn repetition_on_a_quiescence_reply_matches_the_main_search() {
+    let mut game = fen("8/2K2k2/8/1r6/Q7/8/8/8 w - - 0 1");
+    for mv in ["a4a8", "f7e6", "a8a1", "e6d5"] {
+        game.play_uci(mv).unwrap();
+    }
+    for depth in [1, 2] {
+        let result = run(
+            &game,
+            Options {
+                extensions: 0,
+                threat: false,
+                ..options(depth, Evaluation::Plans)
+            },
+        );
+        assert_eq!(pv(&result, &game, "Qa8+"), ["Qa8+", "Ke6"]);
+        assert_eq!(
+            row(&result, "Qa8+").unwrap().ending,
+            Ending::Draw(Draw::Repetition)
+        );
+        assert_eq!(row(&result, "Qa8+").unwrap().score, 0);
     }
 }
 

@@ -284,13 +284,15 @@ impl Engine {
         } else {
             (go.btime, go.binc)
         };
+        let available = left.map(|ms| ms.saturating_sub(10));
         let (budget, hard) = if let Some(ms) = go.movetime {
+            let ms = ms.min(available.unwrap_or(ms));
             (ms, ms)
-        } else if let Some(left) = left {
+        } else if let Some((left, available)) = left.zip(available) {
             let increment = inc / 5 * 4 + (inc % 5) * 4 / 5;
             (
-                left.saturating_div(20).saturating_add(increment),
-                left.saturating_div(10).saturating_add(increment),
+                (left / 20).saturating_add(increment).min(available),
+                (left / 10).saturating_add(increment).min(available),
             )
         } else {
             return (depth, None);
@@ -322,9 +324,13 @@ impl Engine {
                 .filter_map(|mv| mv.to_move(position).ok())
                 .collect::<Vec<_>>()
         });
-        let fallback = match &root_moves {
-            Some(moves) => moves.first().copied(),
-            None => position.legal_moves().first().copied(),
+        let fallback = if self.game.is_game_over() {
+            None
+        } else {
+            match &root_moves {
+                Some(moves) => moves.first().copied(),
+                None => position.legal_moves().first().copied(),
+            }
         };
         self.active = Some(Job {
             id,
@@ -511,4 +517,22 @@ fn main() -> io::Result<()> {
         let _ = input.send(Event::Eof);
     });
     Engine::default().run(events, &sender, &mut io::stdout().lock())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn increment_cannot_spend_time_that_has_not_been_added_to_the_clock() {
+        let mut engine = Engine::default();
+        let go = Go::parse(&[
+            "wtime", "25", "btime", "5000", "winc", "1000", "binc", "1000",
+        ]);
+        assert_eq!(engine.plan(&go).1, Some(Duration::from_millis(15)));
+        engine.game.play_uci("e2e4").unwrap();
+        assert_eq!(engine.plan(&go).1, Some(Duration::from_millis(1300)));
+        let go = Go::parse(&["movetime", "500", "btime", "20"]);
+        assert_eq!(engine.plan(&go).1, Some(Duration::from_millis(10)));
+    }
 }

@@ -24,8 +24,9 @@ env:
 	.venv/bin/pip install --upgrade pip
 	.venv/bin/pip install chess pytest numpy
 
-# The engine's tests (Rust), then the Python tools' tests.
-test: $(RUST_BIN) test-rust
+# Cargo's test build can relink the release binary. Check its freshness after that build.
+test: test-rust
+	$(MAKE) rust
 	$(PY) -m pytest -q
 
 # Stream the first 300k Lichess puzzles (~11k hangingPiece) into data/.

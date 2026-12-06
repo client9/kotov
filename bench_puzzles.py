@@ -18,13 +18,13 @@ Get data:  make puzzles   (streams the first 300k rows into data/)
 
 import argparse
 import csv
-import io
-import subprocess
+import os
 import sys
 from collections import Counter, defaultdict
 
 import chess
 
+from compressed_input import open_zstd
 import rust_client
 
 
@@ -34,9 +34,8 @@ import rust_client
 
 def open_puzzles(path):
     """Open a puzzle CSV, decompressing .zst on the fly with the `zstd` binary."""
-    if path.endswith(".zst"):
-        proc = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE)
-        return io.TextIOWrapper(proc.stdout, encoding="utf-8", newline="")
+    if os.fspath(path).endswith(".zst"):
+        return open_zstd(path, newline="")
     return open(path, newline="", encoding="utf-8")
 
 

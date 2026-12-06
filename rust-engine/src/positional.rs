@@ -67,6 +67,11 @@ impl Term {
         TERMS[self as usize].key
     }
 
+    /// A term whose textbook weight also applies to fitted evaluations.
+    pub fn is_fixed(self) -> bool {
+        self == Self::PromotionNext
+    }
+
     /// Every term, in the evaluation's order.
     pub fn all() -> impl Iterator<Item = Term> {
         TERMS.iter().map(|meta| meta.term)
@@ -129,7 +134,7 @@ impl Weights {
         };
         weights.scale = heldout.fitted.scale;
         for (metadata, weight) in TERMS.iter().zip(&mut weights.terms) {
-            if metadata.term == Term::PromotionNext {
+            if metadata.term.is_fixed() {
                 continue;
             }
 

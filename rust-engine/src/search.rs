@@ -7,13 +7,17 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    CastlingMode, Chess, Move, MoveList, Position, Role, Square, san::SanPlus, uci::UciMove,
+    CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role, Square,
+    san::SanPlus, uci::UciMove, zobrist::Zobrist64,
 };
 
 use crate::{
     book::{BookOptions, BookPosition},
     candidates::{Reason, generate},
-    game::{Game, ordered_moves, pass, sort_moves},
+    game::{
+        FIFTY_MOVE_PLIES, Game, SEVENTY_FIVE_MOVE_PLIES, can_claim_fifty_moves, ordered_moves,
+        pass, sort_moves,
+    },
     notation::san,
     positional::{Weights, material},
     tactics::{
@@ -24,6 +28,7 @@ use crate::{
 pub const DEFAULT_DEPTH: u8 = 4;
 pub const EXTENSIONS: u8 = 4;
 const INF: i32 = 10 * MATE;
+const MATE_PROOF_NODES: u32 = 4096;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,6 +230,8 @@ pub enum Draw {
     Repetition,
     Stalemate,
     InsufficientMaterial,
+    FiftyMoves,
+    SeventyFiveMoves,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +239,8 @@ pub enum Ending {
     Evaluation,
     SurrenderedPiece(i32),
     Mate,
+    /// The searched candidates end in mate, but not every legal defense was shown to lose.
+    UnprovenMate,
     Draw(Draw),
 }
 
@@ -428,6 +437,23 @@ pub fn is_mate_score(score: i32) -> bool {
     score.unsigned_abs() >= (MATE - 1000) as u32
 }
 
+/// The score of a mate the candidates found but that failed the check against every legal
+/// defense: just below the mate range, decisive, with shorter mates still ahead of longer ones.
+fn unproven_mate(score: i32) -> i32 {
+    debug_assert!(is_mate_score(score));
+    score.signum() * (score.abs() - UNPROVEN_MATE_OFFSET)
+}
+
+const UNPROVEN_MATE_OFFSET: i32 = 1001;
+
+/// [`mate_in`] for a score from [`unproven_mate`]; `None` for any other score.
+pub fn unproven_mate_in(score: i32) -> Option<i32> {
+    let mate = score.signum() * (score.abs() + UNPROVEN_MATE_OFFSET);
+    (!is_mate_score(score) && is_mate_score(mate) && mate.abs() < MATE)
+        .then(|| mate_in(mate))
+        .flatten()
+}
+
 /// Moves to mate for a mate score: positive when the side to move mates, negative when it
 /// gets mated; `None` for any other score.
 pub fn mate_in(score: i32) -> Option<i32> {
@@ -440,6 +466,16 @@ fn round_win(value: f64) -> f64 {
     format!("{value:.1}")
         .parse()
         .expect("finite win percentage")
+}
+
+fn displayed_win(score: i32, scale: f64) -> f64 {
+    let win = round_win(win_probability(score, scale));
+    if is_mate_score(score) {
+        win
+    } else {
+        // Keep 0% and 100% for proven mates even in reports that round to whole percentages.
+        win.clamp(0.6, 99.4)
+    }
 }
 
 fn classify(rows: &[RankedMove], options: &Options) -> Classification {
@@ -511,7 +547,8 @@ pub fn analyze_with(
     let position = game.position();
     let mut search = Searcher::new(game, weights, options, cancelled);
     search.check_cancelled()?;
-    let mut threat = if options.threat && depth >= 2 && !position.is_game_over() {
+    let game_over = game.is_game_over();
+    let mut threat = if options.threat && depth >= 2 && !game_over {
         find_threat(game, weights, options, cancelled)?
     } else {
         None
@@ -520,20 +557,24 @@ pub fn analyze_with(
         .as_ref()
         .map(|threat| threat.mv.to_uci(CastlingMode::Standard));
     let scale = options.evaluation.scale(weights);
-    let book_position = book.as_ref().and_then(|book| {
+    let book_position = book.as_ref().filter(|_| !game_over).and_then(|book| {
         let mut entry = book.book.lookup(position)?;
         entry
             .moves
             .retain(|candidate| permitted(root_moves, candidate.mv));
         (!entry.moves.is_empty()).then_some(entry)
     });
-    let roots = root_candidates(
-        position,
-        weights,
-        &options,
-        root_moves,
-        book_position.as_ref(),
-    );
+    let roots = if game_over {
+        Vec::new()
+    } else {
+        root_candidates(
+            position,
+            weights,
+            &options,
+            root_moves,
+            book_position.as_ref(),
+        )
+    };
 
     let first = if options.iterative {
         2 - depth % 2
@@ -559,15 +600,15 @@ pub fn analyze_with(
                 passed: false,
             };
             let mut line = search
-                .negamax(
-                    &next,
-                    Window {
-                        alpha: -INF,
-                        beta: INF,
-                    },
-                    node,
-                )?
+                .root_line(&next, node)?
                 .with_parent(Ply::Move(root.mv));
+            if position.halfmoves() >= FIFTY_MOVE_PLIES - 1
+                && !root.mv.is_zeroing()
+                && line.score < 0
+            {
+                line =
+                    Line::leaf(0, Ending::Draw(Draw::FiftyMoves)).with_parent(Ply::Move(root.mv));
+            }
             line.reversed_pv.reverse();
             ranked.push(RankedMove {
                 mv: root.mv,
@@ -575,12 +616,10 @@ pub fn analyze_with(
                 reasons: root.reasons.clone(),
                 candidate_index: index,
                 score: line.score,
-                win: round_win(win_probability(line.score, scale)),
+                win: displayed_win(line.score, scale),
                 pv: line.reversed_pv,
                 ending: line.ending,
-                vs_threat: line
-                    .threat_reply
-                    .map(|score| round_win(win_probability(-score, scale))),
+                vs_threat: line.threat_reply.map(|score| displayed_win(-score, scale)),
             });
         }
         ranked.sort_by_key(|row| Reverse(row.score));
@@ -598,14 +637,22 @@ pub fn analyze_with(
         || best_by_depth[best_by_depth.len() - 2].1 == best_by_depth[best_by_depth.len() - 1].1;
     let classification = classify(&ranked, &options);
     let gap = classification.gap.unwrap_or_default();
+    let claim_draw = !game_over
+        && position.halfmoves() >= FIFTY_MOVE_PLIES - 1
+        && ranked.first().is_none_or(|row| row.score <= 0)
+        && can_claim_fifty_moves(position, &position.legal_moves());
     let mut verdict = match ranked.as_slice() {
+        _ if claim_draw => "claim a draw by the 50-move rule".to_owned(),
         [_, _, ..] if gap < options.equal_gap || (!stable && gap < FINE_GAP) => {
             "roughly equal".to_owned()
         }
         [best, ..] => format!("prefer {}", best.san),
+        [] if position.halfmoves() >= SEVENTY_FIVE_MOVE_PLIES && !position.is_checkmate() => {
+            "draw by the 75-move rule".to_owned()
+        }
         [] => "no candidates".to_owned(),
     };
-    let book_result = book_position.map(|position| {
+    let book_result = book_position.filter(|_| !claim_draw).map(|position| {
         let draw = book.and_then(|book| book.draw);
         apply_book(position, &mut ranked, draw, options.book_max_loss)
     });
@@ -670,7 +717,10 @@ fn root_candidates(
         reasons: candidate.reasons,
     })
     .collect();
-    if root_moves.is_some() || (roots.is_empty() && options.fallback_all) {
+    if root_moves.is_some()
+        || position.halfmoves() == SEVENTY_FIVE_MOVE_PLIES - 1
+        || (roots.is_empty() && options.fallback_all)
+    {
         for mv in ordered_moves(position) {
             if permitted(root_moves, mv) && !roots.iter().any(|root| root.mv == mv) {
                 roots.push(Root {
@@ -883,6 +933,21 @@ struct Node {
     passed: bool,
 }
 
+#[derive(Clone, Copy)]
+struct QNode {
+    ply: i32,
+    depth: u8,
+    escapes: bool,
+    passed: bool,
+}
+
+struct MateProof {
+    attacker: Color,
+    last_ply: i32,
+    remaining_nodes: u32,
+    path: Vec<Zobrist64>,
+}
+
 struct Searcher<'a> {
     game: &'a Game,
     weights: &'a Weights,
@@ -927,6 +992,158 @@ impl<'a> Searcher<'a> {
         )
     }
 
+    fn terminal(&self, position: &Chess, legal: &[Move], ply: i32, passed: bool) -> Option<Line> {
+        if legal.is_empty() {
+            return Some(if position.is_check() {
+                Line::leaf(-(MATE - ply), Ending::Mate)
+            } else {
+                Line::leaf(0, Ending::Draw(Draw::Stalemate))
+            });
+        }
+        if position.is_insufficient_material() {
+            return Some(Line::leaf(0, Ending::Draw(Draw::InsufficientMaterial)));
+        }
+        if position.halfmoves() >= SEVENTY_FIVE_MOVE_PLIES {
+            return Some(Line::leaf(0, Ending::Draw(Draw::SeventyFiveMoves)));
+        }
+        if !passed && self.options.repetition_draw && self.game.was_played_before_root(position) {
+            return Some(Line::leaf(0, Ending::Draw(Draw::Repetition)));
+        }
+        None
+    }
+
+    fn root_line(&mut self, position: &Chess, node: Node) -> Result<Line, Cancelled> {
+        let window = Window {
+            alpha: -INF,
+            beta: INF,
+        };
+        let mut line = self.negamax(position, window, node)?;
+        if is_mate_score(line.score) && !line.reversed_pv.is_empty() {
+            let hint: Vec<_> = line.reversed_pv.iter().rev().copied().collect();
+            if let Some(mut verified) = self.confirm_mate(position, line.score, node.ply, &hint)? {
+                verified.threat_reply = line.threat_reply;
+                line = verified;
+            } else {
+                // The candidates found a mate, but some legal defense escapes it (or the proof
+                // ran out of nodes). Keep the line, scored as decisive but not as mate.
+                line.score = unproven_mate(line.score);
+                line.ending = Ending::UnprovenMate;
+            }
+        }
+        if let Some(score) = line.threat_reply.filter(|&score| is_mate_score(score))
+            && let Some(mv) = self.threat.and_then(|uci| uci.to_move(position).ok())
+        {
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            line.threat_reply =
+                Some(match self.confirm_mate(&next, -score, node.ply + 1, &[])? {
+                    Some(proven) => -proven.score,
+                    None => unproven_mate(score),
+                });
+        }
+        Ok(line)
+    }
+
+    fn confirm_mate(
+        &mut self,
+        position: &Chess,
+        score: i32,
+        ply: i32,
+        hint: &[Ply],
+    ) -> Result<Option<Line>, Cancelled> {
+        let attacker = if score > 0 {
+            position.turn()
+        } else {
+            !position.turn()
+        };
+        let mut proof = MateProof {
+            attacker,
+            last_ply: MATE - score.abs(),
+            remaining_nodes: MATE_PROOF_NODES,
+            path: Vec::new(),
+        };
+        self.prove_mate(position, ply, hint, &mut proof)
+    }
+
+    /// The attacker needs one legal continuation. Every legal defense must still lose.
+    /// A speculative pass may suggest a mate, but it cannot serve as proof.
+    fn prove_mate(
+        &mut self,
+        position: &Chess,
+        ply: i32,
+        hint: &[Ply],
+        proof: &mut MateProof,
+    ) -> Result<Option<Line>, Cancelled> {
+        self.check_cancelled()?;
+        if proof.remaining_nodes == 0 {
+            return Ok(None);
+        }
+        proof.remaining_nodes -= 1;
+        self.nodes += 1;
+        if ply == proof.last_ply && !position.is_check() {
+            return Ok(None);
+        }
+        let mut legal = position.legal_moves();
+        let attacking = position.turn() == proof.attacker;
+        if let Some(terminal) = self.terminal(position, &legal, ply, false) {
+            return Ok((!attacking && terminal.ending == Ending::Mate).then_some(terminal));
+        }
+        if ply >= proof.last_ply || (!attacking && can_claim_fifty_moves(position, &legal)) {
+            return Ok(None);
+        }
+        let key = position.zobrist_hash(EnPassantMode::Legal);
+        if proof.path.contains(&key)
+            || (!self.options.repetition_draw
+                && self
+                    .game
+                    .positions_backwards()
+                    .take(position.halfmoves() as usize)
+                    .filter(|&previous| previous == position)
+                    .nth(1)
+                    .is_some())
+        {
+            return Ok(None);
+        }
+        let preferred = match hint.first() {
+            Some(Ply::Move(mv)) => Some(*mv),
+            _ => None,
+        };
+        if attacking && proof.last_ply - ply > 1 {
+            legal.sort_by_cached_key(|&mv| {
+                let mut next = position.clone();
+                next.play_unchecked(mv);
+                (Some(mv) != preferred, !next.is_check())
+            });
+        } else if let Some(index) = legal.iter().position(|&mv| Some(mv) == preferred) {
+            legal.swap(0, index);
+        }
+        let mut longest: Option<Line> = None;
+        for mv in legal {
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            let child_hint = if Some(mv) == preferred {
+                &hint[1..]
+            } else {
+                &[]
+            };
+            proof.path.push(key);
+            let child = self.prove_mate(&next, ply + 1, child_hint, proof)?;
+            proof.path.pop();
+            if let Some(child) = child {
+                let line = child.with_parent(Ply::Move(mv));
+                if attacking {
+                    return Ok(Some(line));
+                }
+                if longest.as_ref().is_none_or(|best| line.score > best.score) {
+                    longest = Some(line);
+                }
+            } else if !attacking || proof.remaining_nodes == 0 {
+                return Ok(None);
+            }
+        }
+        Ok(longest)
+    }
+
     fn candidates(&mut self, position: &Chess) -> Rc<[SearchMove]> {
         if let Some(moves) = self.cache.get(position) {
             return Rc::clone(moves);
@@ -958,27 +1175,34 @@ impl<'a> Searcher<'a> {
         self.nodes += 1;
         // Generated once: they decide mate and stalemate, and a line's end searches them.
         let legal = position.legal_moves();
-        if legal.is_empty() {
-            return Ok(if position.is_check() {
-                Line::leaf(-(MATE - node.ply), Ending::Mate)
-            } else {
-                Line::leaf(0, Ending::Draw(Draw::Stalemate))
-            });
-        }
-        if position.is_insufficient_material() {
-            return Ok(Line::leaf(0, Ending::Draw(Draw::InsufficientMaterial)));
-        }
-        if self.options.repetition_draw
-            && !node.passed
-            && self.game.was_played_before_root(position)
-        {
-            return Ok(Line::leaf(0, Ending::Draw(Draw::Repetition)));
+        if let Some(terminal) = self.terminal(position, &legal, node.ply, node.passed) {
+            return Ok(terminal);
         }
         if node.depth == 0 {
-            return self.quiescence_with(position, legal, window, node.ply, 0, true);
+            return self.quiescence_with(
+                position,
+                legal,
+                window,
+                QNode {
+                    ply: node.ply,
+                    depth: 0,
+                    escapes: true,
+                    passed: node.passed,
+                },
+            );
         }
 
-        let moves = self.candidates(position);
+        let moves = if position.halfmoves() == SEVENTY_FIVE_MOVE_PLIES - 1 {
+            sort_moves(position, legal.clone())
+                .into_iter()
+                .map(|mv| SearchMove {
+                    mv,
+                    mate_threat: false,
+                })
+                .collect()
+        } else {
+            self.candidates(position)
+        };
         let forced = self
             .threat
             .filter(|_| node.ply == 1)
@@ -991,9 +1215,16 @@ impl<'a> Searcher<'a> {
             .iter()
             .copied()
             .filter(|candidate| Some(candidate.mv) != forced);
-        let mut best = Line::leaf(-INF, Ending::Evaluation);
+        let mut best = if can_claim_fifty_moves(position, &legal) {
+            Line::leaf(0, Ending::Draw(Draw::FiftyMoves))
+        } else {
+            Line::leaf(-INF, Ending::Evaluation)
+        };
+        window.alpha = window.alpha.max(best.score);
         let mut threat_reply = None;
         if node.allow_pass
+            && position.halfmoves() < FIFTY_MOVE_PLIES - 1
+            && window.alpha < window.beta
             && let Some(passed) = pass(position)
         {
             let child = Node {
@@ -1003,9 +1234,12 @@ impl<'a> Searcher<'a> {
                 passed: true,
                 ..node
             };
-            best = self
+            let quiet = self
                 .negamax(&passed, window.reversed(), child)?
                 .with_parent(Ply::Pass);
+            if quiet.score > best.score {
+                best = quiet;
+            }
             window.alpha = window.alpha.max(best.score);
         }
         for candidate in forced_moves.chain(candidates) {
@@ -1045,12 +1279,15 @@ impl<'a> Searcher<'a> {
         &mut self,
         position: &Chess,
         window: Window,
-        ply: i32,
-        depth: u8,
-        escapes: bool,
+        node: QNode,
     ) -> Result<Line, Cancelled> {
         let legal = position.legal_moves();
-        self.quiescence_with(position, legal, window, ply, depth, escapes)
+        if let Some(terminal) = self.terminal(position, &legal, node.ply, node.passed) {
+            self.check_cancelled()?;
+            self.nodes += 1;
+            return Ok(terminal);
+        }
+        self.quiescence_with(position, legal, window, node)
     }
 
     /// [`Self::quiescence`] with the position's legal moves already generated.
@@ -1059,26 +1296,25 @@ impl<'a> Searcher<'a> {
         position: &Chess,
         legal: MoveList,
         mut window: Window,
-        ply: i32,
-        depth: u8,
-        escapes: bool,
+        node: QNode,
     ) -> Result<Line, Cancelled> {
         self.check_cancelled()?;
         self.nodes += 1;
+        let QNode {
+            ply,
+            depth,
+            escapes,
+            passed,
+        } = node;
+        let claim = can_claim_fifty_moves(position, &legal)
+            .then(|| Line::leaf(0, Ending::Draw(Draw::FiftyMoves)));
         let in_check = position.is_check();
+        let search_all = position.halfmoves() == SEVENTY_FIVE_MOVE_PLIES - 1;
         let mut moves = sort_moves(position, legal);
-        if moves.is_empty() {
-            return Ok(if in_check {
-                Line::leaf(-(MATE - ply), Ending::Mate)
-            } else {
-                Line::leaf(0, Ending::Draw(Draw::Stalemate))
-            });
-        }
-        if position.is_insufficient_material() {
-            return Ok(Line::leaf(0, Ending::Draw(Draw::InsufficientMaterial)));
-        }
-        let mut best = if in_check {
-            Line::leaf(-INF, Ending::Evaluation)
+        let mut best = if search_all {
+            claim.expect("a live position at 149 halfmoves can claim a draw")
+        } else if in_check {
+            claim.unwrap_or_else(|| Line::leaf(-INF, Ending::Evaluation))
         } else {
             if self.options.leaf_mate
                 && (depth == 0 || (self.options.leaf_mate_escapes && !escapes))
@@ -1095,10 +1331,13 @@ impl<'a> Searcher<'a> {
             }
             let evaluation = self.evaluate(position);
             let stand = if depth == 0 && escapes && self.options.stand_pat_escapes {
-                self.stand_pat(position, &moves, evaluation, window, ply)?
+                self.stand_pat(position, &moves, evaluation, window, node)?
             } else {
                 evaluation
             };
+            let stand = claim
+                .filter(|draw| draw.score >= stand.score)
+                .unwrap_or(stand);
             if stand.score >= window.beta || depth >= self.options.qsearch_max {
                 return Ok(stand);
             }
@@ -1111,16 +1350,34 @@ impl<'a> Searcher<'a> {
             });
             stand
         };
-        if depth >= self.options.qsearch_max {
-            return Ok(self.evaluate(position));
+        if depth >= self.options.qsearch_max && !search_all {
+            let evaluation = self.evaluate(position);
+            if best.ending == Ending::Draw(Draw::FiftyMoves) && evaluation.score <= 0 {
+                return Ok(best);
+            }
+            return Ok(evaluation);
+        }
+        window.alpha = window.alpha.max(best.score);
+        if window.alpha >= window.beta {
+            return Ok(best);
         }
         for mv in moves {
-            if !in_check && mv.is_capture() && static_exchange_legal(position, mv) < 0 {
+            if !search_all
+                && !in_check
+                && mv.is_capture()
+                && static_exchange_legal(position, mv) < 0
+            {
                 continue;
             }
             let mut next = position.clone();
             next.play_unchecked(mv);
-            let line = self.quiescence(&next, window.reversed(), ply + 1, depth + 1, true)?;
+            let child = QNode {
+                ply: ply + 1,
+                depth: depth.saturating_add(1),
+                escapes: true,
+                passed,
+            };
+            let line = self.quiescence(&next, window.reversed(), child)?;
             if -line.score > best.score {
                 best = line.with_parent(Ply::Move(mv));
             }
@@ -1139,7 +1396,7 @@ impl<'a> Searcher<'a> {
         moves: &[Move],
         evaluation: Line,
         mut window: Window,
-        ply: i32,
+        node: QNode,
     ) -> Result<Line, Cancelled> {
         let losses = en_prise_losses(position);
         let Some(&(_, largest)) = losses.first() else {
@@ -1161,7 +1418,13 @@ impl<'a> Searcher<'a> {
             {
                 let mut next = position.clone();
                 next.play_unchecked(mv);
-                let line = self.quiescence(&next, window.reversed(), ply + 1, 1, false)?;
+                let child = QNode {
+                    ply: node.ply + 1,
+                    depth: 1,
+                    escapes: false,
+                    ..node
+                };
+                let line = self.quiescence(&next, window.reversed(), child)?;
                 if -line.score > best.score {
                     best = line.with_parent(Ply::Move(mv));
                 }
@@ -1206,7 +1469,16 @@ mod tests {
             beta: INF,
         };
         search
-            .quiescence(game.position(), window, 0, 0, true)
+            .quiescence(
+                game.position(),
+                window,
+                QNode {
+                    ply: 0,
+                    depth: 0,
+                    escapes: true,
+                    passed: false,
+                },
+            )
             .unwrap()
     }
 
@@ -1350,9 +1622,12 @@ mod tests {
                         alpha: -INF,
                         beta: INF,
                     },
-                    3,
-                    1,
-                    true,
+                    QNode {
+                        ply: 3,
+                        depth: 1,
+                        escapes: true,
+                        passed: false,
+                    },
                 )
                 .unwrap();
             assert_eq!(line.score, 0);
