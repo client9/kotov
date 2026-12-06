@@ -1,5 +1,8 @@
-use human_chess::{game::Game, tactics::static_exchange};
-use shakmaty::{Move, Role, Square, uci::UciMove};
+use human_chess::{
+    game::Game,
+    tactics::{best_reply, static_exchange},
+};
+use shakmaty::{CastlingMode, Move, Role, Square, uci::UciMove};
 
 // Golden scores from features.see at Python revision 91efaef.
 fn assert_exchange(game: &Game, uci: &str, expected: i32) {
@@ -68,4 +71,25 @@ fn equal_value_recaptures_use_the_higher_square_first() {
     let game = Game::from_fen("3r4/4k3/8/3p1b2/2P4R/3P1P2/8/3K4 b - - 2 22").unwrap();
     // f3xe4 leaves d3 blocking the rook on d8. d3xe4 opens the d-file with check.
     assert_exchange(&game, "f5e4", -330);
+}
+
+#[test]
+fn best_reply_counts_a_queen_promotion() {
+    // A pawn on the 7th threatens to queen (00AuR: h7 threatens h8=Q); a guarded square doesn't.
+    let reply = |fen: &str| {
+        let reply = best_reply(Game::from_fen(fen).unwrap().position());
+        let mv = reply
+            .mv
+            .map(|mv| UciMove::from_move(mv, CastlingMode::Standard).to_string());
+        (mv, reply.loss, reply.mates)
+    };
+    assert_eq!(
+        reply("8/P7/7k/8/8/8/8/K7 w - - 0 1"),
+        (Some("a7a8q".to_owned()), 800, false)
+    );
+    assert_eq!(
+        reply("1r6/P7/7k/8/8/8/8/K7 w - - 0 1").0.as_deref(),
+        Some("a7b8q")
+    );
+    assert_eq!(reply("r7/P7/7k/8/8/8/8/K7 w - - 0 1").0, None);
 }

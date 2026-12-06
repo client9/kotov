@@ -1038,6 +1038,81 @@ fn en_prise_losses(position: &Chess) -> Vec<(Square, i32)> {
 mod tests {
     use super::*;
 
+    /// Python's Searcher().qsearch(board, -10 * MATE, 10 * MATE, 0): quiescence from the
+    /// root of a line (ply 0, depth 0, escapes allowed).
+    fn root_quiescence(game: &Game, options: Options) -> Line {
+        let weights = Weights::fitted();
+        let mut search = Searcher {
+            game,
+            weights: &weights,
+            options,
+            cancelled: &|| false,
+            nodes: 0,
+            threat: None,
+            threat_score: None,
+            cache: HashMap::new(),
+        };
+        let window = Window {
+            alpha: -INF,
+            beta: INF,
+        };
+        search
+            .quiescence(game.position(), window, 0, 0, true)
+            .unwrap()
+    }
+
+    fn first_move(line: &Line) -> Option<String> {
+        match line.reversed_pv.last()? {
+            Ply::Move(mv) => Some(mv.to_uci(CastlingMode::Standard).to_string()),
+            Ply::Pass => Some("0000".to_owned()),
+        }
+    }
+
+    fn game(fen: &str) -> Game {
+        Game::from_fen(fen).unwrap()
+    }
+
+    #[test]
+    fn quiescence_sees_mate_after_a_stand_pat_escape() {
+        // Puzzle 00dRh line: the attacked Bb7 escapes to c8, but then White mates with Qe8#.
+        // Without leaf_mate_escapes the escape stood on the static score.
+        let start = game("7k/1b2Q1pp/pb3p2/1p6/1P2P2K/PB6/6q1/3RR3 b - - 3 28");
+        let line = root_quiescence(&start, Options::default());
+        assert_ne!(first_move(&line).as_deref(), Some("b7c8"));
+        let old = Options {
+            leaf_mate_escapes: false,
+            ..Options::default()
+        };
+        assert_eq!(
+            first_move(&root_quiescence(&start, old)).as_deref(),
+            Some("b7c8")
+        );
+    }
+
+    #[test]
+    fn quiescence_does_not_win_a_pawn_by_stalemating() {
+        // Found by this port (the Python reference scored it as a pawn won). After ...Bxc4+
+        // Ka1 White has only Ka1 (no squares) and g4: ...hxg4 stalemates.
+        let start = game("7k/7p/8/7p/1pb3P1/p7/3n4/K7 b - - 1 58");
+        assert_ne!(
+            first_move(&root_quiescence(&start, Options::default())).as_deref(),
+            Some("h5g4")
+        );
+        let mut stalemate = game("7k/7p/8/7p/1pb3P1/p7/3n4/K7 b - - 1 58");
+        stalemate.play_uci("h5g4").unwrap();
+        let line = root_quiescence(&stalemate, Options::default());
+        assert_eq!(
+            (line.score, line.ending),
+            (0, Ending::Draw(Draw::Stalemate))
+        );
+        // ...Nf5 Nxf5 leaves K+N vs K: a draw, not a knight up.
+        let line = root_quiescence(&game("6k1/8/8/5N2/8/7K/8/8 b - - 0 99"), Options::default());
+        assert_eq!(
+            (line.score, line.ending),
+            (0, Ending::Draw(Draw::InsufficientMaterial))
+        );
+    }
+
     #[test]
     fn quiescence_scores_terminal_draws_as_zero() {
         let weights = Weights::fitted();
