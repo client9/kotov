@@ -477,8 +477,8 @@ fn safe_promotion(position: &Chess) -> bool {
 }
 
 fn safe_promotion_while_in_check(position: &Chess, pawns: Bitboard) -> bool {
-    // The reference probes a waiting pawn even while the side to move is in check.
-    // Build the resulting positions directly so the move generator sees a legal turn.
+    // The waiting side's pawn is probed even while the side to move is in check. Build the
+    // resulting positions directly so the move generator sees a legal turn.
     let waiting = !position.turn();
     let board = position.board();
     for from in pawns {

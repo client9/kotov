@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 use shakmaty::{Chess, EnPassantMode, Move, fen::Epd, san::SanPlus, uci::UciMove};
@@ -43,9 +43,13 @@ impl Book {
         serde_json::from_str(text)
     }
 
-    pub fn bundled() -> Self {
-        Self::from_json(include_str!("../../data/book/book.json"))
-            .expect("the checked-in opening book is valid")
+    /// The book built into the binary (data/book/book.json), parsed on first use.
+    pub fn bundled() -> &'static Self {
+        static BOOK: LazyLock<Book> = LazyLock::new(|| {
+            Book::from_json(include_str!("../../data/book/book.json"))
+                .expect("the checked-in opening book is valid")
+        });
+        &BOOK
     }
 
     pub fn lookup(&self, position: &Chess) -> Option<BookPosition> {
@@ -56,6 +60,7 @@ impl Book {
             .iter()
             .filter_map(|(uci, &(games, score))| {
                 let mv = uci.parse::<UciMove>().ok()?.to_move(position).ok()?;
+                // Rounded to 3 decimals, as book.json's shares were when the baselines were made.
                 let share = format!("{:.3}", games as f64 / entry.games as f64)
                     .parse()
                     .expect("finite book share");

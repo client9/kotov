@@ -1,8 +1,9 @@
 use std::{
     collections::VecDeque,
+    fmt::Write as _,
     io::{self, BufRead, Write},
     sync::{
-        Arc, OnceLock,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -15,13 +16,14 @@ use human_chess::{
     candidates::Reason,
     explain::explain_top_move,
     game::Game,
+    notation::uci,
     positional::Weights,
-    search::{
-        Analysis, DEFAULT_DEPTH, Options, Ply, RankedMove, analyze_with_root_moves, is_mate_score,
-    },
-    tactics::MATE,
+    search::{Analysis, DEFAULT_DEPTH, Extras, Options, Ply, RankedMove, analyze_with, mate_in},
 };
-use shakmaty::{CastlingMode, Color, Move, Position, uci::UciMove};
+use shakmaty::{Color, Move, Position, uci::UciMove};
+
+/// The fitted weights, shared by every search thread.
+static WEIGHTS: LazyLock<Weights> = LazyLock::new(Weights::fitted);
 
 enum Event {
     Command(String),
@@ -62,27 +64,20 @@ struct Go {
 }
 
 impl Go {
-    fn parse(words: std::slice::Iter<'_, &str>) -> Self {
+    fn parse(words: &[&str]) -> Self {
+        fn number<T: std::str::FromStr>(word: Option<&&str>) -> Option<T> {
+            word.and_then(|word| word.parse().ok())
+        }
         let mut go = Self::default();
-        let mut words = words.peekable();
+        let mut words = words.iter().peekable();
         while let Some(word) = words.next() {
             match *word {
-                "depth" => go.depth = words.next().and_then(|s| s.parse().ok()),
-                "movetime" => go.movetime = words.next().and_then(|s| s.parse().ok()),
-                "wtime" => go.wtime = words.next().and_then(|s| s.parse().ok()),
-                "btime" => go.btime = words.next().and_then(|s| s.parse().ok()),
-                "winc" => {
-                    go.winc = words
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or_default()
-                }
-                "binc" => {
-                    go.binc = words
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or_default()
-                }
+                "depth" => go.depth = number(words.next()),
+                "movetime" => go.movetime = number(words.next()),
+                "wtime" => go.wtime = number(words.next()),
+                "btime" => go.btime = number(words.next()),
+                "winc" => go.winc = number(words.next()).unwrap_or_default(),
+                "binc" => go.binc = number(words.next()).unwrap_or_default(),
                 "infinite" => go.infinite = true,
                 "searchmoves" => {
                     let moves = go.searchmoves.get_or_insert_with(Vec::new);
@@ -101,8 +96,6 @@ impl Go {
 
 struct Engine {
     game: Game,
-    weights: Arc<Weights>,
-    book: Arc<OnceLock<Book>>,
     use_book: bool,
     weighted: bool,
     explain: bool,
@@ -116,8 +109,6 @@ impl Default for Engine {
     fn default() -> Self {
         Self {
             game: Game::default(),
-            weights: Arc::new(Weights::fitted()),
-            book: Arc::new(OnceLock::new()),
             use_book: true,
             weighted: false,
             explain: true,
@@ -238,7 +229,7 @@ impl Engine {
             }
             ["go", args @ ..] => {
                 self.stop(out)?;
-                self.go(Go::parse(args.iter()), sender);
+                self.go(Go::parse(args), sender);
             }
             ["stop"] => self.stop(out)?,
             ["quit"] => {
@@ -338,8 +329,6 @@ impl Engine {
             full_depth: depth == self.depth,
         });
         let game = self.game.clone();
-        let weights = Arc::clone(&self.weights);
-        let book = Arc::clone(&self.book);
         let use_book = self.use_book;
         let weighted = self.weighted;
         let explain_move = self.explain;
@@ -347,33 +336,32 @@ impl Engine {
         thread::spawn(move || {
             let cancelled =
                 || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
+            let weights = &*WEIGHTS;
             let random = |total| rand::random_range(0..total);
-            let book = use_book.then(|| BookOptions {
-                book: book.get_or_init(Book::bundled),
-                draw: weighted.then_some(&random),
-            });
             let options = Options {
                 depth,
                 fallback_all: true,
                 ..Options::default()
             };
-            let result = analyze_with_root_moves(
-                &game,
-                &weights,
-                options,
-                book,
-                root_moves.as_deref(),
-                &cancelled,
-                &mut |d, rows| {
-                    if let Some(best) = rows.first() {
-                        let _ = sender.send(Event::Depth {
-                            job: id,
-                            best: best.mv,
-                            info: info(d, best, started, weights.scale),
-                        });
-                    }
-                },
-            );
+            let mut on_depth = |d, rows: &[RankedMove]| {
+                if let Some(best) = rows.first() {
+                    let _ = sender.send(Event::Depth {
+                        job: id,
+                        best: best.mv,
+                        info: info(d, best, started, weights.scale),
+                    });
+                }
+            };
+            let extras = Extras {
+                book: use_book.then(|| BookOptions {
+                    book: Book::bundled(),
+                    draw: weighted.then_some(&random),
+                }),
+                root_moves: root_moves.as_deref(),
+                cancelled: Some(&cancelled),
+                on_depth: Some(&mut on_depth),
+            };
+            let result = analyze_with(&game, weights, options, extras);
             let Ok(analysis) = result else {
                 return;
             };
@@ -390,7 +378,7 @@ impl Engine {
                 })
                 .map(|best| info(depth, best, started, weights.scale));
             let explanation =
-                (explain_move && best.is_some()).then(|| comment(&game, &analysis, &weights));
+                (explain_move && best.is_some()).then(|| comment(&game, &analysis, weights));
             let _ = sender.send(Event::Finished {
                 job: id,
                 best: best.map(|row| row.mv),
@@ -429,21 +417,14 @@ fn parse_position(words: &[&str]) -> Option<Game> {
     Some(game)
 }
 
-fn uci(mv: Move) -> String {
-    UciMove::from_move(mv, CastlingMode::Standard).to_string()
-}
-
 fn info(depth: u8, row: &RankedMove, started: Instant, scale: f64) -> String {
-    let score = if is_mate_score(row.score) {
-        let sign = row.score.signum();
-        let distance = (MATE - row.score.abs() + 1) / 2;
-        format!("mate {}", sign * distance)
-    } else {
-        format!(
-            "cp {}",
-            (f64::from(row.score) * scale).round_ties_even() as i32
-        )
-    };
+    let score = mate_in(row.score).map_or_else(
+        || {
+            let cp = (f64::from(row.score) * scale).round_ties_even() as i32;
+            format!("cp {cp}")
+        },
+        |moves| format!("mate {moves}"),
+    );
     let pv: Vec<_> = row
         .pv
         .iter()
@@ -484,14 +465,16 @@ fn comment(game: &Game, analysis: &Analysis, weights: &Weights) -> String {
         .collect();
     let mut text = format!("{:.0}% {}", best.win, analysis.classification.kind);
     if !reasons.is_empty() {
-        text.push_str(&format!(": {}", reasons.join(", ")));
+        let _ = write!(text, ": {}", reasons.join(", "));
     }
     if let Some(explanation) = explain_top_move(game, analysis, weights) {
-        if explanation.pv.len() > 1 {
-            text.push_str(&format!(". Expects {}", explanation.pv[1..].join(" ")));
+        if let [_, expected @ ..] = explanation.pv.as_slice()
+            && !expected.is_empty()
+        {
+            let _ = write!(text, ". Expects {}", expected.join(" "));
         }
         if let Some(versus) = explanation.versus_next {
-            text.push_str(&format!(". Against {}: {versus}", analysis.ranked[1].san));
+            let _ = write!(text, ". Against {}: {versus}", analysis.ranked[1].san);
         }
     }
     text

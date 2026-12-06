@@ -2,7 +2,7 @@ use human_chess::{
     explain::{explain, explain_top_move},
     game::Game,
     positional::Weights,
-    search::{Evaluation, Options, Ply, analyze, analyze_with_control},
+    search::{Evaluation, Extras, Options, Ply, SWITCHES, analyze, analyze_with},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -97,9 +97,9 @@ fn search_scores_and_lines_match_the_golden_fixture() {
             "stable": actual.stable,
             "verdict": actual.verdict,
             "classification": {
-                "kind": actual.classification.kind,
+                "kind": actual.classification.kind.as_str(),
                 "gap": actual.classification.gap,
-                "second_label": actual.classification.second_label,
+                "second_label": actual.classification.second_label.map(|label| label.as_str()),
             },
             "depths": actual.best_by_depth.iter().map(|(depth, _)| *depth).collect::<Vec<_>>(),
             "best_by_depth": actual.best_by_depth.iter().map(|(_, mv)| mv.map(san)).collect::<Vec<_>>(),
@@ -124,16 +124,17 @@ fn cancellation_keeps_the_last_completed_depth() {
         threat: false,
         ..Options::default()
     };
-    let result = analyze_with_control(
-        &game,
-        &weights,
-        options,
-        &|| completed.get() != 0,
-        &mut |depth, rows| {
-            assert!(!rows.is_empty());
-            completed.set(depth);
-        },
-    );
+    let cancelled = || completed.get() != 0;
+    let mut on_depth = |depth, rows: &[_]| {
+        assert!(!rows.is_empty());
+        completed.set(depth);
+    };
+    let extras = Extras {
+        cancelled: Some(&cancelled),
+        on_depth: Some(&mut on_depth),
+        ..Extras::default()
+    };
+    let result = analyze_with(&game, &weights, options, extras);
     assert!(result.is_err());
     assert_eq!(completed.get(), 2);
 }
@@ -177,7 +178,7 @@ fn principal_variation_rejects_an_illegal_move_or_pass() {
 }
 
 #[test]
-fn switches_are_set_by_their_python_names() {
+fn switches_are_set_by_name() {
     let mut options = Options::default();
     options.set("LEAF_MATE", &json!(false)).unwrap();
     options.set("EXTENSIONS", &json!(2)).unwrap();
@@ -190,6 +191,17 @@ fn switches_are_set_by_their_python_names() {
     assert!(options.set("DEEPEN", &json!(true)).is_err());
     assert!(options.set("LEAF_MATE", &json!(1)).is_err());
     assert!(options.set("EXTENSIONS", &json!(-1)).is_err());
+}
+
+#[test]
+fn every_switch_reads_back_what_was_set() {
+    let defaults = Options::default().switches();
+    assert_eq!(defaults.len(), SWITCHES.len());
+    let mut options = Options::default();
+    for name in SWITCHES {
+        options.set(name, &defaults[*name]).unwrap();
+    }
+    assert_eq!(options.switches(), defaults);
 }
 
 #[test]

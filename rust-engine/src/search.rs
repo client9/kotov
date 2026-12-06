@@ -1,6 +1,7 @@
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
+    fmt,
     rc::Rc,
 };
 
@@ -11,8 +12,11 @@ use crate::{
     book::{BookOptions, BookPosition},
     candidates::{Reason, generate},
     game::{Game, ordered_moves, pass},
+    notation::san,
     positional::{Weights, material},
-    tactics::{MATE, material_value, recapture_gain, static_exchange_legal, trapped},
+    tactics::{
+        MATE, captures_or_queens, material_value, recapture_gain, static_exchange_legal, trapped,
+    },
 };
 
 pub const DEFAULT_DEPTH: u8 = 4;
@@ -46,9 +50,8 @@ impl Evaluation {
     }
 }
 
-/// Search settings. The switches after `fallback_all` mirror the constants of the Python
-/// reference (search.py) and can be changed at run time by their Python names with
-/// [`Options::set`], for A/B runs (`--set NAME=VALUE` in the benchmarks).
+/// Search settings. Most can be changed at run time by name with [`Options::set`], for A/B
+/// runs (`--set NAME=VALUE` in the benchmarks); the names are listed in `SWITCHES`.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub depth: u8,
@@ -116,113 +119,94 @@ impl Default for Options {
     }
 }
 
-/// Python names of the switches [`Options::set`] accepts.
-pub const SWITCHES: &[&str] = &[
-    "DEFAULT_DEPTH",
-    "ROOT_WIDTH",
-    "REPLY_WIDTH",
-    "EXTENSIONS",
-    "DEFAULT_EVAL",
-    "THREAT_SEARCH",
-    "STAND_PAT_ESCAPES",
-    "LEAF_MATE",
-    "LEAF_MATE_ESCAPES",
-    "ROOT_ALL_CHECKS",
-    "ALL_CHECKS_FULL",
-    "EXTEND_CHECKS",
-    "EXTEND_THREATS",
-    "REPETITION_DRAW",
-    "QSEARCH_MAX",
-    "THREAT_DEPTH",
-    "THREAT_MIN",
-    "EQUAL_GAP",
-    "ONLY_MOVE_GAP",
-    "BOOK_MAX_LOSS",
-];
+/// Defines the run-time switches: each name with the field it sets and how its JSON value
+/// is read. `SWITCHES`, [`Options::set`] and [`Options::switches`] all come from this one
+/// list, so they can't disagree.
+macro_rules! switches {
+    ($($name:literal => $field:ident: $read:ident,)*) => {
+        /// Names of the switches [`Options::set`] accepts.
+        pub const SWITCHES: &[&str] = &[$($name),*];
 
-impl Options {
-    /// Sets the switch with search.py's constant name `name` (e.g. "LEAF_MATE") to `value`.
-    pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String> {
-        let wrong = || format!("{name}: unsupported value {value}");
-        let flag = || value.as_bool().ok_or_else(wrong);
-        let small = || {
-            value
-                .as_u64()
-                .and_then(|n| u8::try_from(n).ok())
-                .ok_or_else(wrong)
-        };
-        let width = || {
-            value
-                .as_u64()
-                .and_then(|n| usize::try_from(n).ok())
-                .ok_or_else(wrong)
-        };
-        let number = || value.as_f64().ok_or_else(wrong);
-        match name {
-            "DEFAULT_DEPTH" => self.depth = small()?,
-            "ROOT_WIDTH" => self.root_width = width()?,
-            "REPLY_WIDTH" => self.reply_width = width()?,
-            "EXTENSIONS" => self.extensions = small()?,
-            "DEFAULT_EVAL" => {
-                self.evaluation = serde_json::from_value(value.clone()).map_err(|_| wrong())?
+        impl Options {
+            /// Sets the switch `name` (e.g. "LEAF_MATE") to `value`.
+            pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String> {
+                match name {
+                    $($name => {
+                        self.$field = read::$read(value)
+                            .ok_or_else(|| format!("{name}: unsupported value {value}"))?;
+                    })*
+                    _ => {
+                        return Err(format!(
+                            "{name}: not a switch (known: {})",
+                            SWITCHES.join(", ")
+                        ));
+                    }
+                }
+                Ok(())
             }
-            "THREAT_SEARCH" => self.threat = flag()?,
-            "STAND_PAT_ESCAPES" => self.stand_pat_escapes = flag()?,
-            "LEAF_MATE" => self.leaf_mate = flag()?,
-            "LEAF_MATE_ESCAPES" => self.leaf_mate_escapes = flag()?,
-            "ROOT_ALL_CHECKS" => self.root_all_checks = flag()?,
-            "ALL_CHECKS_FULL" => self.all_checks_full = flag()?,
-            "EXTEND_CHECKS" => self.extend_checks = flag()?,
-            "EXTEND_THREATS" => self.extend_threats = flag()?,
-            "REPETITION_DRAW" => self.repetition_draw = flag()?,
-            "QSEARCH_MAX" => self.qsearch_max = small()?,
-            "THREAT_DEPTH" => self.threat_depth = small()?,
-            "THREAT_MIN" => self.threat_min = number()?,
-            "EQUAL_GAP" => self.equal_gap = number()?,
-            "ONLY_MOVE_GAP" => self.only_move_gap = number()?,
-            "BOOK_MAX_LOSS" => self.book_max_loss = number()?,
-            _ => {
-                return Err(format!(
-                    "{name}: not a switch of the Rust engine (known: {})",
-                    SWITCHES.join(", ")
-                ));
+
+            /// Every switch's current value by name (the inverse of [`Options::set`]).
+            pub fn switches(&self) -> serde_json::Map<String, serde_json::Value> {
+                serde_json::Map::from_iter([
+                    $(($name.to_owned(), serde_json::json!(self.$field)),)*
+                ])
             }
         }
-        Ok(())
+    };
+}
+
+switches! {
+    "DEFAULT_DEPTH" => depth: small,
+    "ROOT_WIDTH" => root_width: width,
+    "REPLY_WIDTH" => reply_width: width,
+    "EXTENSIONS" => extensions: small,
+    "DEFAULT_EVAL" => evaluation: evaluation,
+    "THREAT_SEARCH" => threat: flag,
+    "STAND_PAT_ESCAPES" => stand_pat_escapes: flag,
+    "LEAF_MATE" => leaf_mate: flag,
+    "LEAF_MATE_ESCAPES" => leaf_mate_escapes: flag,
+    "ROOT_ALL_CHECKS" => root_all_checks: flag,
+    "ALL_CHECKS_FULL" => all_checks_full: flag,
+    "EXTEND_CHECKS" => extend_checks: flag,
+    "EXTEND_THREATS" => extend_threats: flag,
+    "REPETITION_DRAW" => repetition_draw: flag,
+    "QSEARCH_MAX" => qsearch_max: small,
+    "THREAT_DEPTH" => threat_depth: small,
+    "THREAT_MIN" => threat_min: number,
+    "EQUAL_GAP" => equal_gap: number,
+    "ONLY_MOVE_GAP" => only_move_gap: number,
+    "BOOK_MAX_LOSS" => book_max_loss: number,
+}
+
+/// Readers for switch values: `None` for a value of the wrong type or out of range.
+mod read {
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    use super::Evaluation;
+
+    pub fn flag(value: &Value) -> Option<bool> {
+        value.as_bool()
     }
 
-    /// Every switch's current value by its Python name (the inverse of [`Options::set`]).
-    pub fn switches(&self) -> serde_json::Map<String, serde_json::Value> {
-        use serde_json::json;
-        let values = [
-            json!(self.depth),
-            json!(self.root_width),
-            json!(self.reply_width),
-            json!(self.extensions),
-            json!(self.evaluation),
-            json!(self.threat),
-            json!(self.stand_pat_escapes),
-            json!(self.leaf_mate),
-            json!(self.leaf_mate_escapes),
-            json!(self.root_all_checks),
-            json!(self.all_checks_full),
-            json!(self.extend_checks),
-            json!(self.extend_threats),
-            json!(self.repetition_draw),
-            json!(self.qsearch_max),
-            json!(self.threat_depth),
-            json!(self.threat_min),
-            json!(self.equal_gap),
-            json!(self.only_move_gap),
-            json!(self.book_max_loss),
-        ];
-        SWITCHES
-            .iter()
-            .map(|name| (*name).to_owned())
-            .zip(values)
-            .collect()
+    pub fn small(value: &Value) -> Option<u8> {
+        value.as_u64().and_then(|n| u8::try_from(n).ok())
     }
 
+    pub fn width(value: &Value) -> Option<usize> {
+        value.as_u64().and_then(|n| usize::try_from(n).ok())
+    }
+
+    pub fn number(value: &Value) -> Option<f64> {
+        value.as_f64()
+    }
+
+    pub fn evaluation(value: &Value) -> Option<Evaluation> {
+        Evaluation::deserialize(value).ok()
+    }
+}
+
+impl Options {
     fn extends(&self, after: &Chess, mate_threat: bool) -> bool {
         (self.extend_checks && after.is_check()) || (self.extend_threats && mate_threat)
     }
@@ -352,9 +336,79 @@ pub struct BookResult {
 
 #[derive(Debug)]
 pub struct Classification {
-    pub kind: &'static str,
+    pub kind: MoveKind,
+    /// The win% gap between the best and the second move.
     pub gap: Option<f64>,
-    pub second_label: Option<&'static str>,
+    pub second_label: Option<SecondLabel>,
+}
+
+/// What kind of decision the position is, by the gap to the second-best move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveKind {
+    NoCandidates,
+    OnlyCandidate,
+    SeveralEqualMoves,
+    BestOfSeveralGoodMoves,
+    OnlyMove,
+}
+
+impl MoveKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoCandidates => "no candidates",
+            Self::OnlyCandidate => "only candidate",
+            Self::SeveralEqualMoves => "several equal moves",
+            Self::BestOfSeveralGoodMoves => "best of several good moves",
+            Self::OnlyMove => "only move",
+        }
+    }
+}
+
+impl fmt::Display for MoveKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The second-best move, judged by how much win% it gives up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecondLabel {
+    Fine,
+    Inaccurate,
+    Mistake,
+    Losing,
+}
+
+/// Win% the second move may give up and still be "fine" (Lichess's inaccuracy threshold).
+const FINE_GAP: f64 = 10.0;
+
+impl SecondLabel {
+    fn from_gap(gap: f64) -> Self {
+        if gap < FINE_GAP {
+            Self::Fine
+        } else if gap < 20.0 {
+            Self::Inaccurate
+        } else if gap < 30.0 {
+            Self::Mistake
+        } else {
+            Self::Losing
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fine => "fine",
+            Self::Inaccurate => "inaccurate",
+            Self::Mistake => "mistake",
+            Self::Losing => "losing",
+        }
+    }
+}
+
+impl fmt::Display for SecondLabel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 pub fn win_probability(cp: i32, scale: f64) -> f64 {
@@ -368,8 +422,15 @@ pub fn is_mate_score(score: i32) -> bool {
     score.unsigned_abs() >= (MATE - 1000) as u32
 }
 
+/// Moves to mate for a mate score: positive when the side to move mates, negative when it
+/// gets mated; `None` for any other score.
+pub fn mate_in(score: i32) -> Option<i32> {
+    is_mate_score(score).then(|| score.signum() * ((MATE - score.abs() + 1) / 2))
+}
+
 fn round_win(value: f64) -> f64 {
-    // Decimal formatting rounds the exact binary value, as Python round(x, 1) does.
+    // Decimal formatting rounds the exact binary value (half-way cases follow the binary
+    // value, not the decimal one); the baselines were made with this rounding.
     format!("{value:.1}")
         .parse()
         .expect("finite win percentage")
@@ -377,27 +438,18 @@ fn round_win(value: f64) -> f64 {
 
 fn classify(rows: &[RankedMove], options: &Options) -> Classification {
     let (kind, gap, second_label) = match rows {
-        [] => ("no candidates", None, None),
-        [_] => ("only candidate", None, None),
+        [] => (MoveKind::NoCandidates, None, None),
+        [_] => (MoveKind::OnlyCandidate, None, None),
         [best, second, ..] => {
             let gap = best.win - second.win;
             let kind = if gap < options.equal_gap {
-                "several equal moves"
+                MoveKind::SeveralEqualMoves
             } else if gap < options.only_move_gap {
-                "best of several good moves"
+                MoveKind::BestOfSeveralGoodMoves
             } else {
-                "only move"
+                MoveKind::OnlyMove
             };
-            let label = if gap < 10.0 {
-                "fine"
-            } else if gap < 20.0 {
-                "inaccurate"
-            } else if gap < 30.0 {
-                "mistake"
-            } else {
-                "losing"
-            };
-            (kind, Some(round_win(gap)), Some(label))
+            (kind, Some(round_win(gap)), Some(SecondLabel::from_gap(gap)))
         }
     };
     Classification {
@@ -410,55 +462,48 @@ fn classify(rows: &[RankedMove], options: &Options) -> Classification {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cancelled;
 
+/// The optional parts of a search (all off by default).
+#[derive(Default)]
+pub struct Extras<'a> {
+    /// The opening book: book moves join the root candidates and are played when the
+    /// search doesn't find them more than `book_max_loss` win% worse.
+    pub book: Option<BookOptions<'a>>,
+    /// Search only these legal root moves (UCI `searchmoves`); replies are unrestricted.
+    pub root_moves: Option<&'a [Move]>,
+    /// Checked at every node; the search stops with [`Cancelled`] once it returns true.
+    pub cancelled: Option<&'a dyn Fn() -> bool>,
+    /// Called with the ranked moves after each completed depth.
+    pub on_depth: Option<&'a mut OnDepth<'a>>,
+}
+
+/// A callback with the depth just completed and the moves ranked at that depth.
+pub type OnDepth<'a> = dyn FnMut(u8, &[RankedMove]) + 'a;
+
+fn never() -> bool {
+    false
+}
+
 pub fn analyze(game: &Game, weights: &Weights, options: Options) -> Analysis {
-    analyze_with_control(game, weights, options, &|| false, &mut |_, _| {})
-        .expect("uninterruptible search")
+    analyze_with(game, weights, options, Extras::default())
+        .expect("a search without a cancellation check finishes")
 }
 
-pub fn analyze_with_control(
+pub fn analyze_with(
     game: &Game,
     weights: &Weights,
     options: Options,
-    cancelled: &dyn Fn() -> bool,
-    on_depth: &mut dyn FnMut(u8, &[RankedMove]),
+    extras: Extras<'_>,
 ) -> Result<Analysis, Cancelled> {
-    analyze_with_book(game, weights, options, None, cancelled, on_depth)
-}
-
-pub fn analyze_with_book(
-    game: &Game,
-    weights: &Weights,
-    options: Options,
-    book: Option<BookOptions<'_>>,
-    cancelled: &dyn Fn() -> bool,
-    on_depth: &mut dyn FnMut(u8, &[RankedMove]),
-) -> Result<Analysis, Cancelled> {
-    analyze_with_root_moves(game, weights, options, book, None, cancelled, on_depth)
-}
-
-/// Searches only the specified legal root moves when a restriction is supplied.
-/// The opponent's replies and all deeper plies use the normal move selection.
-pub fn analyze_with_root_moves(
-    game: &Game,
-    weights: &Weights,
-    options: Options,
-    book: Option<BookOptions<'_>>,
-    root_moves: Option<&[Move]>,
-    cancelled: &dyn Fn() -> bool,
-    on_depth: &mut dyn FnMut(u8, &[RankedMove]),
-) -> Result<Analysis, Cancelled> {
+    let Extras {
+        book,
+        root_moves,
+        cancelled,
+        mut on_depth,
+    } = extras;
+    let cancelled = cancelled.unwrap_or(&never);
     let depth = options.depth.max(1);
     let position = game.position();
-    let mut search = Searcher {
-        game,
-        weights,
-        options,
-        cancelled,
-        nodes: 0,
-        threat: None,
-        threat_score: None,
-        cache: HashMap::new(),
-    };
+    let mut search = Searcher::new(game, weights, options, cancelled);
     search.check_cancelled()?;
     let mut threat = if options.threat && depth >= 2 && !position.is_game_over() {
         find_threat(game, weights, options, cancelled)?
@@ -467,70 +512,22 @@ pub fn analyze_with_root_moves(
     };
     search.threat = threat
         .as_ref()
-        .map(|threat| UciMove::from_move(threat.mv, CastlingMode::Standard));
+        .map(|threat| threat.mv.to_uci(CastlingMode::Standard));
     let scale = options.evaluation.scale(weights);
-    let root_weights = options.evaluation.positional_weights(weights);
-    let permitted = |mv| root_moves.is_none_or(|moves| moves.contains(&mv));
-    let mut roots: Vec<_> = generate(
-        position,
-        root_weights,
-        options.evaluation == Evaluation::Plans,
-    )
-    .into_iter()
-    .enumerate()
-    .filter_map(|(index, candidate)| {
-        (permitted(candidate.mv)
-            && (root_moves.is_some()
-                || index < options.root_width
-                || (options.root_all_checks && is_check_reason(&candidate.reasons))))
-        .then_some((candidate.mv, candidate.san, candidate.reasons))
-    })
-    .collect();
-    if root_moves.is_some() || (roots.is_empty() && options.fallback_all) {
-        for mv in ordered_moves(position) {
-            if !permitted(mv) || roots.iter().any(|(root, _, _)| *root == mv) {
-                continue;
-            }
-            roots.push((
-                mv,
-                SanPlus::from_move(position.clone(), mv).to_string(),
-                vec![Reason::LegalFallback],
-            ));
-        }
-    }
-    if !roots.is_empty() {
-        let them = !position.turn();
-        let existing: HashSet<_> = trapped(position, them)
-            .into_iter()
-            .map(|trap| trap.square)
-            .collect();
-        for (mv, _, reasons) in &mut roots {
-            let mut next = position.clone();
-            next.play_unchecked(*mv);
-            reasons.extend(trapped(&next, them).into_iter().filter_map(|trap| {
-                (!existing.contains(&trap.square)).then_some(Reason::Traps(trap.role, trap.square))
-            }));
-        }
-    }
     let book_position = book.as_ref().and_then(|book| {
         let mut entry = book.book.lookup(position)?;
-        entry.moves.retain(|candidate| permitted(candidate.mv));
+        entry
+            .moves
+            .retain(|candidate| permitted(root_moves, candidate.mv));
         (!entry.moves.is_empty()).then_some(entry)
     });
-    if let Some(entry) = &book_position {
-        for candidate in &entry.moves {
-            let reason = Reason::Book {
-                share_thousandths: (candidate.share * 1000.0).round() as u16,
-                games: entry.games,
-                score_thousandths: (candidate.score * 1000.0).round() as u16,
-            };
-            if let Some((_, _, reasons)) = roots.iter_mut().find(|(mv, _, _)| *mv == candidate.mv) {
-                reasons.push(reason);
-            } else {
-                roots.push((candidate.mv, candidate.san.clone(), vec![reason]));
-            }
-        }
-    }
+    let roots = root_candidates(
+        position,
+        weights,
+        &options,
+        root_moves,
+        book_position.as_ref(),
+    );
 
     let first = if options.iterative {
         2 - depth % 2
@@ -542,11 +539,11 @@ pub fn analyze_with_root_moves(
     for d in (first..=depth).step_by(2) {
         search.check_cancelled()?;
         ranked.clear();
-        for (index, (mv, san, reasons)) in roots.iter().enumerate() {
+        for (index, root) in roots.iter().enumerate() {
             let mut next = position.clone();
-            next.play_unchecked(*mv);
+            next.play_unchecked(root.mv);
             let spent = u8::from(
-                options.extensions > 0 && options.extends(&next, has_mate_threat(reasons)),
+                options.extensions > 0 && options.extends(&next, has_mate_threat(&root.reasons)),
             );
             search.threat_score = None;
             let node = Node {
@@ -565,12 +562,12 @@ pub fn analyze_with_root_moves(
                     },
                     node,
                 )?
-                .with_parent(Ply::Move(*mv));
+                .with_parent(Ply::Move(root.mv));
             line.reversed_pv.reverse();
             ranked.push(RankedMove {
-                mv: *mv,
-                san: san.clone(),
-                reasons: reasons.clone(),
+                mv: root.mv,
+                san: root.san.clone(),
+                reasons: root.reasons.clone(),
                 candidate_index: index,
                 score: line.score,
                 win: round_win(win_probability(line.score, scale)),
@@ -583,7 +580,9 @@ pub fn analyze_with_root_moves(
         }
         ranked.sort_by_key(|row| Reverse(row.score));
         best_by_depth.push((d, ranked.first().map(|row| row.mv)));
-        on_depth(d, &ranked);
+        if let Some(on_depth) = &mut on_depth {
+            on_depth(d, &ranked);
+        }
     }
     if let Some(threat) = &mut threat
         && !ranked.is_empty()
@@ -595,7 +594,7 @@ pub fn analyze_with_root_moves(
     let classification = classify(&ranked, &options);
     let gap = classification.gap.unwrap_or_default();
     let mut verdict = match ranked.as_slice() {
-        [_, _, ..] if gap < options.equal_gap || (!stable && gap < 10.0) => {
+        [_, _, ..] if gap < options.equal_gap || (!stable && gap < FINE_GAP) => {
             "roughly equal".to_owned()
         }
         [best, ..] => format!("prefer {}", best.san),
@@ -625,6 +624,94 @@ pub fn analyze_with_root_moves(
     })
 }
 
+/// A root move to search, with the reasons it was chosen.
+struct Root {
+    mv: Move,
+    san: String,
+    reasons: Vec<Reason>,
+}
+
+fn permitted(root_moves: Option<&[Move]>, mv: Move) -> bool {
+    root_moves.is_none_or(|moves| moves.contains(&mv))
+}
+
+/// The root moves: the generator's first `root_width` (and every check, with
+/// `root_all_checks`); every legal move when the root moves are restricted, or when nothing
+/// was generated and `fallback_all` is set; then the opponent's pieces each move traps, and
+/// the book moves.
+fn root_candidates(
+    position: &Chess,
+    weights: &Weights,
+    options: &Options,
+    root_moves: Option<&[Move]>,
+    book: Option<&BookPosition>,
+) -> Vec<Root> {
+    let mut roots: Vec<_> = generate(
+        position,
+        options.evaluation.positional_weights(weights),
+        options.evaluation == Evaluation::Plans,
+    )
+    .into_iter()
+    .enumerate()
+    .filter(|(index, candidate)| {
+        permitted(root_moves, candidate.mv)
+            && (root_moves.is_some()
+                || *index < options.root_width
+                || (options.root_all_checks && is_check_reason(&candidate.reasons)))
+    })
+    .map(|(_, candidate)| Root {
+        mv: candidate.mv,
+        san: candidate.san,
+        reasons: candidate.reasons,
+    })
+    .collect();
+    if root_moves.is_some() || (roots.is_empty() && options.fallback_all) {
+        for mv in ordered_moves(position) {
+            if permitted(root_moves, mv) && !roots.iter().any(|root| root.mv == mv) {
+                roots.push(Root {
+                    mv,
+                    san: san(position, mv),
+                    reasons: vec![Reason::LegalFallback],
+                });
+            }
+        }
+    }
+    let them = !position.turn();
+    let existing: HashSet<_> = trapped(position, them)
+        .into_iter()
+        .map(|trap| trap.square)
+        .collect();
+    for root in &mut roots {
+        let mut next = position.clone();
+        next.play_unchecked(root.mv);
+        root.reasons.extend(
+            trapped(&next, them)
+                .into_iter()
+                .filter(|trap| !existing.contains(&trap.square))
+                .map(|trap| Reason::Traps(trap.role, trap.square)),
+        );
+    }
+    let Some(book) = book else {
+        return roots;
+    };
+    for candidate in &book.moves {
+        let reason = Reason::Book {
+            share_thousandths: (candidate.share * 1000.0).round() as u16,
+            games: book.games,
+            score_thousandths: (candidate.score * 1000.0).round() as u16,
+        };
+        match roots.iter_mut().find(|root| root.mv == candidate.mv) {
+            Some(root) => root.reasons.push(reason),
+            None => roots.push(Root {
+                mv: candidate.mv,
+                san: candidate.san.clone(),
+                reasons: vec![reason],
+            }),
+        }
+    }
+    roots
+}
+
 fn apply_book(
     position: BookPosition,
     ranked: &mut [RankedMove],
@@ -650,18 +737,17 @@ fn apply_book(
     if total > 0
         && let Some(draw) = draw
     {
-        let mut ticket = draw(total).min(total - 1);
-        if let Some(index) = accepted.iter().position(|(_, games)| {
-            if ticket < *games {
-                true
-            } else {
-                ticket -= games;
-                false
-            }
-        }) {
-            let selected = accepted.remove(index);
-            accepted.insert(0, selected);
-        }
+        // Book moves own consecutive ranges of tickets, by their games.
+        let ticket = draw(total).min(total - 1);
+        let index = accepted
+            .iter()
+            .scan(0, |sum, &(_, games)| {
+                *sum += games;
+                Some(*sum)
+            })
+            .position(|sum| ticket < sum)
+            .expect("a ticket below the total");
+        accepted[..=index].rotate_right(1);
     }
     let chosen = accepted.first().map(|&(mv, _)| mv);
     if chosen.is_some() {
@@ -698,7 +784,11 @@ fn find_threat(
         fallback_all: defaults.fallback_all,
         ..parent
     };
-    let analysis = analyze_with_control(&passed, weights, options, cancelled, &mut |_, _| {})?;
+    let extras = Extras {
+        cancelled: Some(cancelled),
+        ..Extras::default()
+    };
+    let analysis = analyze_with(&passed, weights, options, extras)?;
     Ok(analysis.ranked.into_iter().next().map(|best| Threat {
         mv: best.mv,
         san: best.san,
@@ -799,7 +889,25 @@ struct Searcher<'a> {
     cache: HashMap<Chess, Rc<[SearchMove]>>,
 }
 
-impl Searcher<'_> {
+impl<'a> Searcher<'a> {
+    fn new(
+        game: &'a Game,
+        weights: &'a Weights,
+        options: Options,
+        cancelled: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            game,
+            weights,
+            options,
+            cancelled,
+            nodes: 0,
+            threat: None,
+            threat_score: None,
+            cache: HashMap::new(),
+        }
+    }
+
     fn check_cancelled(&self) -> Result<(), Cancelled> {
         if (self.cancelled)() {
             Err(Cancelled)
@@ -829,10 +937,7 @@ impl Searcher<'_> {
             })
             .map(|(_, candidate)| SearchMove {
                 mv: candidate.mv,
-                mate_threat: candidate
-                    .reasons
-                    .iter()
-                    .any(|r| matches!(r, Reason::Threatens { mate: true, .. })),
+                mate_threat: has_mate_threat(&candidate.reasons),
             })
             .collect();
         self.cache.insert(position.clone(), Rc::clone(&moves));
@@ -974,10 +1079,7 @@ impl Searcher<'_> {
                 return Ok(stand);
             }
             window.alpha = window.alpha.max(stand.score);
-            moves.retain(|mv| {
-                mv.promotion().is_none_or(|role| role == Role::Queen)
-                    && (mv.is_capture() || mv.is_promotion())
-            });
+            moves.retain(|mv| captures_or_queens(*mv));
             moves.sort_by_key(|mv| {
                 Reverse(
                     10 * mv.capture().map_or(0, material_value) - material_value(mv.role()) / 10,
@@ -1070,20 +1172,10 @@ fn en_prise_losses(position: &Chess) -> Vec<(Square, i32)> {
 mod tests {
     use super::*;
 
-    /// Python's Searcher().qsearch(board, -10 * MATE, 10 * MATE, 0): quiescence from the
-    /// root of a line (ply 0, depth 0, escapes allowed).
+    /// Quiescence from the root of a line (ply 0, depth 0, escapes allowed).
     fn root_quiescence(game: &Game, options: Options) -> Line {
         let weights = Weights::fitted();
-        let mut search = Searcher {
-            game,
-            weights: &weights,
-            options,
-            cancelled: &|| false,
-            nodes: 0,
-            threat: None,
-            threat_score: None,
-            cache: HashMap::new(),
-        };
+        let mut search = Searcher::new(game, &weights, options, &never);
         let window = Window {
             alpha: -INF,
             beta: INF,
@@ -1156,17 +1248,23 @@ mod tests {
     fn classification_by_the_gap_to_the_second_move() {
         let options = Options::default();
         let kind = |wins: &[f64]| classify(&rows(wins), &options);
-        assert_eq!(kind(&[]).kind, "no candidates");
-        assert_eq!(kind(&[60.0]).kind, "only candidate");
-        assert_eq!(kind(&[52.0, 50.0]).kind, "several equal moves");
+        assert_eq!(kind(&[]).kind, MoveKind::NoCandidates);
+        assert_eq!(kind(&[60.0]).kind, MoveKind::OnlyCandidate);
+        assert_eq!(kind(&[52.0, 50.0]).kind, MoveKind::SeveralEqualMoves);
         let c = kind(&[65.0, 50.0]);
         assert_eq!(
             (c.kind, c.second_label),
-            ("best of several good moves", Some("inaccurate"))
+            (
+                MoveKind::BestOfSeveralGoodMoves,
+                Some(SecondLabel::Inaccurate)
+            )
         );
         let c = kind(&[100.0, 40.0]);
-        assert_eq!((c.kind, c.second_label), ("only move", Some("losing")));
-        assert_eq!(kind(&[58.0, 50.0]).second_label, Some("fine"));
+        assert_eq!(
+            (c.kind, c.second_label),
+            (MoveKind::OnlyMove, Some(SecondLabel::Losing))
+        );
+        assert_eq!(kind(&[58.0, 50.0]).second_label, Some(SecondLabel::Fine));
     }
 
     #[test]
@@ -1188,7 +1286,7 @@ mod tests {
 
     #[test]
     fn quiescence_does_not_win_a_pawn_by_stalemating() {
-        // Found by this port (the Python reference scored it as a pawn won). After ...Bxc4+
+        // Found by the Rust port (the old Python engine scored it as a pawn won). After ...Bxc4+
         // Ka1 White has only Ka1 (no squares) and g4: ...hxg4 stalemates.
         let start = game("7k/7p/8/7p/1pb3P1/p7/3n4/K7 b - - 1 58");
         assert_ne!(
@@ -1219,16 +1317,7 @@ mod tests {
         ] {
             let game = Game::from_fen(fen).unwrap();
             assert_ne!(weights.evaluate(game.position()), 0);
-            let mut search = Searcher {
-                game: &game,
-                weights: &weights,
-                options: Options::default(),
-                cancelled: &|| false,
-                nodes: 0,
-                threat: None,
-                threat_score: None,
-                cache: HashMap::new(),
-            };
+            let mut search = Searcher::new(&game, &weights, Options::default(), &never);
             let line = search
                 .quiescence(
                     game.position(),

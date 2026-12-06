@@ -32,7 +32,7 @@ pub fn best_reply(position: &Chess) -> Reply {
                 mates: true,
             };
         }
-        if matches!(mv.promotion(), Some(Role::Queen)) || (mv.is_capture() && !mv.is_promotion()) {
+        if captures_or_queens(mv) {
             let loss = exchange_after(&mut next, mv);
             if loss > best.loss {
                 best = Reply {
@@ -68,7 +68,7 @@ pub(crate) fn en_prise(position: &Chess, victim: Color) -> Vec<AttackedPiece> {
         let mut next = enemy.clone();
         next.play_unchecked(mv);
         let mates = next.is_checkmate();
-        let gain = if mv.promotion().is_none_or(|role| role == Role::Queen) {
+        let gain = if !is_underpromotion(mv) {
             Some(exchange_after(&mut next, mv))
         } else {
             None
@@ -109,6 +109,16 @@ pub(crate) fn trapped(position: &Chess, victim: Color) -> Vec<AttackedPiece> {
                 })
         })
         .collect()
+}
+
+/// A promotion to anything but a queen.
+pub(crate) fn is_underpromotion(mv: Move) -> bool {
+    mv.promotion().is_some_and(|role| role != Role::Queen)
+}
+
+/// A capture or a promotion, except underpromotions: the moves that can win material.
+pub(crate) fn captures_or_queens(mv: Move) -> bool {
+    (mv.is_capture() || mv.is_promotion()) && !is_underpromotion(mv)
 }
 
 pub const fn material_value(role: Role) -> i32 {
@@ -167,8 +177,9 @@ fn least_valuable_recapture(position: &Chess, target: Square) -> Option<Move> {
     let captured = board.role_at(target)?;
     let attackers = board.attacks_to(target, position.turn(), board.occupied());
 
-    // Role::ALL is in ascending value order. Equal pieces use the reference's
-    // higher-square-first tie break, which can expose a different x-ray.
+    // Role::ALL is in ascending value order. Equal pieces recapture from the higher
+    // square first (the order the golden fixtures and baselines were made with); the
+    // order can expose a different x-ray.
     for role in Role::ALL {
         let promotion = (role == Role::Pawn && target.rank() == (!position.turn()).backrank())
             .then_some(Role::Queen);

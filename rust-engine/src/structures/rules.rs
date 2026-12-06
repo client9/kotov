@@ -1,4 +1,4 @@
-// Pawn-structure rules and plans from structures.py at revision 91efaef.
+// Pawn-structure rules and plans (ported from the retired Python engine's structures.py).
 use super::{Generator, PawnRule, Plan, Rule};
 use shakmaty::{File, Role, Square};
 

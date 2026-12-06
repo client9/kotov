@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt};
+use std::{collections::HashMap, fmt, sync::LazyLock};
 
 use shakmaty::{Chess, EnPassantMode, Position, fen::Epd, san::San};
 
@@ -37,15 +37,19 @@ pub struct Openings {
 }
 
 impl Openings {
-    pub fn bundled() -> Self {
-        Self::from_tsv([
-            include_str!("../../data/openings/a.tsv"),
-            include_str!("../../data/openings/b.tsv"),
-            include_str!("../../data/openings/c.tsv"),
-            include_str!("../../data/openings/d.tsv"),
-            include_str!("../../data/openings/e.tsv"),
-        ])
-        .expect("the checked-in opening tables are valid")
+    /// The opening tables built into the binary (data/openings/), parsed on first use.
+    pub fn bundled() -> &'static Self {
+        static OPENINGS: LazyLock<Openings> = LazyLock::new(|| {
+            Openings::from_tsv([
+                include_str!("../../data/openings/a.tsv"),
+                include_str!("../../data/openings/b.tsv"),
+                include_str!("../../data/openings/c.tsv"),
+                include_str!("../../data/openings/d.tsv"),
+                include_str!("../../data/openings/e.tsv"),
+            ])
+            .expect("the checked-in opening tables are valid")
+        });
+        &OPENINGS
     }
 
     pub fn from_tsv<'a>(sources: impl IntoIterator<Item = &'a str>) -> Result<Self, OpeningError> {

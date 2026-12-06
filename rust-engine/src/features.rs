@@ -1,19 +1,20 @@
-//! The position summary (features.py's analyze()): for each side, its attacked pieces, loose
-//! and en prise pieces, trapped pieces, captures, king safety and mate threats. The Vision's
-//! step 1 ("extract important features"), before any search. Same data, order and labels as
-//! the Python reference, so features.report() can print either.
+//! The position summary: for each side, its attacked pieces, loose and en prise pieces,
+//! trapped pieces, captures, king safety and mate threats. The Vision's step 1 ("extract
+//! important features"), before any search. Served as JSON (`"features": true`) and printed
+//! by the text report.
 
 use serde::Serialize;
 use shakmaty::{
-    Bitboard, CastlingMode, Chess, Color, Move, Position, Role, Square,
+    Bitboard, Chess, Color, EnPassantMode, Move, Position, Role, Square,
     attacks::{aligned, between, king_attacks},
-    san::SanPlus,
-    uci::UciMove,
+    fen::Fen,
 };
 
 use crate::{
     game::{for_side, ordered_moves},
-    tactics::{en_prise, material_value, static_exchange_legal, trapped},
+    notation::{piece_name, san, uci},
+    positional::material,
+    tactics::{en_prise, is_underpromotion, static_exchange_legal, trapped},
 };
 
 #[derive(Debug, Serialize)]
@@ -109,20 +110,13 @@ pub struct MateMove {
     pub uci: String,
 }
 
-pub fn analyze(position: &Chess, fen: String) -> Summary {
-    let board = position.board();
-    let material = |color| {
-        (board.by_color(color) & !board.kings())
-            .into_iter()
-            .map(|square| material_value(board.role_at(square).expect("occupied")))
-            .sum()
-    };
+pub fn analyze(position: &Chess) -> Summary {
     Summary {
-        fen,
+        fen: Fen::from_position(position, EnPassantMode::Legal).to_string(),
         to_move: position.turn() == Color::White,
         material: Sides {
-            white: material(Color::White),
-            black: material(Color::Black),
+            white: material(position, Color::White),
+            black: material(position, Color::Black),
         },
         sides: Sides {
             white: side(position, Color::White),
@@ -162,29 +156,17 @@ fn side(position: &Chess, color: Color) -> Side {
 }
 
 fn label(role: Role, square: Square) -> String {
-    let name = match role {
-        Role::Pawn => "Pawn",
-        Role::Knight => "Knight",
-        Role::Bishop => "Bishop",
-        Role::Rook => "Rook",
-        Role::Queen => "Queen",
-        Role::King => "King",
-    };
-    format!("{name} {square}")
+    format!("{} {square}", piece_name(role))
 }
 
 fn label_at(position: &Chess, square: Square) -> String {
     label(position.board().role_at(square).expect("occupied"), square)
 }
 
-/// Pieces of `color` other than the king, highest square first (python-chess's piece_map).
+/// Pieces of `color` other than the king, highest square first.
 fn pieces(position: &Chess, color: Color) -> impl Iterator<Item = Square> {
     let board = position.board();
-    let mut squares: Vec<_> = (board.by_color(color) & !board.kings())
-        .into_iter()
-        .collect();
-    squares.reverse();
-    squares.into_iter()
+    (board.by_color(color) & !board.kings()).into_iter().rev()
 }
 
 fn attackers(position: &Chess, square: Square, color: Color) -> Bitboard {
@@ -192,8 +174,8 @@ fn attackers(position: &Chess, square: Square, color: Color) -> Bitboard {
     board.attacks_to(square, color, board.occupied())
 }
 
-/// python-chess's is_pinned: the piece on `square` is the only piece between `color`'s
-/// king and an enemy slider that moves along that line.
+/// The piece on `square` is the only piece between `color`'s king and an enemy slider that
+/// moves along that line.
 fn is_pinned(position: &Chess, color: Color, square: Square) -> bool {
     let board = position.board();
     let Some(king) = board.king_of(color) else {
@@ -265,14 +247,6 @@ fn loose(position: &Chess, color: Color) -> Vec<Loose> {
         .collect()
 }
 
-fn san(position: &Chess, mv: Move) -> String {
-    SanPlus::from_move(position.clone(), mv).to_string()
-}
-
-fn uci(mv: Move) -> String {
-    UciMove::from_move(mv, CastlingMode::Standard).to_string()
-}
-
 fn gives_mate(position: &Chess, mv: Move) -> bool {
     let mut next = position.clone();
     next.play_unchecked(mv);
@@ -288,7 +262,7 @@ fn captures(position: &Chess, color: Color) -> Vec<Capture> {
         .filter(|mv| mv.is_capture())
         .filter_map(|mv| {
             let mates = gives_mate(&side, mv);
-            if mv.promotion().is_some_and(|role| role != Role::Queen) && !mates {
+            if is_underpromotion(mv) && !mates {
                 return None;
             }
             Some(Capture {

@@ -4,6 +4,7 @@ use shakmaty::{Chess, Color, Position};
 
 use crate::{
     game::{Game, for_side},
+    notation::color_name,
     positional::{Term, Weights, material},
     search::{Analysis, Draw, Ending, Evaluation, RankedMove, replay_pv},
     structures::classify,
@@ -28,8 +29,8 @@ pub struct Contribution {
 
 #[derive(Debug)]
 pub struct Context {
-    /// The feature's name in the Python reference (explain.py's FEATURES), from the
-    /// explained side's point of view: "mate_threat_on_us", "trapped_them", ...
+    /// The feature's name from the explained side's point of view: "mate_threat_on_us",
+    /// "trapped_them", ... (bench_explain.py reads them from the JSON).
     pub key: &'static str,
     pub label: String,
     pub value: i32,
@@ -262,17 +263,14 @@ fn features(
 fn line_context(position: &Chess, us: Color) -> Vec<Context> {
     let mut context = Vec::new();
     for side in [!us, us] {
-        let name = if side == Color::White {
-            "White"
-        } else {
-            "Black"
-        };
+        let name = color_name(side);
         let sign = if side == us { 1 } else { -1 };
-        // `side` threatens: mate / material are threats on the other side; trapped pieces are its own.
-        let (on, own) = if side == us {
-            ("them", "us")
+        // `side`'s mate and material threats are on the other side; its trapped pieces are
+        // its own.
+        let (mate_key, threat_key, trapped_key) = if side == us {
+            ("mate_threat_on_them", "threat_on_them", "trapped_us")
         } else {
-            ("us", "them")
+            ("mate_threat_on_us", "threat_on_us", "trapped_them")
         };
         let mate = for_side(position, side).is_some_and(|attack| {
             attack.legal_moves().into_iter().any(|mv| {
@@ -282,11 +280,7 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
             })
         });
         context.push(Context {
-            key: if on == "us" {
-                "mate_threat_on_us"
-            } else {
-                "mate_threat_on_them"
-            },
+            key: mate_key,
             label: format!("{name} threatens mate"),
             value: i32::from(mate),
             impact_per_unit: sign * 4000,
@@ -298,11 +292,7 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
             .max()
             .unwrap_or_default();
         context.push(Context {
-            key: if on == "us" {
-                "threat_on_us"
-            } else {
-                "threat_on_them"
-            },
+            key: threat_key,
             label: format!("{name} threatens to win material"),
             value: threat,
             impact_per_unit: sign,
@@ -310,11 +300,7 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
         });
         let trapped = trapped(position, side).iter().map(|piece| piece.loss).sum();
         context.push(Context {
-            key: if own == "us" {
-                "trapped_us"
-            } else {
-                "trapped_them"
-            },
+            key: trapped_key,
             label: format!("{name}'s trapped pieces"),
             value: trapped,
             impact_per_unit: -sign * 2,

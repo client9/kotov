@@ -13,13 +13,11 @@ struct Fixture {
 #[test]
 fn position_summary_matches_the_golden_fixture() {
     // Attacked, loose, en prise and trapped pieces, captures, king safety and mate threats
-    // for both sides, in a fixed order and with fixed labels (features.py's analyze() when
-    // exported from the Python reference).
+    // for both sides, in a fixed order and with fixed labels.
     let mut golden = support::Golden::open("features.jsonl");
     for mut case in golden.cases::<Fixture>() {
         let game = Game::from_fen(&case.fen).unwrap();
-        let actual =
-            serde_json::to_value(analyze(game.position(), game.fen().to_string())).unwrap();
+        let actual = serde_json::to_value(analyze(game.position())).unwrap();
         if golden.updating() {
             case.expected = actual;
             golden.record(&case);
@@ -43,7 +41,7 @@ fn position_summary_matches_the_golden_fixture() {
 // read through its JSON form, the one rust_client.features() and the report use.
 
 fn summary(game: &Game) -> Value {
-    serde_json::to_value(analyze(game.position(), game.fen().to_string())).unwrap()
+    serde_json::to_value(analyze(game.position())).unwrap()
 }
 
 fn moves(san: &str) -> Game {

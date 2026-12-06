@@ -3,7 +3,7 @@ use human_chess::{
     game::Game,
     openings::Openings,
     positional::Weights,
-    search::{Options, analyze_with_book},
+    search::{Extras, Options, analyze_with},
 };
 use serde_json::json;
 use shakmaty::{CastlingMode, uci::UciMove};
@@ -30,15 +30,11 @@ fn book_considers_popular_and_weighted_moves_after_search() {
         ..Options::default()
     };
     let choose = |draw| {
-        analyze_with_book(
-            &game,
-            &weights,
-            options,
-            Some(BookOptions { book: &book, draw }),
-            &|| false,
-            &mut |_, _| {},
-        )
-        .unwrap()
+        let extras = Extras {
+            book: Some(BookOptions { book, draw }),
+            ..Extras::default()
+        };
+        analyze_with(&game, &weights, options, extras).unwrap()
     };
     let popular = choose(None);
     assert_eq!(popular.ranked[0].mv, entry.moves[0].mv);
@@ -62,21 +58,18 @@ fn book_rejects_a_losing_move_and_ignores_illegal_entries() {
     .unwrap();
     assert_eq!(book.lookup(game.position()).unwrap().moves.len(), 1);
     let weights = Weights::fitted();
-    let analysis = analyze_with_book(
-        &game,
-        &weights,
-        Options {
-            depth: 2,
-            ..Options::default()
-        },
-        Some(BookOptions {
+    let options = Options {
+        depth: 2,
+        ..Options::default()
+    };
+    let extras = Extras {
+        book: Some(BookOptions {
             book: &book,
             draw: None,
         }),
-        &|| false,
-        &mut |_, _| {},
-    )
-    .unwrap();
+        ..Extras::default()
+    };
+    let analysis = analyze_with(&game, &weights, options, extras).unwrap();
     let book = analysis.book.unwrap();
     assert_eq!(book.chosen, None);
     assert_eq!(

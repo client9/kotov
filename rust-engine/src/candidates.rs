@@ -7,9 +7,10 @@ use shakmaty::{
 
 use crate::{
     game::ordered_moves,
+    notation::{piece_name, san},
     positional::{Breakdown, Term, Weights},
     structures,
-    tactics::{MATE, Reply, best_reply, exchange_after, move_gain},
+    tactics::{MATE, Reply, best_reply, exchange_after, is_underpromotion, move_gain},
 };
 
 const POSITIONAL_SUGGESTIONS: usize = 3;
@@ -63,7 +64,9 @@ impl Reason {
                 format!("double check ({})", pieces.join(" and "))
             }
             Self::Capture(piece, square) => format!("captures {piece} {square}"),
-            Self::Promotion(role) => format!("promotes to {}", lowercase_piece(*role)),
+            Self::Promotion(role) => {
+                format!("promotes to {}", piece_name(*role).to_ascii_lowercase())
+            }
             Self::Castles => "castles".into(),
             Self::Saves(piece, square) => format!("saves {piece} {square}"),
             Self::MeetsThreat(san) => format!("meets threat {san}"),
@@ -406,7 +409,7 @@ impl Threats {
             if mates {
                 threats.en_prise.insert(mv.to());
             }
-            if !mv.is_promotion() || mv.promotion() == Some(Role::Queen) {
+            if !is_underpromotion(mv) {
                 let gain = exchange_after(&mut next, mv);
                 if gain > 0 {
                     threats.en_prise.insert(mv.to());
@@ -420,13 +423,9 @@ impl Threats {
 
         if let Some(mv) = mate {
             threats.level = MATE;
-            threats.answer = Some(Reason::StopsMateThreat(
-                SanPlus::from_move(enemy.clone(), mv).to_string(),
-            ));
+            threats.answer = Some(Reason::StopsMateThreat(san(enemy, mv)));
         } else if let Some(mv) = material {
-            threats.answer = Some(Reason::MeetsThreat(
-                SanPlus::from_move(enemy.clone(), mv).to_string(),
-            ));
+            threats.answer = Some(Reason::MeetsThreat(san(enemy, mv)));
         }
         threats
     }
@@ -461,52 +460,26 @@ fn positional_delta(before: &Breakdown, after: &Breakdown) -> (i32, Option<(Term
     (delta, best)
 }
 
+/// A check by a piece other than the one that moved: a discovered check, or a double check
+/// when two pieces give check.
 fn discovered_check(after: &Chess, mv: Move) -> Option<Reason> {
     if mv.is_castle() {
         return None;
     }
     let checkers = after.checkers();
+    let moved = checkers.contains(mv.to());
     let others = checkers.without(mv.to());
-    let mut parts = others.into_iter().map(|square| {
-        (
-            piece_name(after.board().role_at(square).expect("checking piece")),
-            square,
-        )
-    });
-    let first = parts.next()?;
-    if checkers.contains(mv.to()) || parts.len() > 0 {
-        let moved = checkers.contains(mv.to()).then(|| {
-            (
-                piece_name(after.board().role_at(mv.to()).expect("moved checker")),
-                mv.to(),
-            )
-        });
-        Some(Reason::DoubleCheck(
-            moved.into_iter().chain([first]).chain(parts).collect(),
-        ))
+    let piece = |square| {
+        let role = after.board().role_at(square).expect("checking piece");
+        (piece_name(role), square)
+    };
+    if others.is_empty() {
+        None
+    } else if !moved && others.count() == 1 {
+        let (name, square) = piece(others.first().expect("one checker"));
+        Some(Reason::DiscoveredCheck(name, square))
     } else {
-        Some(Reason::DiscoveredCheck(first.0, first.1))
-    }
-}
-
-fn piece_name(role: Role) -> &'static str {
-    match role {
-        Role::Pawn => "Pawn",
-        Role::Knight => "Knight",
-        Role::Bishop => "Bishop",
-        Role::Rook => "Rook",
-        Role::Queen => "Queen",
-        Role::King => "King",
-    }
-}
-
-fn lowercase_piece(role: Role) -> &'static str {
-    match role {
-        Role::Pawn => "pawn",
-        Role::Knight => "knight",
-        Role::Bishop => "bishop",
-        Role::Rook => "rook",
-        Role::Queen => "queen",
-        Role::King => "king",
+        let squares = moved.then_some(mv.to()).into_iter().chain(others);
+        Some(Reason::DoubleCheck(squares.map(piece).collect()))
     }
 }

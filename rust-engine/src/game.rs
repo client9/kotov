@@ -156,11 +156,14 @@ pub(crate) fn for_side(position: &Chess, side: Color) -> Option<Chess> {
 }
 
 fn repetition_key(position: &Chess) -> Zobrist64 {
-    // Python's search uses Polyglot hashing, which includes pinned en passant candidates.
+    // Pseudo-legal en passant squares count (as in Polyglot hashing), even when the capture
+    // would be illegal: the baselines were made this way.
     position.zobrist_hash(EnPassantMode::PseudoLegal)
 }
 
-/// The reference move order matters when equal replies, mates, or PVs tie.
+/// Legal moves in a fixed order (king moves first in check, then pieces, castling, pawn
+/// moves; higher squares first). The order decides ties between equal replies, mates and
+/// main lines, so changing it changes results.
 pub(crate) fn ordered_moves(position: &Chess) -> MoveList {
     let in_check = position.is_check();
     let mut moves = position.legal_moves();

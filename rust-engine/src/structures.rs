@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use shakmaty::{Bitboard, Chess, Color, File, Move, Position, Role, Square};
 
-use crate::tactics::{material_value, static_exchange_legal};
+use crate::tactics::{is_underpromotion, material_value, static_exchange_legal};
 
 mod rules;
 
@@ -149,7 +149,7 @@ pub(crate) fn plan_moves(position: &Chess, moves: &[Move]) -> HashMap<Move, Stri
         for plan in structure.plans_for(mover) {
             let label = render_squares(plan.label, structure.owner, Some(mover));
             for &mv in moves {
-                if mv.promotion().is_some_and(|role| role != Role::Queen) {
+                if is_underpromotion(mv) {
                     continue;
                 }
                 if plan
@@ -228,7 +228,6 @@ fn push_square(result: &mut String, bytes: &[u8], index: usize, owner: Color) {
 mod tests {
     use super::*;
     use crate::game::Game;
-    use shakmaty::{CastlingMode, uci::UciMove};
 
     const QGD_EXCHANGE: &str =
         "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 O-O Qc2 Nbd7 Nf3 Re8";
@@ -242,12 +241,7 @@ mod tests {
         let moves: Vec<_> = position.legal_moves().into_iter().collect();
         plan_moves(position, &moves)
             .into_iter()
-            .map(|(mv, label)| {
-                (
-                    UciMove::from_move(mv, CastlingMode::Standard).to_string(),
-                    label,
-                )
-            })
+            .map(|(mv, label)| (crate::notation::uci(mv), label))
             .collect()
     }
 

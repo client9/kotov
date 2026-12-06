@@ -2,41 +2,24 @@
 //! summary for both sides (framed from the side to move), the candidates the search ranked
 //! with their scores and lines, and why the best move beats each other candidate.
 
-use std::fmt::Write;
+use std::fmt::{self, Display, Formatter};
 
-use shakmaty::{Color, Position};
+use shakmaty::{Chess, Color, Move, Position};
 
 use crate::{
     book::BookPosition,
     explain::Explanation,
-    features::{Side, Summary},
+    features::{Loose, Side, Summary},
     game::Game,
+    notation::{color_name, san},
     openings::NamedOpening,
     positional::Weights,
-    search::{Analysis, Threat, is_mate_score},
-    tactics::MATE,
+    search::{Analysis, Threat, mate_in},
 };
 
-fn name(color: Color) -> &'static str {
-    if color == Color::White {
-        "White"
-    } else {
-        "Black"
-    }
-}
-
-/// A search score: centipawns, or "#n" for a mate in n.
+/// A search score: centipawns, or "#n" for a mate in n ("#-n" when getting mated).
 pub fn score_text(score: i32) -> String {
-    if is_mate_score(score) {
-        let n = (MATE - score.abs() + 1) / 2;
-        if score > 0 {
-            format!("#{n}")
-        } else {
-            format!("#-{n}")
-        }
-    } else {
-        format!("{score:+}")
-    }
+    mate_in(score).map_or_else(|| format!("{score:+}"), |moves| format!("#{moves}"))
 }
 
 /// Reasons for display: a discovered or double check replaces the plain "check".
@@ -60,206 +43,231 @@ pub fn report(
     opening: Option<NamedOpening<'_>>,
     weights: &Weights,
 ) -> String {
-    let position = game.position();
-    let us = position.turn();
-    let mut out = String::new();
-    let mut line = |text: String| {
-        out.push_str(&text);
-        out.push('\n');
-    };
-    line(format!("FEN: {}", game.fen()));
-    line(match opening {
-        None => "Opening: (no named line)".to_owned(),
-        Some(found) if found.plies_out == 0 => {
-            format!("Opening: {} ({})", found.opening.name, found.opening.eco)
-        }
-        Some(found) => format!(
-            "Opening: {} ({}), left the named lines {} plies ago",
-            found.opening.name, found.opening.eco, found.plies_out
-        ),
-    });
-    line(format!("Structure: {}", explanation.structure));
-    if !explanation.plans.is_empty() {
-        line(format!(
-            "Plans for {}: {}",
-            name(us),
-            explanation.plans.join("; ")
-        ));
+    Report {
+        game,
+        analysis,
+        explanation,
+        summary,
+        opening,
+        weights,
     }
-    let material = &summary.material;
-    let diff = material.white - material.black;
-    line(format!(
-        "Material: White {}, Black {} ({diff:+} for White)",
-        material.white, material.black
-    ));
-    line(String::new());
-    for color in [us, !us] {
-        let side = if color == Color::White {
-            &summary.sides.white
-        } else {
-            &summary.sides.black
-        };
-        for text in side_block(side, color, color == us) {
-            line(text);
-        }
-        line(String::new());
-    }
+    .to_string()
+}
 
-    line(format!(
-        "Search: depth {}, {} nodes. Verdict: {} ({}).",
-        analysis.depth, analysis.nodes, analysis.verdict, analysis.classification.kind
-    ));
-    if let Some(book) = &analysis.book {
-        line(book_text(&book.position, &book.rejected, position));
-    }
-    if let Some(threat) = &analysis.threat {
-        line(threat_text(threat, game, us));
-    }
-    if analysis.ranked.is_empty() {
-        line("  No candidates.".to_owned());
-        return out;
-    }
-    for (index, (row, explained)) in analysis.ranked.iter().zip(&explanation.lines).enumerate() {
-        let reasons: Vec<_> = row.reasons.iter().map(|r| r.text(weights)).collect();
-        line(format!(
-            "  {}. {:<8} {:5.1}%  ({:>6})  {}",
-            index + 1,
-            row.san,
-            row.win,
-            score_text(row.score),
-            reason_text(&reasons)
-        ));
-        line(format!("       line: {}", explained.pv.join(" ")));
-    }
-    let depths: Vec<_> = analysis
-        .best_by_depth
-        .iter()
-        .map(|&(depth, mv)| {
-            let san = mv.map_or("-".to_owned(), |mv| {
-                shakmaty::san::SanPlus::from_move(position.clone(), mv).to_string()
-            });
-            format!("{depth}: {san}")
-        })
-        .collect();
-    line(format!(
-        "Best move by depth: {} ({})",
-        depths.join(" -> "),
-        if analysis.stable {
+struct Report<'a> {
+    game: &'a Game,
+    analysis: &'a Analysis,
+    explanation: &'a Explanation,
+    summary: &'a Summary,
+    opening: Option<NamedOpening<'a>>,
+    weights: &'a Weights,
+}
+
+impl Display for Report<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let Self {
+            game,
+            analysis,
+            explanation,
+            summary,
+            weights,
+            ..
+        } = self;
+        let position = game.position();
+        let us = position.turn();
+        writeln!(f, "FEN: {}", game.fen())?;
+        match &self.opening {
+            None => writeln!(f, "Opening: (no named line)")?,
+            Some(found) => {
+                write!(f, "Opening: {} ({})", found.opening.name, found.opening.eco)?;
+                if found.plies_out > 0 {
+                    write!(f, ", left the named lines {} plies ago", found.plies_out)?;
+                }
+                writeln!(f)?;
+            }
+        }
+        writeln!(f, "Structure: {}", explanation.structure)?;
+        if !explanation.plans.is_empty() {
+            writeln!(
+                f,
+                "Plans for {}: {}",
+                color_name(us),
+                explanation.plans.join("; ")
+            )?;
+        }
+        let material = &summary.material;
+        writeln!(
+            f,
+            "Material: White {}, Black {} ({:+} for White)",
+            material.white,
+            material.black,
+            material.white - material.black
+        )?;
+        writeln!(f)?;
+        for color in [us, !us] {
+            let side = match color {
+                Color::White => &summary.sides.white,
+                Color::Black => &summary.sides.black,
+            };
+            side_block(f, side, color, color == us)?;
+            writeln!(f)?;
+        }
+
+        writeln!(
+            f,
+            "Search: depth {}, {} nodes. Verdict: {} ({}).",
+            analysis.depth, analysis.nodes, analysis.verdict, analysis.classification.kind
+        )?;
+        if let Some(book) = &analysis.book {
+            book_line(f, &book.position, &book.rejected, position)?;
+        }
+        if let Some(threat) = &analysis.threat {
+            threat_line(f, threat, position)?;
+        }
+        if analysis.ranked.is_empty() {
+            return writeln!(f, "  No candidates.");
+        }
+        for (index, (row, explained)) in analysis.ranked.iter().zip(&explanation.lines).enumerate()
+        {
+            let reasons: Vec<_> = row.reasons.iter().map(|r| r.text(weights)).collect();
+            writeln!(
+                f,
+                "  {}. {:<8} {:5.1}%  ({:>6})  {}",
+                index + 1,
+                row.san,
+                row.win,
+                score_text(row.score),
+                reason_text(&reasons)
+            )?;
+            writeln!(f, "       line: {}", explained.pv.join(" "))?;
+        }
+        let depths: Vec<_> = analysis
+            .best_by_depth
+            .iter()
+            .map(|&(depth, mv)| {
+                let mv = mv.map_or_else(|| "-".to_owned(), |mv| san(position, mv));
+                format!("{depth}: {mv}")
+            })
+            .collect();
+        let stability = if analysis.stable {
             "stable"
         } else {
             "UNSTABLE"
+        };
+        writeln!(
+            f,
+            "Best move by depth: {} ({stability})",
+            depths.join(" -> ")
+        )?;
+        let classification = &analysis.classification;
+        if let (Some(gap), Some(label)) = (classification.gap, classification.second_label) {
+            writeln!(
+                f,
+                "Classification: {} (gap {gap} win%; second best is {label})",
+                classification.kind
+            )?;
         }
-    ));
-    let classification = &analysis.classification;
-    if let (Some(gap), Some(label)) = (classification.gap, classification.second_label) {
-        line(format!(
-            "Classification: {} (gap {gap} win%; second best is {label})",
-            classification.kind
-        ));
-    }
-    line(String::new());
-    let best = &explanation.lines[0];
-    line(format!(
-        "Best: {} ({:.0}%), line {}",
-        best.san,
-        analysis.ranked[0].win,
-        best.pv.join(" ")
-    ));
-    if let Some(achieves) = explanation.describe_achievement() {
-        line(format!("  Achieves: {achieves}."));
-    }
-    for index in 1..explanation.lines.len() {
-        if let Some(versus) = explanation.describe_versus(index) {
-            line(format!(
-                "  vs {} ({:.0}%): {versus}.",
-                explanation.lines[index].san, analysis.ranked[index].win
-            ));
+        writeln!(f)?;
+        let best = &explanation.lines[0];
+        writeln!(
+            f,
+            "Best: {} ({:.0}%), line {}",
+            best.san,
+            analysis.ranked[0].win,
+            best.pv.join(" ")
+        )?;
+        if let Some(achieves) = explanation.describe_achievement() {
+            writeln!(f, "  Achieves: {achieves}.")?;
         }
+        for (index, (line, row)) in explanation
+            .lines
+            .iter()
+            .zip(&analysis.ranked)
+            .enumerate()
+            .skip(1)
+        {
+            if let Some(versus) = explanation.describe_versus(index) {
+                writeln!(f, "  vs {} ({:.0}%): {versus}.", line.san, row.win)?;
+            }
+        }
+        Ok(())
     }
-    out
 }
 
-fn book_text(
+fn book_line(
+    f: &mut Formatter<'_>,
     book: &BookPosition,
-    rejected: &[(shakmaty::Move, f64)],
-    position: &shakmaty::Chess,
-) -> String {
+    rejected: &[(Move, f64)],
+    position: &Chess,
+) -> fmt::Result {
     let moves: Vec<_> = book
         .moves
         .iter()
         .map(|mv| format!("{} {:.0}%", mv.san, 100.0 * mv.share))
         .collect();
-    let mut text = format!(
+    write!(
+        f,
         "Book: {} (of {} master games)",
         moves.join(", "),
         book.games
-    );
+    )?;
     if !rejected.is_empty() {
         let rejected: Vec<_> = rejected
             .iter()
-            .map(|&(mv, loss)| {
-                let san = shakmaty::san::SanPlus::from_move(position.clone(), mv);
-                format!("{san} (-{loss} win%)")
-            })
+            .map(|&(mv, loss)| format!("{} (-{loss} win%)", san(position, mv)))
             .collect();
-        let _ = write!(text, "; the search rejects {}", rejected.join(", "));
+        write!(f, "; the search rejects {}", rejected.join(", "))?;
     }
-    text
+    writeln!(f)
 }
 
-fn threat_text(threat: &Threat, game: &Game, us: Color) -> String {
-    let position = game.position();
-    let san = |mv| shakmaty::san::SanPlus::from_move(position.clone(), mv).to_string();
-    let list = |moves: &[shakmaty::Move]| {
+fn threat_line(f: &mut Formatter<'_>, threat: &Threat, position: &Chess) -> fmt::Result {
+    let us = position.turn();
+    let list = |moves: &[Move]| {
         if moves.is_empty() {
             "none".to_owned()
         } else {
-            moves
-                .iter()
-                .map(|&mv| san(mv))
-                .collect::<Vec<_>>()
-                .join(", ")
+            let moves: Vec<_> = moves.iter().map(|&mv| san(position, mv)).collect();
+            moves.join(", ")
         }
     };
     let line = threat.pv_san(position).unwrap_or_default().join(" ");
-    let mut text = format!(
+    write!(
+        f,
         "{}: if {} passed, {} would play {} ({line}): {:.0}% for {}",
         if threat.real {
             "Threat"
         } else {
             "No real threat"
         },
-        name(us),
-        name(!us),
+        color_name(us),
+        color_name(!us),
         threat.san,
         threat.win,
-        name(!us)
-    );
+        color_name(!us)
+    )?;
     if let Some(size) = threat.size {
-        let _ = write!(text, ", {size:+.0} over now");
+        write!(f, ", {size:+.0} over now")?;
     }
-    text.push('.');
+    write!(f, ".")?;
     if threat.real {
-        let _ = write!(
-            text,
+        write!(
+            f,
             " Stopped by: {}; allowed by: {}.",
             list(&threat.stopped_by),
             list(&threat.allowed_by)
-        );
+        )?;
     }
-    text
+    writeln!(f)
 }
 
 /// One side's features, framed from the side to move: what it can do now, or what it
 /// threatens if it were its move.
-fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
-    let mut lines = vec![format!(
-        "== {} ({}) ==",
-        name(color),
-        if to_move { "to move" } else { "waiting" }
-    )];
+fn side_block(f: &mut Formatter<'_>, side: &Side, color: Color, to_move: bool) -> fmt::Result {
+    let state = if to_move { "to move" } else { "waiting" };
+    writeln!(f, "== {} ({state}) ==", color_name(color))?;
     if side.king.in_check {
-        lines.push("  !! IN CHECK - everything else is secondary".to_owned());
+        writeln!(f, "  !! IN CHECK - everything else is secondary")?;
     }
     if let Some(mates) = side.mates.as_ref().filter(|mates| !mates.is_empty()) {
         let label = if to_move {
@@ -268,7 +276,7 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
             "THREATENS MATE (if it were its move)"
         };
         let moves: Vec<_> = mates.iter().map(|m| m.san.as_str()).collect();
-        lines.push(format!("  !! {label}: {}", moves.join(", ")));
+        writeln!(f, "  !! {label}: {}", moves.join(", "))?;
     }
     let good: Vec<_> = side
         .captures
@@ -288,7 +296,7 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         } else {
             "Threatens to win (if it were its move)"
         };
-        lines.push(format!("  {label}: {}", good.join(", ")));
+        writeln!(f, "  {label}: {}", good.join(", "))?;
     }
     let even: Vec<_> = side
         .captures
@@ -297,7 +305,7 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         .map(|c| c.san.as_str())
         .collect();
     if !even.is_empty() {
-        lines.push(format!("  Even trades available: {}", even.join(", ")));
+        writeln!(f, "  Even trades available: {}", even.join(", "))?;
     }
     let en_prise: Vec<_> = side
         .hanging
@@ -312,7 +320,7 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         })
         .collect();
     if !en_prise.is_empty() {
-        lines.push(format!("  En prise (can be lost): {}", en_prise.join(", ")));
+        writeln!(f, "  En prise (can be lost): {}", en_prise.join(", "))?;
     }
     let trapped: Vec<_> = side
         .trapped
@@ -323,27 +331,26 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         })
         .collect();
     if !trapped.is_empty() {
-        lines.push(format!(
+        writeln!(
+            f,
             "  !! Trapped (en prise, no safe square): {}",
             trapped.join(", ")
-        ));
+        )?;
     }
-    let loose = |attacked: bool| {
-        side.hanging
-            .loose
+    let (attacked, not_attacked): (Vec<_>, Vec<_>) =
+        side.hanging.loose.iter().partition(|l| l.attacked);
+    let names = |loose: &[&Loose]| {
+        loose
             .iter()
-            .filter(|l| l.attacked == attacked)
             .map(|l| l.piece.as_str())
             .collect::<Vec<_>>()
+            .join(", ")
     };
-    if !loose(true).is_empty() {
-        lines.push(format!("  Loose AND attacked: {}", loose(true).join(", ")));
+    if !attacked.is_empty() {
+        writeln!(f, "  Loose AND attacked: {}", names(&attacked))?;
     }
-    if !loose(false).is_empty() {
-        lines.push(format!(
-            "  Loose, not yet attacked: {}",
-            loose(false).join(", ")
-        ));
+    if !not_attacked.is_empty() {
+        writeln!(f, "  Loose, not yet attacked: {}", names(&not_attacked))?;
     }
     for attacked in &side.attacked {
         let defenders = if attacked.defenders.is_empty() {
@@ -351,11 +358,12 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         } else {
             attacked.defenders.join(", ")
         };
-        lines.push(format!(
+        writeln!(
+            f,
             "  {} attacked by {}; defended by {defenders}",
             attacked.piece,
             attacked.attackers.join(", ")
-        ));
+        )?;
     }
     let king = &side.king;
     let mut safety = vec![
@@ -376,6 +384,5 @@ fn side_block(side: &Side, color: Color, to_move: bool) -> Vec<String> {
         Some(checks) if checks.is_empty() => "opponent checks available: none".to_owned(),
         Some(checks) => format!("opponent checks available: {}", checks.join(", ")),
     });
-    lines.push(format!("  King {}: {}", king.king, safety.join("; ")));
-    lines
+    writeln!(f, "  King {}: {}", king.king, safety.join("; "))
 }

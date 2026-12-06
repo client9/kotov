@@ -4,7 +4,7 @@
 use human_chess::{
     game::Game,
     positional::{Weights, material},
-    search::{Analysis, Evaluation, Options, Ply, RankedMove, analyze, win_probability},
+    search::{Analysis, Evaluation, MoveKind, Options, Ply, RankedMove, analyze, win_probability},
     tactics::MATE,
 };
 use shakmaty::{Chess, Move, Position, san::SanPlus};
@@ -128,7 +128,7 @@ fn mate_in_two_is_found() {
 #[test]
 fn only_move_when_the_alternatives_get_mated() {
     let analysis = run(&fen(MATE_IN_2), options(3, Evaluation::Material));
-    assert_eq!(analysis.classification.kind, "only move");
+    assert_eq!(analysis.classification.kind, MoveKind::OnlyMove);
     assert_eq!(analysis.verdict, "prefer Qh7+");
 }
 
