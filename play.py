@@ -2,7 +2,7 @@
 Play full games and write them as PGN with our reasoning.
 
 Players (--white / --black):
-  us                 our engine (--depth, --book-choice, --no-book, --seed; --rust: the Rust engine)
+  us                 our engine (--depth, --book-choice, --no-book, --seed; the Rust engine, --python the reference)
   human              you, typing moves (SAN or UCI) in the terminal; "resign" resigns
   stockfish          Stockfish at full strength (--movetime per move)
   stockfish:1600     Stockfish limited to UCI_Elo 1600 (1320..3190)
@@ -37,6 +37,7 @@ import chess
 import chess.engine
 import chess.pgn
 
+import engine
 import explain
 import openings
 import rust_client
@@ -70,9 +71,9 @@ def engine_version():
 
 class Ours:
     def __init__(self, depth=search.DEFAULT_DEPTH, book_choice="popular", use_book=True, seed=None,
-                 explain=True, rust=False):
+                 explain=True, rust=None):
         self.depth, self.book_choice, self.use_book, self.explain = depth, book_choice, use_book, explain
-        self.rust = rust
+        self.rust = engine.rust() if rust is None else rust      # None: engine.py's choice
         self.rng = random.Random(seed)
         self.name = (f"human-chess {engine_version()} d{depth} " + (book_choice if use_book else "nobook")
                      + (" rust" if rust else ""))
@@ -148,7 +149,7 @@ class Human:
 def make_player(spec, args):
     if spec == "us":
         return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain,
-                    getattr(args, "rust", False))
+                    getattr(args, "rust", None))
     if spec == "human":
         return Human()
     if spec == "stockfish":
@@ -370,13 +371,14 @@ def main():
     ap.add_argument("--book-choice", choices=["popular", "weighted"], default="popular")
     ap.add_argument("--no-book", action="store_true")
     ap.add_argument("--no-explain", action="store_true", help="leave out the 'vs second move' explanation")
-    ap.add_argument("--rust", action="store_true", help="our moves from the Rust engine (rust_client.py)")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--movetime", type=float, default=0.2, help="seconds per move for UCI opponents")
     ap.add_argument("--max-moves", type=int, default=150)
     ap.add_argument("--referee-nodes", type=int, default=REFEREE_NODES, help="0 = no referee")
     ap.add_argument("--out", default=PLAYED_DIR)
+    engine.add_argument(ap)
     args = ap.parse_args()
+    engine.configure(args)
     use_referee = args.referee_nodes > 0 and shutil.which("stockfish")
     white, black = make_player(args.white, args), make_player(args.black, args)
     referee = Referee(args.referee_nodes) if use_referee else None

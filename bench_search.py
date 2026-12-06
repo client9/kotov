@@ -19,6 +19,7 @@ from multiprocessing import Pool
 
 import chess
 
+import engine
 import gencache
 import rust_client
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position, rating_band
@@ -185,30 +186,28 @@ def main(argv=None):
     ap.add_argument("--save", help="write per-puzzle results (JSON) for a later --compare")
     ap.add_argument("--compare", help="results JSON from an earlier --save: list puzzles solved/lost at top-1")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                    help="switch a search.py constant, for A/B runs (as bench_positions.py); with --rust, "
-                         "the Rust engine's switch of the same name (search::Options::set)")
-    ap.add_argument("--rust", action="store_true",
-                    help="search with the Rust engine (rust-engine/, via rust_client.py)")
+                    help="switch a search setting by its search.py name, for A/B runs (as bench_positions.py): "
+                         "the Rust engine's switch (search::Options::set), or with --python the constant")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
+    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    if args.rust:
-        rust_client.check_binary()
-    elif not args.no_cache:
+    engine.configure(args)
+    if not engine.rust() and not args.no_cache:
         gencache.enable()
 
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.offset + args.limit))[args.offset:]
     consts = [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)]
-    work = [(row, args.depth, args.eval, args.rust, consts if args.rust else ()) for row in rows]
+    work = [(row, args.depth, args.eval, engine.rust(), consts if engine.rust() else ()) for row in rows]
     _set_consts(consts)
     if args.jobs > 1:
         with Pool(args.jobs, initializer=_set_consts, initargs=(consts,)) as pool:
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
-    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}{'  (Rust)' if args.rust else ''}  "
+    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}  ({engine.name()})  "
           f"({time.time() - t0:.0f}s wall)\n")
     print(format_summary(summarize(results)))
     if args.save:

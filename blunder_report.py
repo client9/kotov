@@ -421,10 +421,9 @@ def main():
     ap.add_argument("--nodes", type=int, default=NODES, help="Stockfish nodes per analysis")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--out", help="output directory (default <run>/blunders)")
-    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
+    engine.add_argument(ap)
     args = ap.parse_args()
-    if args.rust:
-        engine.use_rust()
+    engine.configure(args)
     out = args.out or os.path.join(args.run, "blunders")
     os.makedirs(os.path.join(out, "games"), exist_ok=True)
     results = json.load(open(os.path.join(args.run, "results.json")))

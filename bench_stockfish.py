@@ -20,7 +20,7 @@ run-to-run noise of hash tables carried between positions (~2 points before).
 Usage:
     python bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast [--positions 600] [--nodes 1000000] [--jobs 10]
     python bench_stockfish.py data/games/games_2024-01_head.pgn   (Lichess blitz sample)
-    --rust: our moves from the Rust engine (rust_client.py), same positions (FEN only).
+    --python: our moves from the frozen Python reference instead of the Rust engine (FEN only, both).
 """
 
 import argparse
@@ -37,6 +37,7 @@ import chess
 import chess.engine
 
 from bench_games import DEFAULT_MIN_ELO, PLY_MAX, PLY_MIN, SOURCES, parse_plies, positions_from_pgn
+import engine
 import gencache
 import rust_client
 from search import analyze_moves
@@ -192,17 +193,16 @@ def main(argv=None):
     ap.add_argument("--save", help="write per-position rows as JSON")
     ap.add_argument("--no-cache", action="store_true", help="don't cache generate() results (gencache.py)")
     ap.add_argument("--no-book", action="store_true", help="search without the opening book (book.py)")
-    ap.add_argument("--rust", action="store_true", help="our moves from the Rust engine (rust_client.py)")
+    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    if args.rust:
-        rust_client.check_binary()
-    if not args.no_cache:
+    engine.configure(args)
+    if not engine.rust() and not args.no_cache:
         gencache.enable()
     pos = positions_from_pgn(args.path, args.positions, args.min_elo or DEFAULT_MIN_ELO[args.source],
                              source=args.source, plies=parse_plies(args.plies))
     print(f"{len(pos)} positions from {len({p['game'] for p in pos})} games ({args.source}, "
           f"mean Elo {sum(p['elo'] for p in pos) / len(pos):.0f})")
-    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book, args.rust)) as pool:
+    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book, engine.rust())) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:

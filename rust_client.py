@@ -4,7 +4,7 @@ binary, which reads one JSON request per line and writes one JSON response.
 
 The response has the same shape as search.analyze_moves() ("ranked" rows with move, uci,
 score, win, cand_index, reasons, pv; "stable", "verdict", "classification", "nodes"), so
-benchmarks can switch engines with --rust.
+the Python tools can use either engine (engine.py; --python for the reference).
 
 Send the game's moves, not only the final FEN: repetition draws need the history. A puzzle
 is its FEN plus the setup move; a board is its root FEN plus its move stack (analyze_board).
@@ -20,19 +20,24 @@ import subprocess
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "rust-engine", "src")
+# Data compiled into the binary (include_str!): a change needs a rebuild.
+BUNDLED = [os.path.join(ROOT, p) for p in (
+    "fitted_weights.json", "data/book/book.json",
+    *(f"data/openings/{x}.tsv" for x in "abcde"))]
 BIN = os.path.join(ROOT, "rust-engine", "target", "release", "human-chess-analyze")
 BUILD = "cargo build --release --locked --manifest-path rust-engine/Cargo.toml"
 
 
 def check_binary():
-    """Raise if the binary is missing or older than a source file (a stale build)."""
+    """Raise if the binary is missing or older than a source or bundled data file (a stale
+    build). `make rust` (or the make targets that use the engine) rebuilds it."""
     if not os.path.exists(BIN):
         raise RuntimeError(f"Rust engine not built: {BUILD}")
     built = os.path.getmtime(BIN)
-    for d, _, files in os.walk(SRC):
-        for f in files:
-            if os.path.getmtime(os.path.join(d, f)) > built:
-                raise RuntimeError(f"Rust engine older than {os.path.join(d, f)}: {BUILD}")
+    sources = [os.path.join(d, f) for d, _, files in os.walk(SRC) for f in files] + BUNDLED
+    for path in sources:
+        if os.path.exists(path) and os.path.getmtime(path) > built:
+            raise RuntimeError(f"Rust engine older than {path}: {BUILD}")
 
 
 class Engine:

@@ -31,6 +31,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import chess
 import chess.engine
 
+import engine
 import book
 import play
 import positional
@@ -207,10 +208,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
-    ap.add_argument("--rust", action="store_true", help="our moves from the Rust engine (rust_client.py)")
+    engine.add_argument(ap)
     args = ap.parse_args()
-    if args.rust:
-        rust_client.check_binary()
+    engine.configure(args)
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
     os.makedirs(out, exist_ok=True)
     openings = make_openings(args.openings, args.seed, args.referee_nodes)
@@ -221,7 +221,7 @@ def main():
             for us_white in (True, False):
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
                              "depth": args.depth, "movetime": args.movetime, "referee_nodes": args.referee_nodes,
-                             "max_moves": args.max_moves, "seed": args.seed, "out": out, "rust": args.rust})
+                             "max_moves": args.max_moves, "seed": args.seed, "out": out, "rust": engine.rust()})
     results = []
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(play_one, j) for j in jobs]

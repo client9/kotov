@@ -283,10 +283,9 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--html-only", action="store_true", help="rebuild the page from the saved .json")
-    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
+    engine.add_argument(ap)
     args = ap.parse_args()
-    if args.rust:
-        engine.use_rust()
+    engine.configure(args)
     out = args.out or os.path.splitext(args.rows)[0] + "_bigloss.html"
     if args.html_only:
         cases = json.load(open(os.path.splitext(out)[0] + ".json"))

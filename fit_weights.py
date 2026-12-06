@@ -37,8 +37,8 @@ Writes fitted_weights.json, which positional.py loads when "use" is true.
 
 Usage:
     python fit_weights.py data/evals/evals_sample.jsonl [--limit 200000] [--jobs 10]
-    --rust: the term values from the Rust engine (its "evaluate" request), so the fit follows
-    Rust's terms; the fitted weights are bundled into Rust at build time (rebuild after).
+    The term values come from the Rust engine (its "evaluate" request), so the fit follows
+    Rust's terms (--python: positional.py's); the next build bundles fitted_weights.json.
 """
 
 import argparse
@@ -48,8 +48,9 @@ from multiprocessing import Pool
 import chess
 import numpy as np
 
-from features import VALUES, see
+import engine
 import rust_client
+from features import VALUES, see
 from positional import MAX_PHASE, TERMS, TEXTBOOK_WEIGHTS, game_phase, term_values
 
 OUT = "fitted_weights.json"
@@ -199,18 +200,16 @@ def main(argv=None):
                     help="fit (with --only) on positions with game phase <= N only, e.g. 4 = "
                          "at most a rook each; the scale is still fitted on all positions, and "
                          "rule 5 is checked on both the subset and all positions")
-    ap.add_argument("--rust", action="store_true",
-                    help="term values from the Rust engine (rust_client.py) instead of positional.py")
+    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    if args.rust:
-        rust_client.check_binary()
+    engine.configure(args)
     if args.max_phase is not None and not args.only:
         raise SystemExit("--max-phase needs --only (the other terms must keep their all-position fit)")
 
     if args.mates and args.max_phase is None:
         raise SystemExit("--mates needs --max-phase")
     X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
-                                           args.max_phase if args.mates else None, args.rust)
+                                           args.max_phase if args.mates else None, engine.rust())
     test = np.arange(len(y)) % 5 == 0
     Xtr, ytr, Xte, yte = X[~test], y[~test], X[test], y[test]
     ste = structured[test]

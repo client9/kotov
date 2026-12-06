@@ -231,10 +231,9 @@ def main(argv=None):
     ap.add_argument("--evals", default="material,positional")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
-    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
+    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    if args.rust:
-        engine.use_rust()
+    engine.configure(args)
     if not args.no_cache:
         import gencache
         gencache.enable()

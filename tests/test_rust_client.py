@@ -93,6 +93,7 @@ def test_engine_adapter_gives_the_same_answers_from_rust():
     import engine
     boards = [chess.Board("6k1/5p2/4p3/P1B5/2P1P2P/5n2/Rb2r1p1/5K2 w - - 1 35"),
               chess.Board("r3r1k1/pb3ppp/1pn5/3p1q2/4n3/PP1BQNP1/1B3P1P/R3R1K1 b - - 2 18")]
+    saved = os.environ.get(engine.ENV)
     try:
         for b in boards:
             answers = []
@@ -112,7 +113,10 @@ def test_engine_adapter_gives_the_same_answers_from_rust():
                      for d in py[2]]
             assert py == rs, b.fen()
     finally:
-        engine.use_rust(False)
+        if saved is None:
+            os.environ.pop(engine.ENV, None)
+        else:
+            os.environ[engine.ENV] = saved
 
 
 def test_history_after_a_pass_starts_after_it():

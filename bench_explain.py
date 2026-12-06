@@ -211,12 +211,11 @@ def main(argv=None):
     ap.add_argument("--eval", choices=list(SPECS), default=DEFAULT_EVAL)
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
-    ap.add_argument("--rust", action="store_true", help="the Rust engine's explanations (engine.py)")
+    engine.add_argument(ap)
     ap.add_argument("--save", help="write the per-puzzle results as JSON")
     args = ap.parse_args(argv)
-    if args.rust:
-        engine.use_rust()
-    if not args.no_cache:
+    engine.configure(args)
+    if not engine.rust() and not args.no_cache:
         import gencache
         gencache.enable()
     t0 = time.time()

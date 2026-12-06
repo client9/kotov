@@ -6,6 +6,24 @@ PY ?= .venv/bin/python
 # on 3.15: same results as 3.9, depth 4 1.6x faster.
 PYTHON ?= /opt/homebrew/bin/python3.15
 
+# The engine is the Rust one (rust-engine/, via rust_client.py / engine.py). Its binary is
+# rebuilt here when a source or a bundled data file (weights, book, openings) changes.
+# PYTHON_ENGINE=1 runs a target on the frozen Python reference instead (--python).
+RUST_BIN = rust-engine/target/release/human-chess-analyze
+RUST_INPUTS = $(shell find rust-engine/src -name '*.rs') rust-engine/Cargo.toml rust-engine/Cargo.lock \
+	fitted_weights.json data/book/book.json $(wildcard data/openings/*.tsv)
+$(RUST_BIN): $(RUST_INPUTS)
+	cargo build --release --locked --manifest-path rust-engine/Cargo.toml
+	touch $@
+
+rust: $(RUST_BIN)
+
+test-rust:
+	cargo test --release --locked --manifest-path rust-engine/Cargo.toml
+
+ENGINE = $(if $(PYTHON_ENGINE),--python)
+ENGINE_DEP = $(if $(PYTHON_ENGINE),,$(RUST_BIN))
+
 env:
 	brew install stockfish zstd python@3.15
 	$(PYTHON) -m venv .venv
@@ -17,11 +35,11 @@ env-pypy:
 	pypy3 -m venv .venv-pypy
 	.venv-pypy/bin/pip install chess pytest
 
-test:
+test: $(RUST_BIN)
 	$(PY) -m pytest -q
 
 # Including the slow tests (full puzzle searches, ~1 min).
-test-all:
+test-all: $(RUST_BIN) test-rust
 	$(PY) -m pytest -m "slow or not slow"
 
 # Stream the first 300k Lichess puzzles (~11k hangingPiece) into data/.
@@ -69,29 +87,26 @@ broadcast:
 	mkdir -p data/broadcast
 	curl -sL https://database.lichess.org/broadcast/lichess_db_broadcast_2024-01.pgn.zst | zstd -dc > data/broadcast/broadcast_2024-01.pgn
 
-# RUST=1 uses the Rust engine (rust-engine/, via rust_client.py / engine.py) on play,
-# bench-play, the bench-* targets, blunder-report and fit (Rust's term values).
-ENGINE = $(if $(RUST),--rust)
 
 # One game against Stockfish at Elo 1320 (play.py --help for players and options).
-play:
+play: $(ENGINE_DEP)
 	$(PY) play.py --white us --black stockfish:1320 $(ENGINE)
 
 # Phase 2 sweep: 20 games per level against Stockfish 1320/1600/2000 (~40 min); results in data/played/sweep-*/.
-bench-play:
+bench-play: $(ENGINE_DEP)
 	$(PY) bench_play.py --levels 1320 1600 2000 --openings 10 $(ENGINE)
 
 # Blunder report for a match run: make blunder-report RUN=data/played/<run>
 # Game-position benchmark: 1,000 fixed positions from our games vs Stockfish, judged by
 # Stockfish (deterministic, paired). The keep test for changes aimed at games.
 #   make bench-positions SAVE=data/cache/pos_x.json COMPARE=data/cache/pos_head.json
-bench-positions:
+bench-positions: $(ENGINE_DEP)
 	$(PY) bench_positions.py run --jobs 10 $(ENGINE) $(if $(SAVE),--save $(SAVE)) $(if $(COMPARE),--compare $(COMPARE))
 
-blunder-report:
+blunder-report: $(ENGINE_DEP)
 	$(PY) blunder_report.py $(RUN) $(ENGINE)
 
-fit:
+fit: $(ENGINE_DEP)
 	$(PY) fit_weights.py data/evals/evals_sample.jsonl --jobs 10 $(ENGINE)
 
 bench:
@@ -103,38 +118,38 @@ bench-candidates:
 # Development set: the first 500 puzzles, results saved; compare a change against the
 # saved run with  make bench-dev COMPARE=1  (lists puzzles newly solved / lost).
 DEV = data/cache/dev_results.json
-bench-dev:
+bench-dev: $(ENGINE_DEP)
 	$(PY) bench_search.py $(PUZZLES) --limit 500 --jobs 10 $(ENGINE) --save $(DEV).new $(if $(COMPARE),--compare $(DEV))
 	mv $(DEV).new $(DEV)
 
 # Held-out puzzles 2,001-4,000: never used to choose between variants. Run only after a
 # change has been accepted on the first 2,000; a real gain must hold here too.
 HELDOUT = data/cache/heldout_results.json
-bench-heldout:
+bench-heldout: $(ENGINE_DEP)
 	$(PY) bench_search.py $(PUZZLES) --offset 2000 --limit 2000 --jobs 10 $(ENGINE) --save $(HELDOUT).new $(if $(COMPARE),--compare $(HELDOUT))
 	mv $(HELDOUT).new $(HELDOUT)
 
-bench-search:
+bench-search: $(ENGINE_DEP)
 	$(PY) bench_search.py $(PUZZLES) --limit 2000 --jobs 10 $(ENGINE)
 
-bench-explain:
+bench-explain: $(ENGINE_DEP)
 	$(PY) bench_explain.py $(PUZZLES) --limit 1000 --jobs 10 $(ENGINE)
 
 # Reference benchmarks: classical master games (make broadcast), judged by the master's move and by Stockfish.
-bench-masters:
+bench-masters: $(ENGINE_DEP)
 	$(PY) bench_games.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 --evals plans $(ENGINE)
 
-bench-stockfish:
+bench-stockfish: $(ENGINE_DEP)
 	$(PY) bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 $(ENGINE)
 
 # Lichess blitz sample (make games): kept for comparison with earlier results.
-bench-games:
-	$(PY) bench_games.py data/games/games_2024-01_head.pgn --positions 600 --jobs 10
+bench-games: $(ENGINE_DEP)
+	$(PY) bench_games.py data/games/games_2024-01_head.pgn --positions 600 --jobs 10 $(ENGINE)
 
-bench-stockfish-blitz:
-	$(PY) bench_stockfish.py data/games/games_2024-01_head.pgn --positions 600 --jobs 10
+bench-stockfish-blitz: $(ENGINE_DEP)
+	$(PY) bench_stockfish.py data/games/games_2024-01_head.pgn --positions 600 --jobs 10 $(ENGINE)
 
 bench-structures:
 	$(PY) bench_structures.py data/games/games_2024-01_head.pgn
 
-.PHONY: env env-pypy play bench-play bench-positions blunder-report test test-all bench-dev bench-heldout openings book broadcast-feb puzzles evals games broadcast fit bench bench-candidates bench-search bench-explain bench-games bench-structures bench-masters bench-stockfish bench-stockfish-blitz
+.PHONY: rust test-rust env env-pypy play bench-play bench-positions blunder-report test test-all bench-dev bench-heldout openings book broadcast-feb puzzles evals games broadcast fit bench bench-candidates bench-search bench-explain bench-games bench-structures bench-masters bench-stockfish bench-stockfish-blitz
