@@ -214,3 +214,32 @@ fn principal_variation_rejects_an_illegal_move_or_pass() {
     best.pv = vec![Ply::Pass];
     assert!(best.pv_san(checked.position()).is_none());
 }
+
+#[test]
+fn switches_are_set_by_their_python_names() {
+    let mut options = Options::default();
+    options.set("LEAF_MATE", &json!(false)).unwrap();
+    options.set("EXTENSIONS", &json!(2)).unwrap();
+    options.set("THREAT_MIN", &json!(7.5)).unwrap();
+    options.set("DEFAULT_EVAL", &json!("material")).unwrap();
+    assert!(!options.leaf_mate);
+    assert_eq!(options.extensions, 2);
+    assert_eq!(options.threat_min, 7.5);
+    assert_eq!(options.evaluation, Evaluation::Material);
+    assert!(options.set("DEEPEN", &json!(true)).is_err());
+    assert!(options.set("LEAF_MATE", &json!(1)).is_err());
+    assert!(options.set("EXTENSIONS", &json!(-1)).is_err());
+}
+
+#[test]
+fn four_extensions_see_the_rook_check() {
+    // Lichess 00Upm (as tests/test_search.py): Rh1+ needs 4 extensions; with 2, cxd4.
+    let weights = Weights::fitted();
+    let game =
+        Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
+    let best = |options| analyze(&game, &weights, options).ranked[0].san.clone();
+    assert_eq!(best(Options::default()), "Rh1+");
+    let mut two = Options::default();
+    two.set("EXTENSIONS", &json!(2)).unwrap();
+    assert_eq!(best(two), "cxd4");
+}

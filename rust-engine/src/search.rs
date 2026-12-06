@@ -18,8 +18,6 @@ use crate::{
 pub const DEFAULT_DEPTH: u8 = 4;
 pub const EXTENSIONS: u8 = 4;
 const INF: i32 = 10 * MATE;
-const QSEARCH_MAX: u8 = 8;
-const THREAT_MIN: f64 = 5.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +46,9 @@ impl Evaluation {
     }
 }
 
+/// Search settings. The switches after `fallback_all` mirror the constants of the Python
+/// reference (search.py) and can be changed at run time by their Python names with
+/// [`Options::set`], for A/B runs (`--set NAME=VALUE` in the benchmarks).
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub depth: u8,
@@ -58,6 +59,32 @@ pub struct Options {
     pub iterative: bool,
     pub threat: bool,
     pub fallback_all: bool,
+    /// A piece en prise at a line's end must escape or is counted as lost.
+    pub stand_pat_escapes: bool,
+    /// A quiet mate for the side to move at a line's end scores as mate.
+    pub leaf_mate: bool,
+    /// ... also after a stand-pat escape.
+    pub leaf_mate_escapes: bool,
+    /// Search every check at the root, not only the top `root_width`.
+    pub root_all_checks: bool,
+    /// ... and at every full-generation ply, not only the top `reply_width`.
+    pub all_checks_full: bool,
+    /// A check uses an extension.
+    pub extend_checks: bool,
+    /// A move threatening mate uses an extension.
+    pub extend_threats: bool,
+    /// A position played earlier in the game is a draw.
+    pub repetition_draw: bool,
+    pub qsearch_max: u8,
+    /// Depth of the threat search (the opponent's best move after a pass).
+    pub threat_depth: u8,
+    /// Win% for a threat to count as real (and for a move to stop it).
+    pub threat_min: f64,
+    /// Win% gaps for "several equal moves" and "only move".
+    pub equal_gap: f64,
+    pub only_move_gap: f64,
+    /// Book moves within this many win% of the search's best are played.
+    pub book_max_loss: f64,
 }
 
 impl Default for Options {
@@ -71,7 +98,101 @@ impl Default for Options {
             iterative: true,
             threat: true,
             fallback_all: false,
+            stand_pat_escapes: true,
+            leaf_mate: true,
+            leaf_mate_escapes: true,
+            root_all_checks: true,
+            all_checks_full: true,
+            extend_checks: true,
+            extend_threats: true,
+            repetition_draw: true,
+            qsearch_max: 8,
+            threat_depth: 2,
+            threat_min: 5.0,
+            equal_gap: 5.0,
+            only_move_gap: 20.0,
+            book_max_loss: 10.0,
         }
+    }
+}
+
+/// Python names of the switches [`Options::set`] accepts.
+pub const SWITCHES: &[&str] = &[
+    "DEFAULT_DEPTH",
+    "ROOT_WIDTH",
+    "REPLY_WIDTH",
+    "EXTENSIONS",
+    "DEFAULT_EVAL",
+    "THREAT_SEARCH",
+    "STAND_PAT_ESCAPES",
+    "LEAF_MATE",
+    "LEAF_MATE_ESCAPES",
+    "ROOT_ALL_CHECKS",
+    "ALL_CHECKS_FULL",
+    "EXTEND_CHECKS",
+    "EXTEND_THREATS",
+    "REPETITION_DRAW",
+    "QSEARCH_MAX",
+    "THREAT_DEPTH",
+    "THREAT_MIN",
+    "EQUAL_GAP",
+    "ONLY_MOVE_GAP",
+    "BOOK_MAX_LOSS",
+];
+
+impl Options {
+    /// Sets the switch with search.py's constant name `name` (e.g. "LEAF_MATE") to `value`.
+    pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String> {
+        let wrong = || format!("{name}: unsupported value {value}");
+        let flag = || value.as_bool().ok_or_else(wrong);
+        let small = || {
+            value
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(wrong)
+        };
+        let width = || {
+            value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(wrong)
+        };
+        let number = || value.as_f64().ok_or_else(wrong);
+        match name {
+            "DEFAULT_DEPTH" => self.depth = small()?,
+            "ROOT_WIDTH" => self.root_width = width()?,
+            "REPLY_WIDTH" => self.reply_width = width()?,
+            "EXTENSIONS" => self.extensions = small()?,
+            "DEFAULT_EVAL" => {
+                self.evaluation = serde_json::from_value(value.clone()).map_err(|_| wrong())?
+            }
+            "THREAT_SEARCH" => self.threat = flag()?,
+            "STAND_PAT_ESCAPES" => self.stand_pat_escapes = flag()?,
+            "LEAF_MATE" => self.leaf_mate = flag()?,
+            "LEAF_MATE_ESCAPES" => self.leaf_mate_escapes = flag()?,
+            "ROOT_ALL_CHECKS" => self.root_all_checks = flag()?,
+            "ALL_CHECKS_FULL" => self.all_checks_full = flag()?,
+            "EXTEND_CHECKS" => self.extend_checks = flag()?,
+            "EXTEND_THREATS" => self.extend_threats = flag()?,
+            "REPETITION_DRAW" => self.repetition_draw = flag()?,
+            "QSEARCH_MAX" => self.qsearch_max = small()?,
+            "THREAT_DEPTH" => self.threat_depth = small()?,
+            "THREAT_MIN" => self.threat_min = number()?,
+            "EQUAL_GAP" => self.equal_gap = number()?,
+            "ONLY_MOVE_GAP" => self.only_move_gap = number()?,
+            "BOOK_MAX_LOSS" => self.book_max_loss = number()?,
+            _ => {
+                return Err(format!(
+                    "{name}: not a switch of the Rust engine (known: {})",
+                    SWITCHES.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn extends(&self, after: &Chess, mate_threat: bool) -> bool {
+        (self.extend_checks && after.is_check()) || (self.extend_threats && mate_threat)
     }
 }
 
@@ -222,15 +343,15 @@ fn round_win(value: f64) -> f64 {
         .expect("finite win percentage")
 }
 
-fn classify(rows: &[RankedMove]) -> Classification {
+fn classify(rows: &[RankedMove], options: &Options) -> Classification {
     let (kind, gap, second_label) = match rows {
         [] => ("no candidates", None, None),
         [_] => ("only candidate", None, None),
         [best, second, ..] => {
             let gap = best.win - second.win;
-            let kind = if gap < 5.0 {
+            let kind = if gap < options.equal_gap {
                 "several equal moves"
-            } else if gap < 20.0 {
+            } else if gap < options.only_move_gap {
                 "best of several good moves"
             } else {
                 "only move"
@@ -329,7 +450,7 @@ pub fn analyze_with_root_moves(
         (permitted(candidate.mv)
             && (root_moves.is_some()
                 || index < options.root_width
-                || is_check_reason(&candidate.reasons)))
+                || (options.root_all_checks && is_check_reason(&candidate.reasons))))
         .then_some((candidate.mv, candidate.san, candidate.reasons))
     })
     .collect();
@@ -392,7 +513,9 @@ pub fn analyze_with_root_moves(
         for (index, (mv, san, reasons)) in roots.iter().enumerate() {
             let mut next = position.clone();
             next.play_unchecked(*mv);
-            let spent = u8::from(options.extensions > 0 && extends(&next, reasons));
+            let spent = u8::from(
+                options.extensions > 0 && options.extends(&next, has_mate_threat(reasons)),
+            );
             search.threat_score = None;
             let node = Node {
                 depth: d - 1 + spent,
@@ -433,20 +556,22 @@ pub fn analyze_with_root_moves(
     if let Some(threat) = &mut threat
         && !ranked.is_empty()
     {
-        describe_threat(threat, &mut ranked);
+        describe_threat(threat, &mut ranked, options.threat_min);
     }
     let stable = best_by_depth.len() < 2
         || best_by_depth[best_by_depth.len() - 2].1 == best_by_depth[best_by_depth.len() - 1].1;
-    let classification = classify(&ranked);
+    let classification = classify(&ranked, &options);
     let gap = classification.gap.unwrap_or_default();
     let mut verdict = match ranked.as_slice() {
-        [_, _, ..] if gap < 5.0 || (!stable && gap < 10.0) => "roughly equal".to_owned(),
+        [_, _, ..] if gap < options.equal_gap || (!stable && gap < 10.0) => {
+            "roughly equal".to_owned()
+        }
         [best, ..] => format!("prefer {}", best.san),
         [] => "no candidates".to_owned(),
     };
     let book_result = book_position.map(|position| {
         let draw = book.and_then(|book| book.draw);
-        apply_book(position, &mut ranked, draw)
+        apply_book(position, &mut ranked, draw, options.book_max_loss)
     });
     if book_result
         .as_ref()
@@ -472,6 +597,7 @@ fn apply_book(
     position: BookPosition,
     ranked: &mut [RankedMove],
     draw: Option<&dyn Fn(u64) -> u64>,
+    max_loss: f64,
 ) -> BookResult {
     let best = ranked[0].win;
     let mut accepted = Vec::new();
@@ -482,7 +608,7 @@ fn apply_book(
             .find(|row| row.mv == candidate.mv)
             .expect("searched book move");
         let loss = best - row.win;
-        if loss <= 10.0 {
+        if loss <= max_loss {
             accepted.push((candidate.mv, candidate.games));
         } else {
             rejected.push((candidate.mv, round_win(loss)));
@@ -530,14 +656,15 @@ fn find_threat(
     let Some(passed) = game.after_pass() else {
         return Ok(None);
     };
+    // The parent's switches, except the root settings find_threat leaves at their defaults.
+    let defaults = Options::default();
     let options = Options {
-        depth: 2,
-        evaluation: parent.evaluation,
-        extensions: parent.extensions,
-        reply_width: parent.reply_width,
+        depth: parent.threat_depth,
+        root_width: defaults.root_width,
         iterative: false,
         threat: false,
-        ..Options::default()
+        fallback_all: defaults.fallback_all,
+        ..parent
     };
     let analysis = analyze_with_control(&passed, weights, options, cancelled, &mut |_, _| {})?;
     Ok(analysis.ranked.into_iter().next().map(|best| Threat {
@@ -553,13 +680,13 @@ fn find_threat(
     }))
 }
 
-fn describe_threat(threat: &mut Threat, rows: &mut [RankedMove]) {
+fn describe_threat(threat: &mut Threat, rows: &mut [RankedMove], threat_min: f64) {
     let ours_if_passed = 100.0 - threat.win;
     let size = round_win(threat.win - (100.0 - rows[0].win));
     threat.size = Some(size);
     let allows = |row: &RankedMove| {
         row.vs_threat
-            .is_some_and(|win| win < ours_if_passed + THREAT_MIN)
+            .is_some_and(|win| win < ours_if_passed + threat_min)
     };
     for row in rows.iter() {
         if allows(row) {
@@ -574,7 +701,7 @@ fn describe_threat(threat: &mut Threat, rows: &mut [RankedMove]) {
             Reason::Capture(..) | Reason::Check | Reason::Threatens { .. } | Reason::Mates
         )
     });
-    threat.real = size >= THREAT_MIN
+    threat.real = size >= threat_min
         || (pointed && !threat.allowed_by.is_empty() && !threat.stopped_by.is_empty());
     if threat.real {
         for row in rows {
@@ -593,11 +720,10 @@ fn is_check_reason(reasons: &[Reason]) -> bool {
         .any(|reason| matches!(reason, Reason::Check | Reason::Mates))
 }
 
-fn extends(after: &Chess, reasons: &[Reason]) -> bool {
-    after.is_check()
-        || reasons
-            .iter()
-            .any(|reason| matches!(reason, Reason::Threatens { mate: true, .. }))
+fn has_mate_threat(reasons: &[Reason]) -> bool {
+    reasons
+        .iter()
+        .any(|reason| matches!(reason, Reason::Threatens { mate: true, .. }))
 }
 
 #[derive(Clone, Copy)]
@@ -666,7 +792,8 @@ impl Searcher<'_> {
             .into_iter()
             .enumerate()
             .filter(|(index, candidate)| {
-                *index < self.options.reply_width || is_check_reason(&candidate.reasons)
+                *index < self.options.reply_width
+                    || (self.options.all_checks_full && is_check_reason(&candidate.reasons))
             })
             .map(|(_, candidate)| SearchMove {
                 mv: candidate.mv,
@@ -697,7 +824,10 @@ impl Searcher<'_> {
         if position.is_insufficient_material() {
             return Ok(Line::leaf(0, Ending::Draw(Draw::InsufficientMaterial)));
         }
-        if !node.passed && self.game.was_played_before_root(position) {
+        if self.options.repetition_draw
+            && !node.passed
+            && self.game.was_played_before_root(position)
+        {
             return Ok(Line::leaf(0, Ending::Draw(Draw::Repetition)));
         }
         if node.depth == 0 {
@@ -739,7 +869,8 @@ impl Searcher<'_> {
             }
             let mut next = position.clone();
             next.play_unchecked(candidate.mv);
-            let spent = u8::from(node.extensions > 0 && (next.is_check() || candidate.mate_threat));
+            let spent =
+                u8::from(node.extensions > 0 && self.options.extends(&next, candidate.mate_threat));
             let child = Node {
                 depth: node.depth - 1 + spent,
                 ply: node.ply + 1,
@@ -788,7 +919,9 @@ impl Searcher<'_> {
         let mut best = if in_check {
             Line::leaf(-INF, Ending::Evaluation)
         } else {
-            if depth == 0 || !escapes {
+            if self.options.leaf_mate
+                && (depth == 0 || (self.options.leaf_mate_escapes && !escapes))
+            {
                 for mv in &moves {
                     let mut next = position.clone();
                     next.play_unchecked(*mv);
@@ -800,12 +933,12 @@ impl Searcher<'_> {
                 }
             }
             let evaluation = self.evaluate(position);
-            let stand = if depth == 0 && escapes {
+            let stand = if depth == 0 && escapes && self.options.stand_pat_escapes {
                 self.stand_pat(position, evaluation, window, ply)?
             } else {
                 evaluation
             };
-            if stand.score >= window.beta || depth >= QSEARCH_MAX {
+            if stand.score >= window.beta || depth >= self.options.qsearch_max {
                 return Ok(stand);
             }
             window.alpha = window.alpha.max(stand.score);
@@ -820,7 +953,7 @@ impl Searcher<'_> {
             });
             stand
         };
-        if depth >= QSEARCH_MAX {
+        if depth >= self.options.qsearch_max {
             return Ok(self.evaluate(position));
         }
         for mv in moves {

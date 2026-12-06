@@ -26,6 +26,8 @@ struct Request {
     threat: bool,
     fallback_all: bool,
     explain: bool,
+    /// Search switches by their search.py names, e.g. {"LEAF_MATE": false} (Options::set).
+    set: serde_json::Map<String, Value>,
 }
 
 impl Default for Request {
@@ -39,6 +41,7 @@ impl Default for Request {
             threat: true,
             fallback_all: false,
             explain: true,
+            set: serde_json::Map::new(),
         }
     }
 }
@@ -169,9 +172,6 @@ fn run(
     book: &OnceLock<Book>,
     openings: &OnceLock<Openings>,
 ) -> Result<Value, String> {
-    if !(1..=6).contains(&request.depth) {
-        return Err("depth must be between 1 and 6".into());
-    }
     let mut game = match request.fen {
         Some(fen) => Game::from_fen(&fen).map_err(|error| error.to_string())?,
         None => Game::default(),
@@ -184,13 +184,19 @@ fn run(
         book: book.get_or_init(Book::bundled),
         draw: None,
     });
-    let options = Options {
+    let mut options = Options {
         depth: request.depth,
         evaluation: request.eval,
         threat: request.threat,
         fallback_all: request.fallback_all,
         ..Options::default()
     };
+    for (name, value) in &request.set {
+        options.set(name, value)?;
+    }
+    if !(1..=6).contains(&options.depth) {
+        return Err("depth must be between 1 and 6".into());
+    }
     let analysis = analyze_with_book(&game, weights, options, book, &|| false, &mut |_, _| {})
         .expect("uninterruptible search");
     let explanation = request

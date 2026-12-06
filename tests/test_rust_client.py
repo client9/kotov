@@ -33,3 +33,12 @@ def test_analyze_board_sends_the_move_stack():
 def test_errors_are_raised():
     with pytest.raises(ValueError):
         rust_client.analyze(moves=["e2e5"])
+
+
+def test_switches_by_python_name():
+    # 00Upm needs 4 extensions (search.EXTENSIONS); --set EXTENSIONS=2 brings back cxd4.
+    fen = "5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30"
+    assert rust_client.analyze(fen=fen)["ranked"][0]["move"] == "Rh1+"
+    assert rust_client.analyze(fen=fen, set={"EXTENSIONS": 2})["ranked"][0]["move"] == "cxd4"
+    with pytest.raises(ValueError, match="not a switch"):
+        rust_client.analyze(fen=fen, set={"DEEPEN": True})

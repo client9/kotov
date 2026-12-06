@@ -35,13 +35,13 @@ def _rank(rows, first, mates_in_one):
     return next((i for i, r in enumerate(rows) if r["uci"] == first.uci()), None)
 
 
-def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, rust=False):
+def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, rust=False, consts=()):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
     t0 = time.time()
     if rust:      # the Rust engine (rust_client.py), with the setup move as history
-        r = rust_client.analyze_board(board, depth=depth, eval=eval)
+        r = rust_client.analyze_board(board, depth=depth, eval=eval, set=dict(consts))
     else:
         r = analyze_moves(board, depth=depth, eval=eval)
     elapsed = time.time() - t0
@@ -135,8 +135,8 @@ def format_miss(r):
 
 
 def _score(args):
-    row, depth, eval, rust = args
-    return score_puzzle(row, depth, eval, rust)
+    row, depth, eval, rust, consts = args
+    return score_puzzle(row, depth, eval, rust, consts)
 
 
 def sign_test(won, lost):
@@ -185,15 +185,14 @@ def main(argv=None):
     ap.add_argument("--save", help="write per-puzzle results (JSON) for a later --compare")
     ap.add_argument("--compare", help="results JSON from an earlier --save: list puzzles solved/lost at top-1")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                    help="switch a search.py constant, for A/B runs (as bench_positions.py)")
+                    help="switch a search.py constant, for A/B runs (as bench_positions.py); with --rust, "
+                         "the Rust engine's switch of the same name (search::Options::set)")
     ap.add_argument("--rust", action="store_true",
                     help="search with the Rust engine (rust-engine/, via rust_client.py)")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
     args = ap.parse_args(argv)
     if args.rust:
-        if args.set:
-            ap.error("--set is not supported with --rust (the Rust engine's constants are compiled in)")
         rust_client.check_binary()
     elif not args.no_cache:
         gencache.enable()
@@ -201,8 +200,8 @@ def main(argv=None):
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.offset + args.limit))[args.offset:]
-    work = [(row, args.depth, args.eval, args.rust) for row in rows]
     consts = [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)]
+    work = [(row, args.depth, args.eval, args.rust, consts if args.rust else ()) for row in rows]
     _set_consts(consts)
     if args.jobs > 1:
         with Pool(args.jobs, initializer=_set_consts, initargs=(consts,)) as pool:

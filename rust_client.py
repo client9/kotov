@@ -70,10 +70,13 @@ def _get():
 
 
 def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
-            fallback_all=None, explain=False):
+            fallback_all=None, explain=False, set=None):
     """Analyse the position after `moves` from `fen` (None: the initial position).
-    Arguments left None take the engine's defaults (search.py's, by parity)."""
+    Arguments left None take the engine's defaults (search.py's, by parity).
+    `set`: search switches by their search.py names, e.g. {"LEAF_MATE": False}."""
     req = {"moves": list(moves), "explain": explain}
+    if set:
+        req["set"] = dict(set)
     for k, v in (("fen", fen), ("depth", depth), ("eval", eval), ("book", book),
                  ("threat", threat), ("fallback_all", fallback_all)):
         if v is not None:

@@ -43,6 +43,7 @@ from search import analyze_moves
 DEFAULT_SET = os.path.join("data", "positions", "game_positions.json")
 _SEARCH = {}      # extra analyze_moves arguments (--depth, --eval), set in each worker
 _RUST = False     # --rust: search with the Rust engine
+_CONSTS = {}      # --set switches, sent to the Rust engine with each request
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
 
 
@@ -82,7 +83,7 @@ def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = bs._analyse(board)
     if _RUST:     # the Rust engine (rust_client.py); positions are FENs, no history (as here)
-        a = rust_client.analyze(fen=p["fen"], fallback_all=True, **_SEARCH)
+        a = rust_client.analyze(fen=p["fen"], fallback_all=True, set=_CONSTS, **_SEARCH)
     else:
         a = analyze_moves(board, fallback_all=True, **_SEARCH)   # as in games (play.py)
     ours = a["ranked"][0]["uci"] if a["ranked"] else None
@@ -96,6 +97,7 @@ def _init(stockfish, nodes, search_args, consts=(), rust=False):
     bs._init(stockfish, nodes, True)
     _SEARCH.update(search_args)
     _RUST = rust
+    _CONSTS.update(consts)
     import search
     for k, v in consts:            # --set NAME=VALUE: a search.py switch, for A/B runs
         setattr(search, k, v)
@@ -159,7 +161,8 @@ def main(argv=None):
     r.add_argument("--depth", type=int, help="search depth (default: the engine's)")
     r.add_argument("--eval", help="evaluation (search.EVALS; default: the engine's)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                   help="override a search.py constant (Python literal), e.g. EXTEND_RAIDS=False")
+                   help="override a search.py constant (Python literal), e.g. EXTEND_RAIDS=False; with --rust, "
+                        "the Rust engine's switch of the same name (search::Options::set)")
     r.add_argument("--rust", action="store_true",
                    help="search with the Rust engine (rust-engine/, via rust_client.py)")
     r.add_argument("--save")
@@ -168,8 +171,6 @@ def main(argv=None):
     if args.cmd == "build":
         return build(args.runs, args.n, args.seed, args.out, args.exclude)
     if args.rust:
-        if args.set:
-            ap.error("--set is not supported with --rust (the Rust engine's constants are compiled in)")
         rust_client.check_binary()
     else:
         gencache.enable()
