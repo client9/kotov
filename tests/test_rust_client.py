@@ -1,4 +1,5 @@
 import os
+import random
 
 import chess
 import pytest
@@ -42,3 +43,25 @@ def test_switches_by_python_name():
     assert rust_client.analyze(fen=fen, set={"EXTENSIONS": 2})["ranked"][0]["move"] == "cxd4"
     with pytest.raises(ValueError, match="not a switch"):
         rust_client.analyze(fen=fen, set={"DEEPEN": True})
+
+
+class _Draw(random.Random):
+    """random() fixed at x: search.py's weighted book pick (rng.choices) for a given draw."""
+    def __init__(self, x):
+        super().__init__()
+        self.x = x
+
+    def random(self):
+        return self.x
+
+
+def test_weighted_book_pick_matches_python():
+    # book_draw = Python's rng.random(): after 1. e4, c5 5,901 / e5 5,203 / ... master games.
+    b = chess.Board()
+    b.push_san("e4")
+    for x, expected in ((0.0, "c5"), (0.5, "e5"), (0.9, "e6")):
+        p = analyze_moves(b, book_choice="weighted", rng=_Draw(x), fallback_all=True)["book"]["chosen"]
+        r = rust_client.analyze_board(b, book_draw=x, fallback_all=True)
+        assert p == r["book"]["chosen"] == r["ranked"][0]["move"] == expected
+    with pytest.raises(ValueError, match="book_draw"):
+        rust_client.analyze_board(b, book_draw=1.0)

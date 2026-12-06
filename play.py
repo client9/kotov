@@ -2,7 +2,7 @@
 Play full games and write them as PGN with our reasoning.
 
 Players (--white / --black):
-  us                 our engine (--depth, --book-choice, --no-book, --seed)
+  us                 our engine (--depth, --book-choice, --no-book, --seed; --rust: the Rust engine)
   human              you, typing moves (SAN or UCI) in the terminal; "resign" resigns
   stockfish          Stockfish at full strength (--movetime per move)
   stockfish:1600     Stockfish limited to UCI_Elo 1600 (1320..3190)
@@ -39,6 +39,7 @@ import chess.pgn
 
 import explain
 import openings
+import rust_client
 import search
 from candidates import reason_text
 
@@ -69,12 +70,21 @@ def engine_version():
 
 class Ours:
     def __init__(self, depth=search.DEFAULT_DEPTH, book_choice="popular", use_book=True, seed=None,
-                 explain=True):
+                 explain=True, rust=False):
         self.depth, self.book_choice, self.use_book, self.explain = depth, book_choice, use_book, explain
+        self.rust = rust
         self.rng = random.Random(seed)
-        self.name = f"human-chess {engine_version()} d{depth} " + (book_choice if use_book else "nobook")
+        self.name = (f"human-chess {engine_version()} d{depth} " + (book_choice if use_book else "nobook")
+                     + (" rust" if rust else ""))
 
     def analyze(self, board):
+        if self.rust:
+            t = time.time()
+            draw = self.rng.random() if self.use_book and self.book_choice == "weighted" else None
+            a = rust_client.analyze_board(board, depth=self.depth, book=self.use_book, fallback_all=True,
+                                          explain=self.explain, book_draw=draw)
+            e = a.pop("explanation", None)
+            return {"analysis": a, "explanation": e, "seconds": round(time.time() - t, 2)}
         saved = search.BOOK
         search.BOOK = self.use_book
         try:
@@ -137,7 +147,8 @@ class Human:
 
 def make_player(spec, args):
     if spec == "us":
-        return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain)
+        return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain,
+                    getattr(args, "rust", False))
     if spec == "human":
         return Human()
     if spec == "stockfish":
@@ -208,7 +219,8 @@ def comment(info):
     e = info.get("explanation")
     if e and e["versus"]:
         v = e["versus"][0]
-        text += f". vs {v['move']}: {explain._describe(v['diffs'], best['move'], v['move'])}"
+        why = v["reason"] if "reason" in v else explain._describe(v["diffs"], best["move"], v["move"])
+        text += f". vs {v['move']}: {why}"
     return text
 
 
@@ -358,6 +370,7 @@ def main():
     ap.add_argument("--book-choice", choices=["popular", "weighted"], default="popular")
     ap.add_argument("--no-book", action="store_true")
     ap.add_argument("--no-explain", action="store_true", help="leave out the 'vs second move' explanation")
+    ap.add_argument("--rust", action="store_true", help="our moves from the Rust engine (rust_client.py)")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--movetime", type=float, default=0.2, help="seconds per move for UCI opponents")
     ap.add_argument("--max-moves", type=int, default=150)

@@ -26,6 +26,9 @@ struct Request {
     threat: bool,
     fallback_all: bool,
     explain: bool,
+    /// A number in [0, 1) that picks a book move in proportion to its games (weighted play);
+    /// leave out for the most popular accepted move.
+    book_draw: Option<f64>,
     /// Search switches by their search.py names, e.g. {"LEAF_MATE": false} (Options::set).
     set: serde_json::Map<String, Value>,
 }
@@ -41,6 +44,7 @@ impl Default for Request {
             threat: true,
             fallback_all: false,
             explain: true,
+            book_draw: None,
             set: serde_json::Map::new(),
         }
     }
@@ -180,9 +184,17 @@ fn run(
         game.play_uci(mv)
             .map_err(|error| format!("{mv}: {error}"))?;
     }
+    if let Some(r) = request.book_draw
+        && !(0.0..1.0).contains(&r)
+    {
+        return Err("book_draw must be in [0, 1)".into());
+    }
+    let pick = request
+        .book_draw
+        .map(|r| move |total: u64| (r * total as f64) as u64);
     let book = request.book.then(|| BookOptions {
         book: book.get_or_init(Book::bundled),
-        draw: None,
+        draw: pick.as_ref().map(|pick| pick as &dyn Fn(u64) -> u64),
     });
     let mut options = Options {
         depth: request.depth,

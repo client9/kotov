@@ -69,20 +69,24 @@ broadcast:
 	mkdir -p data/broadcast
 	curl -sL https://database.lichess.org/broadcast/lichess_db_broadcast_2024-01.pgn.zst | zstd -dc > data/broadcast/broadcast_2024-01.pgn
 
+# RUST=1 on play, bench-play, bench-positions, bench-dev, bench-search, bench-heldout and
+# bench-stockfish uses the Rust engine (rust-engine/, via rust_client.py) for our moves.
+ENGINE = $(if $(RUST),--rust)
+
 # One game against Stockfish at Elo 1320 (play.py --help for players and options).
 play:
-	$(PY) play.py --white us --black stockfish:1320
+	$(PY) play.py --white us --black stockfish:1320 $(ENGINE)
 
 # Phase 2 sweep: 20 games per level against Stockfish 1320/1600/2000 (~40 min); results in data/played/sweep-*/.
 bench-play:
-	$(PY) bench_play.py --levels 1320 1600 2000 --openings 10
+	$(PY) bench_play.py --levels 1320 1600 2000 --openings 10 $(ENGINE)
 
 # Blunder report for a match run: make blunder-report RUN=data/played/<run>
 # Game-position benchmark: 1,000 fixed positions from our games vs Stockfish, judged by
 # Stockfish (deterministic, paired). The keep test for changes aimed at games.
 #   make bench-positions SAVE=data/cache/pos_x.json COMPARE=data/cache/pos_head.json
 bench-positions:
-	$(PY) bench_positions.py run --jobs 10 $(if $(SAVE),--save $(SAVE)) $(if $(COMPARE),--compare $(COMPARE))
+	$(PY) bench_positions.py run --jobs 10 $(ENGINE) $(if $(SAVE),--save $(SAVE)) $(if $(COMPARE),--compare $(COMPARE))
 
 blunder-report:
 	$(PY) blunder_report.py $(RUN)
@@ -100,18 +104,18 @@ bench-candidates:
 # saved run with  make bench-dev COMPARE=1  (lists puzzles newly solved / lost).
 DEV = data/cache/dev_results.json
 bench-dev:
-	$(PY) bench_search.py $(PUZZLES) --limit 500 --jobs 10 --save $(DEV).new $(if $(COMPARE),--compare $(DEV))
+	$(PY) bench_search.py $(PUZZLES) --limit 500 --jobs 10 $(ENGINE) --save $(DEV).new $(if $(COMPARE),--compare $(DEV))
 	mv $(DEV).new $(DEV)
 
 # Held-out puzzles 2,001-4,000: never used to choose between variants. Run only after a
 # change has been accepted on the first 2,000; a real gain must hold here too.
 HELDOUT = data/cache/heldout_results.json
 bench-heldout:
-	$(PY) bench_search.py $(PUZZLES) --offset 2000 --limit 2000 --jobs 10 --save $(HELDOUT).new $(if $(COMPARE),--compare $(HELDOUT))
+	$(PY) bench_search.py $(PUZZLES) --offset 2000 --limit 2000 --jobs 10 $(ENGINE) --save $(HELDOUT).new $(if $(COMPARE),--compare $(HELDOUT))
 	mv $(HELDOUT).new $(HELDOUT)
 
 bench-search:
-	$(PY) bench_search.py $(PUZZLES) --limit 2000 --jobs 10
+	$(PY) bench_search.py $(PUZZLES) --limit 2000 --jobs 10 $(ENGINE)
 
 bench-explain:
 	$(PY) bench_explain.py $(PUZZLES) --limit 1000 --jobs 10
@@ -121,7 +125,7 @@ bench-masters:
 	$(PY) bench_games.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 --evals plans
 
 bench-stockfish:
-	$(PY) bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10
+	$(PY) bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 $(ENGINE)
 
 # Lichess blitz sample (make games): kept for comparison with earlier results.
 bench-games:

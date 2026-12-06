@@ -70,15 +70,17 @@ def _get():
 
 
 def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
-            fallback_all=None, explain=False, set=None):
+            fallback_all=None, explain=False, set=None, book_draw=None):
     """Analyse the position after `moves` from `fen` (None: the initial position).
     Arguments left None take the engine's defaults (search.py's, by parity).
-    `set`: search switches by their search.py names, e.g. {"LEAF_MATE": False}."""
+    `set`: search switches by their search.py names, e.g. {"LEAF_MATE": False}.
+    `book_draw`: a number in [0, 1) choosing a book move in proportion to its games
+    (search.py's book_choice="weighted" with rng.random() = book_draw); None: the most popular."""
     req = {"moves": list(moves), "explain": explain}
     if set:
         req["set"] = dict(set)
     for k, v in (("fen", fen), ("depth", depth), ("eval", eval), ("book", book),
-                 ("threat", threat), ("fallback_all", fallback_all)):
+                 ("threat", threat), ("fallback_all", fallback_all), ("book_draw", book_draw)):
         if v is not None:
             req[k] = v
     return _get().request(req)

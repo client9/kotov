@@ -34,6 +34,7 @@ import chess.engine
 import book
 import play
 import positional
+import rust_client
 import search
 
 OPENING_CP = 60
@@ -79,7 +80,7 @@ def level_spec(level):
 def play_one(job):
     """Worker: one game. Returns a summary dict (no analysis dicts, to keep results small)."""
     args = Namespace(depth=job["depth"], book_choice="popular", no_book=False, seed=job["seed"],
-                     no_explain=False, movetime=job["movetime"])
+                     no_explain=False, movetime=job["movetime"], rust=job["rust"])
     us = play.make_player("us", args)
     them = play.make_player(level_spec(job["level"]), args)
     referee = play.Referee(job["referee_nodes"])
@@ -134,7 +135,8 @@ def level_report(games):
     p = s / n
     var = sum((g["score"] - p) ** 2 for g in games) / n
     se = math.sqrt(var / n) if n > 1 else 0
-    lo, hi = max(p - 1.96 * se, 0.5 / n), min(p + 1.96 * se, 1 - 0.5 / n)
+    clip = lambda x: min(max(x, 0.5 / n), 1 - 0.5 / n)       # all won or all lost: se = 0
+    lo, hi = clip(p - 1.96 * se), clip(p + 1.96 * se)
     e = elo(s, n)
     e_lo, e_hi = (-400 * math.log10(1 / x - 1) for x in (lo, hi))
     return {"n": n, "w": w, "d": d, "l": l, "score": s, "pct": 100 * p, "elo_diff": e, "elo_lo": e_lo, "elo_hi": e_hi}
@@ -205,7 +207,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
+    ap.add_argument("--rust", action="store_true", help="our moves from the Rust engine (rust_client.py)")
     args = ap.parse_args()
+    if args.rust:
+        rust_client.check_binary()
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
     os.makedirs(out, exist_ok=True)
     openings = make_openings(args.openings, args.seed, args.referee_nodes)
@@ -216,7 +221,7 @@ def main():
             for us_white in (True, False):
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
                              "depth": args.depth, "movetime": args.movetime, "referee_nodes": args.referee_nodes,
-                             "max_moves": args.max_moves, "seed": args.seed, "out": out})
+                             "max_moves": args.max_moves, "seed": args.seed, "out": out, "rust": args.rust})
     results = []
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(play_one, j) for j in jobs]
