@@ -69,9 +69,8 @@ broadcast:
 	mkdir -p data/broadcast
 	curl -sL https://database.lichess.org/broadcast/lichess_db_broadcast_2024-01.pgn.zst | zstd -dc > data/broadcast/broadcast_2024-01.pgn
 
-# RUST=1 on play, bench-play, bench-positions, bench-dev, bench-search, bench-heldout and
-# bench-stockfish uses the Rust engine (rust-engine/, via rust_client.py) for our moves;
-# on fit, Rust's term values.
+# RUST=1 uses the Rust engine (rust-engine/, via rust_client.py / engine.py) on play,
+# bench-play, the bench-* targets, blunder-report and fit (Rust's term values).
 ENGINE = $(if $(RUST),--rust)
 
 # One game against Stockfish at Elo 1320 (play.py --help for players and options).
@@ -90,7 +89,7 @@ bench-positions:
 	$(PY) bench_positions.py run --jobs 10 $(ENGINE) $(if $(SAVE),--save $(SAVE)) $(if $(COMPARE),--compare $(COMPARE))
 
 blunder-report:
-	$(PY) blunder_report.py $(RUN)
+	$(PY) blunder_report.py $(RUN) $(ENGINE)
 
 fit:
 	$(PY) fit_weights.py data/evals/evals_sample.jsonl --jobs 10 $(ENGINE)
@@ -119,11 +118,11 @@ bench-search:
 	$(PY) bench_search.py $(PUZZLES) --limit 2000 --jobs 10 $(ENGINE)
 
 bench-explain:
-	$(PY) bench_explain.py $(PUZZLES) --limit 1000 --jobs 10
+	$(PY) bench_explain.py $(PUZZLES) --limit 1000 --jobs 10 $(ENGINE)
 
 # Reference benchmarks: classical master games (make broadcast), judged by the master's move and by Stockfish.
 bench-masters:
-	$(PY) bench_games.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 --evals plans
+	$(PY) bench_games.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 --evals plans $(ENGINE)
 
 bench-stockfish:
 	$(PY) bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast --positions 600 --jobs 10 $(ENGINE)

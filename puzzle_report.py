@@ -33,8 +33,8 @@ import chess.svg
 
 import bench_stockfish as bs
 import candidates
+import engine
 import gencache
-import search
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position
 from bigloss_report import EXTRA
 from blunder_report import E, GREEN, ORANGE, RED, STYLE, _board
@@ -54,7 +54,7 @@ def _us(w, board, us):
 
 
 def _ours(board, us):
-    a = search.analyze_moves(board, fallback_all=True)
+    a = engine.analyze(board, fallback_all=True)
     return None if not a["ranked"] else _us(a["ranked"][0]["win"], board, us)
 
 
@@ -86,14 +86,14 @@ def diagnose(item):
     us = board.turn
     solution = [chess.Move.from_uci(u) for u in moves]
     sol = solution[0]
-    a = search.analyze_moves(board, fallback_all=True)
+    a = engine.analyze(board, fallback_all=True)
     best_w, best_uci = bs._analyse(board)
     cands = []
     for c in a["ranked"]:
         w = best_w if c["uci"] == best_uci else bs._score_move(board, chess.Move.from_uci(c["uci"]))
         cands.append({"move": c["move"], "uci": c["uci"], "win": c["win"], "sf_win": round(w, 1),
                       "pv": c["pv"], "pv_uci": c["pv_uci"], "reasons": candidates.reason_text(c["reasons"])})
-    gen = [c["uci"] for c in gencache.generate(board, positional=True, plans=True)]
+    gen = [c["uci"] for c in engine.generate(board, positional=True, plans=True)]
     sol_w = best_w if sol.uci() == best_uci else bs._score_move(board, sol)
     top = max(sol_w, best_w)
     chosen = cands[0] if cands else None
@@ -216,7 +216,7 @@ def _case(i, c):
                   + (f", ours {c['sol_win']:.1f}% (rank {c['sol_rank']} of {len(c['cands'])} searched)" if c.get("sol_rank")
                      else "")
                   + f". Generator rank: {c['gen_rank'] or 'not generated'} of {c['n_gen']}"
-                  + f" (root searches the top {search.ROOT_WIDTH} plus checks).</p>"
+                  + f" (root searches the top {engine.switch("ROOT_WIDTH")} plus checks).</p>"
                   f"<p>Our move <b class=\"mv\">{E(c['chosen'])}</b>: ours {c['cands'][0]['win']:.1f}%, "
                   f"Stockfish {c['cands'][0]['sf_win']:.0f}% (loses {c['loss']:.0f}). "
                   f"Stockfish's best: <span class=\"mv\">{E(c['best_san'])}</span> {c['best_sf']:.0f}%.</p>")
@@ -270,7 +270,7 @@ def to_html(cases, source, n_puzzles):
                + [(_slug(k), k, v) for k, v in which.most_common()])
     buttons = "".join(f'<button type="button" class="filter" data-f="{f}" aria-pressed="{str(f == "all").lower()}">'
                       f'{E(label)} <b>{v}</b></button>' for f, label, v in filters)
-    longer = sum(c["plies"] > search.DEFAULT_DEPTH for c in real)
+    longer = sum(c["plies"] > engine.switch("DEFAULT_DEPTH") for c in real)
     return f"""<title>Puzzle Misses</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -286,7 +286,7 @@ def to_html(cases, source, n_puzzles):
   Among the searched: solution underrated (our win% {WRONG}+ below Stockfish's) <b>{which['solution underrated']}</b>,
   our move overrated <b>{which['our move overrated']}</b>, both <b>{which['both']}</b>, near-tie <b>{which['near-tie']}</b>;
   our line for the solution ends misjudged in <b>{line['end misjudged']}</b> and goes astray earlier in
-  <b>{line['line astray']}</b>. Solutions longer than our depth ({search.DEFAULT_DEPTH} plies): <b>{longer}</b>.</p>
+  <b>{line['line astray']}</b>. Solutions longer than our depth ({engine.switch("DEFAULT_DEPTH")} plies): <b>{longer}</b>.</p>
   <p>Win% is for the side to move. Sorted: real misses first, by how much our move loses.</p>
 </div>
 <div class="counts" role="group" aria-label="Filter puzzles">{buttons}</div>
@@ -303,7 +303,10 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--html-only", action="store_true", help="rebuild the page from the saved .json")
+    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
     args = ap.parse_args()
+    if args.rust:
+        engine.use_rust()
     out = args.out or os.path.splitext(args.rows)[0] + "_misses.html"
     rows = json.load(open(args.rows))
     if args.html_only:

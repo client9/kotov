@@ -3,6 +3,7 @@
 pub mod book;
 pub mod candidates;
 pub mod explain;
+pub mod features;
 pub mod game;
 pub mod openings;
 pub mod positional;

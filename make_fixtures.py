@@ -15,6 +15,7 @@ positional: positional.evaluate_breakdown with the fitted and the textbook weigh
 candidates: structures.classify / plans_for and candidates.generate.
 search:     search.analyze_moves on the origin plus moves (the history matters for
             repetition), with search.EXTENSIONS set per case, without the book.
+features:   features.analyze, the position summary (colours as "white" / "black").
 """
 
 import argparse
@@ -27,6 +28,7 @@ import subprocess
 import chess
 
 import candidates
+import features
 import positional
 import search
 import structures
@@ -34,7 +36,7 @@ import structures
 ROOT = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(ROOT, "rust-engine", "tests", "fixtures")
 TESTS = os.path.join(ROOT, "rust-engine", "tests")
-KINDS = ("positional", "candidates", "search")
+KINDS = ("positional", "candidates", "search", "features")
 
 
 def positional_case(case):
@@ -73,14 +75,24 @@ def search_case(case):
     return {**{k: case[k] for k in keys}, "expected": a}
 
 
-BUILD = {"positional": positional_case, "candidates": candidates_case, "search": search_case}
+def features_case(case):
+    f = features.analyze(chess.Board(case["fen"]))
+    by_colour = lambda d: {"white": d[chess.WHITE], "black": d[chess.BLACK]}
+    return {"fen": case["fen"], "expected": {"fen": f["fen"], "to_move": f["to_move"],
+                                             "material": by_colour(f["material"]),
+                                             "sides": by_colour(f["sides"])}}
+
+
+BUILD = {"positional": positional_case, "candidates": candidates_case, "search": search_case,
+         "features": features_case}
 
 
 def current(kind):
+    """The kind's fixture file, or None for a new kind (its cases all come from --add)."""
     paths = glob.glob(os.path.join(FIXTURES, f"{kind}-*.jsonl"))
-    if len(paths) != 1:
+    if len(paths) > 1:
         raise SystemExit(f"expected one {kind} fixture, found {paths}")
-    return paths[0]
+    return paths[0] if paths else None
 
 
 def normalized(row):
@@ -101,21 +113,23 @@ def main():
     changed = 0
     for kind in KINDS:
         old_path = current(kind)
-        with open(old_path) as f:
-            old = [json.loads(line) for line in f if line.strip()]
+        old = []
+        if old_path:
+            with open(old_path) as f:
+                old = [json.loads(line) for line in f if line.strip()]
         new = [normalized(BUILD[kind](case)) for case in old + added[kind]]
         diff = [(o, n) for o, n in zip(old, new) if o != n]
         changed += len(diff)
         print(f"{kind}: {len(old)} cases, {len(diff)} changed, {len(added[kind])} added")
         for o, n in diff:
             print("   ", o.get("fen") or f"{o['origin']} + {' '.join(o['moves'])}")
-        if args.check:
-            continue
+        if args.check or not (diff or added[kind]):
+            continue                    # unchanged: keep the file and its name
         new_path = os.path.join(FIXTURES, f"{kind}-{commit}.jsonl")
         with open(new_path, "w") as f:
             for row in new:
                 f.write(json.dumps(row, separators=(",", ":")) + "\n")
-        if new_path != old_path:
+        if old_path and new_path != old_path:
             os.remove(old_path)
             old_name, new_name = os.path.basename(old_path), os.path.basename(new_path)
             for test in glob.glob(os.path.join(TESTS, "*.rs")):

@@ -86,9 +86,23 @@ def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
     return _get().request(req)
 
 
+def _history(board):
+    """(FEN, UCI moves) for a board: its root plus its move stack. A null move (a pass in a
+    main line) isn't a game move: the history then starts after the last one."""
+    stack = board.move_stack
+    last_pass = max((i for i, m in enumerate(stack) if not m), default=None)
+    if last_pass is None:
+        return board.root().fen(), [m.uci() for m in stack]
+    b = board.copy()
+    for _ in range(len(stack) - last_pass - 1):
+        b.pop()
+    return b.fen(), [m.uci() for m in stack[last_pass + 1:]]
+
+
 def analyze_board(board, **kw):
     """analyze() for a python-chess board, with its move stack as the game history."""
-    return analyze(fen=board.root().fen(), moves=[m.uci() for m in board.move_stack], **kw)
+    fen, moves = _history(board)
+    return analyze(fen=fen, moves=moves, **kw)
 
 
 def evaluate(fen=None, moves=()):
@@ -98,3 +112,33 @@ def evaluate(fen=None, moves=()):
     if fen is not None:
         req["fen"] = fen
     return _get().request(req)
+
+
+def features(fen=None, moves=()):
+    """The position summary from Rust, shaped like features.analyze() (colours as
+    chess.WHITE / chess.BLACK keys), so features.report() prints it."""
+    req = {"moves": list(moves), "features": True}
+    if fen is not None:
+        req["fen"] = fen
+    r = _get().request(req)
+    by_colour = lambda d: {True: d["white"], False: d["black"]}
+    return {"fen": r["fen"], "to_move": r["to_move"], "material": by_colour(r["material"]),
+            "sides": by_colour(r["sides"])}
+
+
+def candidates(board, positional=True, plans=False):
+    """The candidate generator's list for `board`, best first (candidates.generate's rows)."""
+    fen, moves = _history(board)
+    return _get().request({"fen": fen, "moves": moves,
+                           "candidates": {"positional": positional, "plans": plans}})
+
+
+_switches = None
+
+
+def switches():
+    """The engine's search settings by their search.py names (its defaults)."""
+    global _switches
+    if _switches is None:
+        _switches = _get().request({"switches": True})
+    return _switches

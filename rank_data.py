@@ -22,14 +22,14 @@ from multiprocessing import Pool
 import chess
 
 import bench_stockfish as bs
+import engine
 import gencache
-from search import analyze_moves
 
 
 def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = bs._analyse(board)
-    a = analyze_moves(board, fallback_all=True)
+    a = engine.analyze(board, fallback_all=True)
     cands = []
     for r in a["ranked"]:
         mv = chess.Move.from_uci(r["uci"])
@@ -49,7 +49,10 @@ def main(argv=None):
     ap.add_argument("--nodes", type=int, default=1_000_000)
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--stockfish", default=shutil.which("stockfish") or "stockfish")
+    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
     args = ap.parse_args(argv)
+    if args.rust:
+        engine.use_rust()
     gencache.enable()
     pos = json.load(open(args.positions))["positions"][:args.limit]
     with Pool(args.jobs, initializer=bs._init, initargs=(args.stockfish, args.nodes, True)) as pool:

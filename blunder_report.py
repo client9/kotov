@@ -36,8 +36,7 @@ import chess.pgn
 import chess.svg
 
 import export
-import gencache
-import search
+import engine
 from candidates import reason_text
 
 NODES = 1_000_000
@@ -76,7 +75,7 @@ def diagnose(item):
         return round(win(sf.analyse(bb, lim)["score"].pov(us).score(mate_score=10000)), 1)
 
     try:
-        a = search.analyze_moves(b.copy(), fallback_all=True)
+        a = engine.analyze(b.copy(), fallback_all=True)
         played = b.parse_san(san)
         sf_cache = {}
 
@@ -101,7 +100,7 @@ def diagnose(item):
                 refutation = ref["pv"][0]
                 ref_line = after.variation_san(ref["pv"][:8])
         # Replies after our move, in generation order, and which ones the search takes.
-        gen = gencache.generate(after, positional=True, plans=False)
+        gen = engine.generate(after, positional=True, plans=False)
         threat = a.get("threat")
         replies, ref_rank = [], None
         for i, c in enumerate(gen):
@@ -111,12 +110,12 @@ def diagnose(item):
                 ref_rank = i + 1
             if i < 12 or is_ref:
                 check = after.gives_check(mv)
-                by = ("top" if i < search.REPLY_WIDTH else "check" if check
+                by = ("top" if i < engine.switch("REPLY_WIDTH") else "check" if check
                       else "threat" if threat and c["uci"] == threat["uci"] else None)
                 replies.append({"rank": i + 1, "san": c["move"], "uci": c["uci"], "reasons": c["reasons"],
                                 "searched": by, "refutation": is_ref})
         ref_searched = refutation is not None and (
-            after.gives_check(refutation) or (ref_rank is not None and ref_rank <= search.REPLY_WIDTH)
+            after.gives_check(refutation) or (ref_rank is not None and ref_rank <= engine.switch("REPLY_WIDTH"))
             or (threat is not None and refutation.uci() == threat["uci"]))
         tags = []
         if threat and refutation is not None and refutation.uci() == threat["uci"]:
@@ -201,8 +200,8 @@ def _case(c):
 
     reps = []
     for r in c["replies"]:
-        if r["rank"] == search.REPLY_WIDTH + 1:
-            reps.append(f'<li class="cut">search width: {search.REPLY_WIDTH} replies, plus checks and the threat</li>')
+        if r["rank"] == engine.switch("REPLY_WIDTH") + 1:
+            reps.append(f'<li class="cut">search width: {engine.switch("REPLY_WIDTH")} replies, plus checks and the threat</li>')
         tag = {"top": "searched", "check": "searched (check)", "threat": "searched (threat)"}.get(r["searched"], "not searched")
         cls = " ".join(x for x in ("ref" if r["refutation"] else "", "searched" if r["searched"] else "skipped") if x)
         reps.append(f"<li class=\"{cls}\"><span class=\"rk\">{r['rank']}</span><span class=\"mv\">{E(r['san'])}</span>"
@@ -422,7 +421,10 @@ def main():
     ap.add_argument("--nodes", type=int, default=NODES, help="Stockfish nodes per analysis")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--out", help="output directory (default <run>/blunders)")
+    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
     args = ap.parse_args()
+    if args.rust:
+        engine.use_rust()
     out = args.out or os.path.join(args.run, "blunders")
     os.makedirs(os.path.join(out, "games"), exist_ok=True)
     results = json.load(open(os.path.join(args.run, "results.json")))

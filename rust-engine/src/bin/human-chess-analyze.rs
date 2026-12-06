@@ -13,9 +13,9 @@ use human_chess::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use shakmaty::{CastlingMode, Color, Move, Position, san::SanPlus, uci::UciMove};
+use shakmaty::{CastlingMode, Chess, Color, Move, Position, san::SanPlus, uci::UciMove};
 
-use human_chess::{structures, tactics::static_exchange};
+use human_chess::{candidates, features, structures, tactics::static_exchange};
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -30,6 +30,12 @@ struct Request {
     explain: bool,
     /// No search: the position's raw term values for fit_weights.py (evaluate_json).
     evaluate: bool,
+    /// No search: the position summary (features::analyze, features.py's analyze()).
+    features: bool,
+    /// No search: the candidate generator's list (candidates.generate), best first.
+    candidates: Option<Generate>,
+    /// No search: the search switches by their Python names, after `set`.
+    switches: bool,
     /// A number in [0, 1) that picks a book move in proportion to its games (weighted play);
     /// leave out for the most popular accepted move.
     book_draw: Option<f64>,
@@ -49,10 +55,59 @@ impl Default for Request {
             fallback_all: false,
             explain: true,
             evaluate: false,
+            features: false,
+            candidates: None,
+            switches: false,
             book_draw: None,
             set: serde_json::Map::new(),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Generate {
+    positional: bool,
+    plans: bool,
+}
+
+impl Default for Generate {
+    fn default() -> Self {
+        // candidates.generate()'s defaults
+        Self {
+            positional: true,
+            plans: false,
+        }
+    }
+}
+
+/// candidates.generate()'s rows: move, uci, score, gain, reply, reasons, positional,
+/// threat_gain, positional_reason.
+fn candidates_json(position: &Chess, generate: &Generate, weights: &Weights) -> Value {
+    let rows: Vec<_> = candidates::generate(
+        position,
+        generate.positional.then_some(weights),
+        generate.plans,
+    )
+    .into_iter()
+    .map(|candidate| {
+        let mut next = position.clone();
+        next.play_unchecked(candidate.mv);
+        json!({
+            "move": candidate.san, "uci": uci(candidate.mv), "score": candidate.score,
+            "gain": candidate.gain,
+            "reply": {
+                "move": candidate.reply.mv.map(|mv| SanPlus::from_move(next, mv).to_string()),
+                "loss": candidate.reply.loss, "mates": candidate.reply.mates,
+            },
+            "reasons": candidate.reasons.iter().map(|reason| reason.text(weights)).collect::<Vec<_>>(),
+            "positional": candidate.positional, "threat_gain": candidate.threat_gain,
+            "positional_reason": candidate.positional_reason
+                .map(|(term, cp)| format!("{} {cp:+}", weights.label(term))),
+        })
+    })
+    .collect();
+    json!(rows)
 }
 
 fn uci(mv: Move) -> String {
@@ -147,7 +202,12 @@ fn features_json(features: &Features) -> Value {
     let context: Vec<_> = features
         .context
         .iter()
-        .map(|context| json!({"label": context.label, "value": context.value}))
+        .map(|context| {
+            json!({
+                "key": context.key, "label": context.label, "value": context.value,
+                "impact": context.impact_per_unit,
+            })
+        })
         .collect();
     json!({"total": features.total(), "scored": scored, "context": context})
 }
@@ -187,13 +247,20 @@ fn evaluate_json(game: &Game, weights: &Weights) -> Value {
         .iter()
         .map(|term| (term.term.name().to_owned(), json!(term.ours - term.theirs)))
         .collect();
+    // The scored terms (fitted weights), as positional.evaluate_breakdown(board, WHITE).
+    let scored: Vec<_> = breakdown
+        .terms
+        .iter()
+        .map(|term| json!({"term": term.term.name(), "label": weights.label(term.term), "cp": term.cp}))
+        .collect();
     let quiet = !position.is_check()
         && position.legal_moves().into_iter().all(|mv| {
             !mv.is_capture() || static_exchange(position, mv).is_none_or(|gain| gain <= 0)
         });
     json!({
         "fen": game.fen().to_string(), "phase": game_phase(position),
-        "material": breakdown.material, "terms": terms, "quiet": quiet,
+        "material": breakdown.material, "terms": terms, "quiet": quiet, "scored": scored,
+        "positional": breakdown.positional(), "total": breakdown.total(),
         "structured": !structures::classify(position).is_empty(),
     })
 }
@@ -223,6 +290,13 @@ fn run(
     if request.evaluate {
         return Ok(evaluate_json(&game, weights));
     }
+    if let Some(generate) = &request.candidates {
+        return Ok(candidates_json(game.position(), generate, weights));
+    }
+    if request.features {
+        let summary = features::analyze(game.position(), game.fen().to_string());
+        return serde_json::to_value(summary).map_err(|error| error.to_string());
+    }
     let book = request.book.then(|| BookOptions {
         book: book.get_or_init(Book::bundled),
         draw: pick.as_ref().map(|pick| pick as &dyn Fn(u64) -> u64),
@@ -236,6 +310,9 @@ fn run(
     };
     for (name, value) in &request.set {
         options.set(name, value)?;
+    }
+    if request.switches {
+        return Ok(Value::Object(options.switches()));
     }
     if !(1..=6).contains(&options.depth) {
         return Err("depth must be between 1 and 6".into());

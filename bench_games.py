@@ -42,10 +42,10 @@ import chess.pgn
 
 from openings import opening
 
-from candidates import generate
 from positional import game_phase
 import search
-from search import EVALS, analyze_moves
+from search import EVALS
+import engine
 
 KS = (1, 3, 5)
 PLY_MIN, PLY_MAX, PER_GAME = 16, 80, 2
@@ -149,14 +149,14 @@ def score_position(args):
     out = {**pos, "phase": phase_label(board), "legal": board.legal_moves.count()}
     for name in evals:
         _, _, positional, plans = EVALS[name]
-        cands = generate(board, positional=positional, plans=plans)
+        cands = engine.generate(board, positional=positional, plans=plans)
         if plans:
             pr = next((c for c in cands if c["uci"] == pos["played"]), None)
             out[f"{name}:played_is_plan"] = bool(pr and any(r.startswith("plan (") for r in pr["reasons"]))
             out[f"{name}:n_plan"] = sum(any(r.startswith("plan (") for r in c["reasons"]) for c in cands)
         out[f"{name}:cand"] = next((i for i, c in enumerate(cands) if c["uci"] == pos["played"]), None)
         out[f"{name}:n_cand"] = len(cands)
-        r = analyze_moves(board, depth=depth, eval=name)
+        r = engine.analyze(board, depth=depth, eval=name)
         out[f"{name}:search"] = next((i for i, m in enumerate(r["ranked"]) if m["uci"] == pos["played"]), None)
         out[f"{name}:kind"] = r["classification"]["kind"]
     return out
@@ -231,7 +231,10 @@ def main(argv=None):
     ap.add_argument("--evals", default="material,positional")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
+    ap.add_argument("--rust", action="store_true", help="the Rust engine (engine.py) instead of the Python reference")
     args = ap.parse_args(argv)
+    if args.rust:
+        engine.use_rust()
     if not args.no_cache:
         import gencache
         gencache.enable()

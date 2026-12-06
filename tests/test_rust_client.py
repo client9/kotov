@@ -77,3 +77,48 @@ def test_evaluate_gives_fit_weights_the_same_term_values():
                 "r3r1k1/pb3ppp/1pn5/3p1q2/4n3/PP1BQNP1/1B3P1P/R3R1K1 b - - 2 18"):  # IQP, quiet
         b = chess.Board(fen)
         assert fit_weights.rust_features(b) == fit_weights.features(b), fen
+
+
+def test_features_report_is_the_same_from_rust():
+    # The position summary (features.analyze) from Rust prints the same report.
+    import features
+    for moves in features.EXAMPLES.values():
+        b = features.board_from_moves(moves)
+        assert features.report(rust_client.features(fen=b.fen())) == features.report(features.analyze(b))
+
+
+def test_engine_adapter_gives_the_same_answers_from_rust():
+    # engine.py (the reports' engine): candidates, the evaluation breakdown, en prise and
+    # trapped pieces, search settings: the same from Rust as from the Python reference.
+    import engine
+    boards = [chess.Board("6k1/5p2/4p3/P1B5/2P1P2P/5n2/Rb2r1p1/5K2 w - - 1 35"),
+              chess.Board("r3r1k1/pb3ppp/1pn5/3p1q2/4n3/PP1BQNP1/1B3P1P/R3R1K1 b - - 2 18")]
+    try:
+        for b in boards:
+            answers = []
+            for rust in (False, True):
+                engine.use_rust(rust)
+                answers.append([engine.generate(b), engine.generate(b, plans=True),
+                                [engine.breakdown(b, c) for c in (chess.WHITE, chess.BLACK)],
+                                [engine.hanging(b, c) for c in (chess.WHITE, chess.BLACK)],
+                                [engine.trapped(b, c) for c in (chess.WHITE, chess.BLACK)],
+                                engine.switch("REPLY_WIDTH"), engine.switch("DEFAULT_DEPTH")])
+            py, rs = answers
+            for i in (0, 1):     # gencache keeps move, uci and reasons; Rust sends the full rows
+                py[i], rs[i] = ([{k: c[k] for k in ("move", "uci", "reasons")} for c in x]
+                                for x in (py[i], rs[i]))
+            py[2] = [{k: d[k] for k in ("phase", "material", "positional", "total")}
+                     | {"terms": [{k: t[k] for k in ("term", "label", "cp")} for t in d["terms"]]}
+                     for d in py[2]]
+            assert py == rs, b.fen()
+    finally:
+        engine.use_rust(False)
+
+
+def test_history_after_a_pass_starts_after_it():
+    # A main line with a pass ("0000") isn't a game history: the request starts after it.
+    b = chess.Board("r7/3R4/P1n1P3/2k5/8/1P5P/7P/7K w - - 9 52")
+    for u in ("b3b4", "c5b4", "0000", "a8a6"):
+        b.push(chess.Move.from_uci(u))
+    assert rust_client._history(b) == ("r7/3R4/P1n1P3/8/1k6/7P/7P/7K b - - 1 53", ["a8a6"])
+    assert rust_client.analyze_board(b, depth=1)["fen"] == b.fen()

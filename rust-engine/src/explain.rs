@@ -28,9 +28,12 @@ pub struct Contribution {
 
 #[derive(Debug)]
 pub struct Context {
+    /// The feature's name in the Python reference (explain.py's FEATURES), from the
+    /// explained side's point of view: "mate_threat_on_us", "trapped_them", ...
+    pub key: &'static str,
     pub label: String,
     pub value: i32,
-    impact_per_unit: i32,
+    pub impact_per_unit: i32,
     alarm: bool,
 }
 
@@ -207,21 +210,24 @@ fn features(
             }
             context = line_context(position, us);
             if evaluation == Evaluation::Material {
-                for (term, ours, theirs, impact) in [
+                for (term, keys, ours, theirs, impact) in [
                     (
                         Term::KingShield,
+                        ("shield_us", "shield_them"),
                         "our king pawn shield",
                         "their king pawn shield",
                         80,
                     ),
                     (
                         Term::KingZoneAttacks,
+                        ("zone_attacks_us", "zone_attacks_them"),
                         "attacks on our king zone",
                         "attacks on their king zone",
                         -30,
                     ),
                     (
                         Term::KingOpenFiles,
+                        ("open_files_us", "open_files_them"),
                         "open files near our king",
                         "open files near their king",
                         -60,
@@ -229,12 +235,14 @@ fn features(
                 ] {
                     let value = &breakdown.terms[term as usize];
                     context.push(Context {
+                        key: keys.0,
                         label: ours.into(),
                         value: value.ours as i32,
                         impact_per_unit: impact,
                         alarm: false,
                     });
                     context.push(Context {
+                        key: keys.1,
                         label: theirs.into(),
                         value: value.theirs as i32,
                         impact_per_unit: -impact,
@@ -260,6 +268,12 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
             "Black"
         };
         let sign = if side == us { 1 } else { -1 };
+        // `side` threatens: mate / material are threats on the other side; trapped pieces are its own.
+        let (on, own) = if side == us {
+            ("them", "us")
+        } else {
+            ("us", "them")
+        };
         let mate = for_side(position, side).is_some_and(|attack| {
             attack.legal_moves().into_iter().any(|mv| {
                 let mut after = attack.clone();
@@ -268,6 +282,11 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
             })
         });
         context.push(Context {
+            key: if on == "us" {
+                "mate_threat_on_us"
+            } else {
+                "mate_threat_on_them"
+            },
             label: format!("{name} threatens mate"),
             value: i32::from(mate),
             impact_per_unit: sign * 4000,
@@ -279,6 +298,11 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
             .max()
             .unwrap_or_default();
         context.push(Context {
+            key: if on == "us" {
+                "threat_on_us"
+            } else {
+                "threat_on_them"
+            },
             label: format!("{name} threatens to win material"),
             value: threat,
             impact_per_unit: sign,
@@ -286,6 +310,11 @@ fn line_context(position: &Chess, us: Color) -> Vec<Context> {
         });
         let trapped = trapped(position, side).iter().map(|piece| piece.loss).sum();
         context.push(Context {
+            key: if own == "us" {
+                "trapped_us"
+            } else {
+                "trapped_them"
+            },
             label: format!("{name}'s trapped pieces"),
             value: trapped,
             impact_per_unit: -sign * 2,

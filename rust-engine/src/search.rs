@@ -191,6 +191,38 @@ impl Options {
         Ok(())
     }
 
+    /// Every switch's current value by its Python name (the inverse of [`Options::set`]).
+    pub fn switches(&self) -> serde_json::Map<String, serde_json::Value> {
+        use serde_json::json;
+        let values = [
+            json!(self.depth),
+            json!(self.root_width),
+            json!(self.reply_width),
+            json!(self.extensions),
+            json!(self.evaluation),
+            json!(self.threat),
+            json!(self.stand_pat_escapes),
+            json!(self.leaf_mate),
+            json!(self.leaf_mate_escapes),
+            json!(self.root_all_checks),
+            json!(self.all_checks_full),
+            json!(self.extend_checks),
+            json!(self.extend_threats),
+            json!(self.repetition_draw),
+            json!(self.qsearch_max),
+            json!(self.threat_depth),
+            json!(self.threat_min),
+            json!(self.equal_gap),
+            json!(self.only_move_gap),
+            json!(self.book_max_loss),
+        ];
+        SWITCHES
+            .iter()
+            .map(|name| (*name).to_owned())
+            .zip(values)
+            .collect()
+    }
+
     fn extends(&self, after: &Chess, mate_threat: bool) -> bool {
         (self.extend_checks && after.is_check()) || (self.extend_threats && mate_threat)
     }

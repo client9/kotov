@@ -24,7 +24,8 @@ from multiprocessing import Pool
 
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position
 from candidates import MATE
-from explain import SPECS, explain, scored_total, select
+import engine
+from explain import DRAWS, SPECS, compare, explain, scored_total, select
 from features import gives_mate
 from search import DEFAULT_DEPTH, DEFAULT_EVAL, is_mate_score
 
@@ -50,11 +51,44 @@ def theme_family(themes):
     return "other"
 
 
+_DRAW_KEY = {text: key for key, text in DRAWS.items()}
+
+
+def _flat(features, eval):
+    """A Rust line's features ({"scored": [{term, cp}], "context": [{key, value}]}) as
+    explain.end_features() names them, so compare / select / scored_total apply."""
+    f = {name: 0 for name, *_ in SPECS[eval]}
+    for t in features["scored"]:
+        if t["term"] == "mate":
+            f["mate"] = 1 if t["cp"] > 0 else -1
+        elif t["term"] == "draw":
+            f["draw"] = _DRAW_KEY[t["label"]]
+        elif t["term"] in ("material", "en_prise_end"):
+            f[t["term"]] = t["cp"]
+        else:
+            f[f"term:{t['term']}"] = t["cp"]
+    for c in features["context"]:
+        f[c["key"]] = c["value"]
+    return f
+
+
+def rust_explain(board, depth, eval):
+    """explain()'s dict (analysis, lines with features, achieves) from the Rust engine."""
+    import rust_client
+    a = rust_client.analyze_board(board, depth=depth, eval=eval, explain=True)
+    x = a.pop("explanation")
+    start = _flat(x["start"], eval)
+    lines = [{"move": m["move"], "score": m["score"], "win": m["win"], "pv": m["pv"],
+              "features": _flat(line["features"], eval)} for m, line in zip(a["ranked"], x["lines"])]
+    achieves = compare(lines[0]["features"], start, board.turn, eval) if lines else None
+    return {"analysis": a, "start": start, "lines": lines, "achieves": achieves}
+
+
 def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
-    e = explain(board, depth=depth, eval=eval)
+    e = rust_explain(board, depth, eval) if engine.rust() else explain(board, depth=depth, eval=eval)
     ranked = e["analysis"]["ranked"]
     lines = e["lines"]
 
@@ -177,7 +211,11 @@ def main(argv=None):
     ap.add_argument("--eval", choices=list(SPECS), default=DEFAULT_EVAL)
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
+    ap.add_argument("--rust", action="store_true", help="the Rust engine's explanations (engine.py)")
+    ap.add_argument("--save", help="write the per-puzzle results as JSON")
     args = ap.parse_args(argv)
+    if args.rust:
+        engine.use_rust()
     if not args.no_cache:
         import gencache
         gencache.enable()
@@ -190,7 +228,11 @@ def main(argv=None):
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
-    print(f"({time.time() - t0:.0f}s wall, depth {args.depth}, eval {args.eval})")
+    print(f"({time.time() - t0:.0f}s wall, depth {args.depth}, eval {args.eval}, {engine.name()})")
+    if args.save:
+        import json
+        with open(args.save, "w") as f:
+            json.dump(results, f)
     print(format_summary(summarize(results)))
 
 
