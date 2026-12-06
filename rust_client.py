@@ -89,3 +89,12 @@ def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
 def analyze_board(board, **kw):
     """analyze() for a python-chess board, with its move stack as the game history."""
     return analyze(fen=board.root().fen(), moves=[m.uci() for m in board.move_stack], **kw)
+
+
+def evaluate(fen=None, moves=()):
+    """The position's raw evaluation inputs, no search (for fit_weights.py), from White's
+    side: phase, material, terms {name: White's count minus Black's}, quiet, structured."""
+    req = {"moves": list(moves), "evaluate": True}
+    if fen is not None:
+        req["fen"] = fen
+    return _get().request(req)

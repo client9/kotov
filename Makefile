@@ -70,7 +70,8 @@ broadcast:
 	curl -sL https://database.lichess.org/broadcast/lichess_db_broadcast_2024-01.pgn.zst | zstd -dc > data/broadcast/broadcast_2024-01.pgn
 
 # RUST=1 on play, bench-play, bench-positions, bench-dev, bench-search, bench-heldout and
-# bench-stockfish uses the Rust engine (rust-engine/, via rust_client.py) for our moves.
+# bench-stockfish uses the Rust engine (rust-engine/, via rust_client.py) for our moves;
+# on fit, Rust's term values.
 ENGINE = $(if $(RUST),--rust)
 
 # One game against Stockfish at Elo 1320 (play.py --help for players and options).
@@ -92,7 +93,7 @@ blunder-report:
 	$(PY) blunder_report.py $(RUN)
 
 fit:
-	$(PY) fit_weights.py data/evals/evals_sample.jsonl --jobs 10
+	$(PY) fit_weights.py data/evals/evals_sample.jsonl --jobs 10 $(ENGINE)
 
 bench:
 	$(PY) bench_puzzles.py data/puzzles_sample.csv

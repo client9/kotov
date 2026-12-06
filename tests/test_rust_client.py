@@ -65,3 +65,15 @@ def test_weighted_book_pick_matches_python():
         assert p == r["book"]["chosen"] == r["ranked"][0]["move"] == expected
     with pytest.raises(ValueError, match="book_draw"):
         rust_client.analyze_board(b, book_draw=1.0)
+
+
+def test_evaluate_gives_fit_weights_the_same_term_values():
+    # fit_weights.py --rust reads the terms from Rust: same phase, material, term values
+    # (White's side), quiet and structure flags as positional.py.
+    import fit_weights
+    for fen in (chess.STARTING_FEN,
+                "6k1/5p2/4p3/P1B5/2P1P2P/5n2/Rb2r1p1/5K2 w - - 1 35",    # promotion_next
+                "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",   # not quiet
+                "r3r1k1/pb3ppp/1pn5/3p1q2/4n3/PP1BQNP1/1B3P1P/R3R1K1 b - - 2 18"):  # IQP, quiet
+        b = chess.Board(fen)
+        assert fit_weights.rust_features(b) == fit_weights.features(b), fen

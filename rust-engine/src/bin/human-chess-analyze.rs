@@ -8,12 +8,14 @@ use human_chess::{
     explain::{Explanation, Feature, Features, explain},
     game::Game,
     openings::Openings,
-    positional::Weights,
+    positional::{Weights, game_phase},
     search::{Analysis, DEFAULT_DEPTH, Evaluation, Options, Ply, analyze_with_book},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shakmaty::{CastlingMode, Color, Move, Position, san::SanPlus, uci::UciMove};
+
+use human_chess::{structures, tactics::static_exchange};
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -26,6 +28,8 @@ struct Request {
     threat: bool,
     fallback_all: bool,
     explain: bool,
+    /// No search: the position's raw term values for fit_weights.py (evaluate_json).
+    evaluate: bool,
     /// A number in [0, 1) that picks a book move in proportion to its games (weighted play);
     /// leave out for the most popular accepted move.
     book_draw: Option<f64>,
@@ -44,6 +48,7 @@ impl Default for Request {
             threat: true,
             fallback_all: false,
             explain: true,
+            evaluate: false,
             book_draw: None,
             set: serde_json::Map::new(),
         }
@@ -170,6 +175,29 @@ fn explanation_json(game: &Game, explanation: &Explanation, openings: &Openings)
     })
 }
 
+/// What fit_weights.py needs from a position, from White's side: phase, material, each
+/// term's value (White's count minus Black's; tempo +1 if White is to move), whether it is
+/// quiet (not in check, no capture that wins material by SEE) and whether a pawn structure
+/// is named.
+fn evaluate_json(game: &Game, weights: &Weights) -> Value {
+    let position = game.position();
+    let breakdown = weights.breakdown(position, Color::White);
+    let terms: serde_json::Map<String, Value> = breakdown
+        .terms
+        .iter()
+        .map(|term| (term.term.name().to_owned(), json!(term.ours - term.theirs)))
+        .collect();
+    let quiet = !position.is_check()
+        && position.legal_moves().into_iter().all(|mv| {
+            !mv.is_capture() || static_exchange(position, mv).is_none_or(|gain| gain <= 0)
+        });
+    json!({
+        "fen": game.fen().to_string(), "phase": game_phase(position),
+        "material": breakdown.material, "terms": terms, "quiet": quiet,
+        "structured": !structures::classify(position).is_empty(),
+    })
+}
+
 fn run(
     request: Request,
     weights: &Weights,
@@ -192,6 +220,9 @@ fn run(
     let pick = request
         .book_draw
         .map(|r| move |total: u64| (r * total as f64) as u64);
+    if request.evaluate {
+        return Ok(evaluate_json(&game, weights));
+    }
     let book = request.book.then(|| BookOptions {
         book: book.get_or_init(Book::bundled),
         draw: pick.as_ref().map(|pick| pick as &dyn Fn(u64) -> u64),

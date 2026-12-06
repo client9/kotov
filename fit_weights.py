@@ -37,6 +37,8 @@ Writes fitted_weights.json, which positional.py loads when "use" is true.
 
 Usage:
     python fit_weights.py data/evals/evals_sample.jsonl [--limit 200000] [--jobs 10]
+    --rust: the term values from the Rust engine (its "evaluate" request), so the fit follows
+    Rust's terms; the fitted weights are bundled into Rust at build time (rebuild after).
 """
 
 import argparse
@@ -47,6 +49,7 @@ import chess
 import numpy as np
 
 from features import VALUES, see
+import rust_client
 from positional import MAX_PHASE, TERMS, TEXTBOOK_WEIGHTS, game_phase, term_values
 
 OUT = "fitted_weights.json"
@@ -71,38 +74,50 @@ MAX_CP = 1000   # positions Stockfish rates beyond this are left out (--max-cp)
 MATE_CP = 3000  # --mates: a forced mate counts as this (win% 99.998)
 
 
-def _row(line, max_cp=None, mate_max_phase=None):
+def features(board):
+    """(game phase, material and term values from White's side, quiet, has a named structure)."""
+    mat = sum((VALUES[p.piece_type] if p.color else -VALUES[p.piece_type])
+              for p in board.piece_map().values() if p.piece_type != chess.KING)
+    v, _, _ = term_values(board, chess.WHITE)
+    return game_phase(board), mat, v, _quiet(board), _has_structure(board)
+
+
+def rust_features(board):
+    """features() from the Rust engine (rust-engine/, evaluate request)."""
+    e = rust_client.evaluate(board.fen())
+    return e["phase"], e["material"], e["terms"], e["quiet"], e["structured"]
+
+
+def _row(line, max_cp=None, mate_max_phase=None, rust=False):
     max_cp = MAX_CP if max_cp is None else max_cp
     d = json.loads(line)
     ev = max(d["evals"], key=lambda e: e.get("depth", 0))
     pv = ev["pvs"][0]
     board = chess.Board(d["fen"] + " 0 1")
+    game_ph, mat, v, quiet, structured = (rust_features if rust else features)(board)
     if "cp" in pv:
         if abs(pv["cp"]) > max_cp:
             return None
         cp = pv["cp"]
-    elif mate_max_phase is not None and pv.get("mate") and game_phase(board) <= mate_max_phase:
+    elif mate_max_phase is not None and pv.get("mate") and game_ph <= mate_max_phase:
         cp = MATE_CP if pv["mate"] > 0 else -MATE_CP
     else:
         return None
-    if not _quiet(board):
+    if not quiet:
         return None
-    phase = game_phase(board) / MAX_PHASE
-    mat = sum((VALUES[p.piece_type] if p.color else -VALUES[p.piece_type])
-              for p in board.piece_map().values() if p.piece_type != chess.KING)
-    v, _, _ = term_values(board, chess.WHITE)
+    phase = game_ph / MAX_PHASE
     x = [mat]
     for t in TERMS:
         _, mg, eg = TEXTBOOK_WEIGHTS[t]
         x.append(v[t] * (mg * phase + eg * (1 - phase)))   # textbook cp for this term
-    return x, cp, _has_structure(board), game_phase(board)
+    return x, cp, structured, game_ph
 
 
-def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None):
+def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None, rust=False):
     with open(path) as f:
         lines = [l for _, l in zip(range(limit), f)]
     with Pool(jobs) as pool:
-        rows = [r for r in pool.starmap(_row, ((l, max_cp, mate_max_phase) for l in lines), chunksize=500) if r]
+        rows = [r for r in pool.starmap(_row, ((l, max_cp, mate_max_phase, rust) for l in lines), chunksize=500) if r]
     X = np.array([r[0] for r in rows], dtype=float)
     y = np.array([r[1] for r in rows], dtype=float)
     structured = np.array([r[2] for r in rows], dtype=bool)
@@ -184,14 +199,18 @@ def main(argv=None):
                     help="fit (with --only) on positions with game phase <= N only, e.g. 4 = "
                          "at most a rook each; the scale is still fitted on all positions, and "
                          "rule 5 is checked on both the subset and all positions")
+    ap.add_argument("--rust", action="store_true",
+                    help="term values from the Rust engine (rust_client.py) instead of positional.py")
     args = ap.parse_args(argv)
+    if args.rust:
+        rust_client.check_binary()
     if args.max_phase is not None and not args.only:
         raise SystemExit("--max-phase needs --only (the other terms must keep their all-position fit)")
 
     if args.mates and args.max_phase is None:
         raise SystemExit("--mates needs --max-phase")
     X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
-                                           args.max_phase if args.mates else None)
+                                           args.max_phase if args.mates else None, args.rust)
     test = np.arange(len(y)) % 5 == 0
     Xtr, ytr, Xte, yte = X[~test], y[~test], X[test], y[test]
     ste = structured[test]
