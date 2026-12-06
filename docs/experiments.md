@@ -40,8 +40,12 @@ Record every new experiment here, including negative results.
   win% (~7,900 candidates per set, ~15,000 pairs). Tests in a minute whether named
   features order candidates the way Stockfish does (pairs, "near" pairs within 15 win% of
   the best candidate, and the loss of the model's pick vs the search's, sign test).
-- **Diagnostics:** `bigloss_report.py` (game-position losses >= 20: candidates, our line
-  vs Stockfish at each step, the first wrong opponent reply, the line's end), 
+- **Diagnostics:** `miss_report.py` (since 2026-12-06; replaces `bigloss_report.py` and
+  `puzzle_report.py`): `positions` (game-position losses >= 20) or `puzzles` (puzzle misses),
+  one diagnosis for both: the cause (our move also good / good move searched / cut from the
+  root / not generated), which side of the comparison is wrong, our line and the good
+  move's line vs Stockfish at each step, the first missed opponent reply, each line's end;
+  IDs: puzzle IDs, game positions as set + index (`A-0123`), 
   `blunder_report.py` (a match run's blunders), `bench_explain.py` (faithfulness: every
   main line ends in a position whose named terms add up to the score).
 - Others: `bench_candidates.py`, `bench_structures.py`, `fit_weights.py` (`make fit`,
