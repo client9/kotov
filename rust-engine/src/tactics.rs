@@ -1,0 +1,190 @@
+use std::cmp::Reverse;
+
+use shakmaty::{Chess, Color, Move, Position, Role, Square};
+
+use crate::game::{for_side, ordered_moves};
+
+pub const MATE: i32 = 100_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reply {
+    pub mv: Option<Move>,
+    pub loss: i32,
+    pub mates: bool,
+}
+
+impl Reply {
+    pub fn level(self) -> i32 {
+        if self.mates { MATE } else { self.loss }
+    }
+}
+
+/// Best immediate reply. Mate takes precedence over winning material.
+pub fn best_reply(position: &Chess) -> Reply {
+    let mut best = Reply::default();
+    for mv in ordered_moves(position) {
+        let mut next = position.clone();
+        next.play_unchecked(mv);
+        if next.is_checkmate() {
+            return Reply {
+                mv: Some(mv),
+                loss: 0,
+                mates: true,
+            };
+        }
+        if matches!(mv.promotion(), Some(Role::Queen)) || (mv.is_capture() && !mv.is_promotion()) {
+            let loss = exchange_after(&mut next, mv);
+            if loss > best.loss {
+                best = Reply {
+                    mv: Some(mv),
+                    loss,
+                    mates: false,
+                };
+            }
+        }
+    }
+    best
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AttackedPiece {
+    pub square: Square,
+    pub role: Role,
+    pub loss: i32,
+    pub mates: bool,
+}
+
+pub(crate) fn en_prise(position: &Chess, victim: Color) -> Vec<AttackedPiece> {
+    let Some(enemy) = for_side(position, !victim) else {
+        return Vec::new();
+    };
+    let mut losses = [None; 64];
+    for mv in enemy.capture_moves() {
+        if mv.is_en_passant() {
+            continue;
+        }
+        let square = mv.to();
+        let role = mv.capture().expect("captured piece");
+        let mut next = enemy.clone();
+        next.play_unchecked(mv);
+        let mates = next.is_checkmate();
+        let gain = if mv.promotion().is_none_or(|role| role == Role::Queen) {
+            Some(exchange_after(&mut next, mv))
+        } else {
+            None
+        };
+        let (best, old_mates, _) = losses[square.to_usize()].unwrap_or((None, false, role));
+        losses[square.to_usize()] = Some((best.max(gain), old_mates || mates, role));
+    }
+    let mut pieces: Vec<_> = Square::ALL
+        .into_iter()
+        .rev()
+        .filter_map(|square| {
+            let (loss, mates, role) = losses[square.to_usize()]?;
+            let loss = loss.unwrap_or(0);
+            (mates || loss > 0).then_some(AttackedPiece {
+                square,
+                role,
+                loss,
+                mates,
+            })
+        })
+        .collect();
+    pieces.sort_by_key(|piece| (!piece.mates, Reverse(piece.loss)));
+    pieces
+}
+
+pub(crate) fn trapped(position: &Chess, victim: Color) -> Vec<AttackedPiece> {
+    let Some(defence) = for_side(position, victim) else {
+        return Vec::new();
+    };
+    let moves = defence.legal_moves();
+    en_prise(position, victim)
+        .into_iter()
+        .filter(|piece| {
+            piece.role != Role::Pawn
+                && (piece.loss >= 100 || piece.mates)
+                && !moves.iter().any(|&mv| {
+                    mv.from() == Some(piece.square) && static_exchange_legal(&defence, mv) >= 0
+                })
+        })
+        .collect()
+}
+
+pub const fn material_value(role: Role) -> i32 {
+    match role {
+        Role::Pawn => 100,
+        Role::Knight => 320,
+        Role::Bishop => 330,
+        Role::Rook => 500,
+        Role::Queen => 900,
+        Role::King => 20_000,
+    }
+}
+
+/// Net material from the exchange after the forced first move, or `None` for an illegal move.
+/// Either side can decline a subsequent recapture.
+pub fn static_exchange(position: &Chess, mv: Move) -> Option<i32> {
+    let mut next = position.clone().play(mv).ok()?;
+    Some(exchange_after(&mut next, mv))
+}
+
+/// The caller must obtain `mv` from the legal moves of `position`.
+pub(crate) fn static_exchange_legal(position: &Chess, mv: Move) -> i32 {
+    debug_assert!(position.is_legal(mv));
+    let mut next = position.clone();
+    next.play_unchecked(mv);
+    exchange_after(&mut next, mv)
+}
+
+/// `position` is the board immediately after `mv`. Recaptures consume this scratch position.
+pub(crate) fn exchange_after(position: &mut Chess, mv: Move) -> i32 {
+    if mv.is_castle() {
+        return 0;
+    }
+    move_gain(mv) - recapture_gain(position, mv.to())
+}
+
+pub(crate) fn move_gain(mv: Move) -> i32 {
+    let captured = mv.capture().map_or(0, material_value);
+    let promotion = mv
+        .promotion()
+        .map_or(0, |role| material_value(role) - material_value(Role::Pawn));
+    captured + promotion
+}
+
+pub(crate) fn recapture_gain(position: &mut Chess, target: Square) -> i32 {
+    let Some(mv) = least_valuable_recapture(position, target) else {
+        return 0;
+    };
+
+    position.play_unchecked(mv);
+    (move_gain(mv) - recapture_gain(position, target)).max(0)
+}
+
+fn least_valuable_recapture(position: &Chess, target: Square) -> Option<Move> {
+    let board = position.board();
+    let captured = board.role_at(target)?;
+    let attackers = board.attacks_to(target, position.turn(), board.occupied());
+
+    // Role::ALL is in ascending value order. Equal pieces use the reference's
+    // higher-square-first tie break, which can expose a different x-ray.
+    for role in Role::ALL {
+        let promotion = (role == Role::Pawn && target.rank() == (!position.turn()).backrank())
+            .then_some(Role::Queen);
+        for from in (attackers & board.by_role(role)).into_iter().rev() {
+            let mv = Move::Normal {
+                role,
+                from,
+                capture: Some(captured),
+                to: target,
+                promotion,
+            };
+            if position.is_legal(mv) {
+                return Some(mv);
+            }
+        }
+    }
+
+    None
+}

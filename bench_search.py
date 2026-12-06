@@ -20,6 +20,7 @@ from multiprocessing import Pool
 import chess
 
 import gencache
+import rust_client
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position, rating_band
 from candidates import MATE
 from features import gives_mate
@@ -34,12 +35,15 @@ def _rank(rows, first, mates_in_one):
     return next((i for i, r in enumerate(rows) if r["uci"] == first.uci()), None)
 
 
-def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
+def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, rust=False):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
     t0 = time.time()
-    r = analyze_moves(board, depth=depth, eval=eval)
+    if rust:      # the Rust engine (rust_client.py), with the setup move as history
+        r = rust_client.analyze_board(board, depth=depth, eval=eval)
+    else:
+        r = analyze_moves(board, depth=depth, eval=eval)
     elapsed = time.time() - t0
     # Candidate order = root order before search (depth-independent).
     cand_rows = sorted(r["ranked"], key=lambda x: x["cand_index"])
@@ -131,8 +135,8 @@ def format_miss(r):
 
 
 def _score(args):
-    row, depth, eval = args
-    return score_puzzle(row, depth, eval)
+    row, depth, eval, rust = args
+    return score_puzzle(row, depth, eval, rust)
 
 
 def sign_test(won, lost):
@@ -182,16 +186,22 @@ def main(argv=None):
     ap.add_argument("--compare", help="results JSON from an earlier --save: list puzzles solved/lost at top-1")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                     help="switch a search.py constant, for A/B runs (as bench_positions.py)")
+    ap.add_argument("--rust", action="store_true",
+                    help="search with the Rust engine (rust-engine/, via rust_client.py)")
     ap.add_argument("--no-cache", action="store_true",
                     help="don't cache generate() results on disk (gencache.py)")
     args = ap.parse_args(argv)
-    if not args.no_cache:
+    if args.rust:
+        if args.set:
+            ap.error("--set is not supported with --rust (the Rust engine's constants are compiled in)")
+        rust_client.check_binary()
+    elif not args.no_cache:
         gencache.enable()
 
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.offset + args.limit))[args.offset:]
-    work = [(row, args.depth, args.eval) for row in rows]
+    work = [(row, args.depth, args.eval, args.rust) for row in rows]
     consts = [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)]
     _set_consts(consts)
     if args.jobs > 1:
@@ -199,7 +209,8 @@ def main(argv=None):
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
-    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}  ({time.time() - t0:.0f}s wall)\n")
+    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}{'  (Rust)' if args.rust else ''}  "
+          f"({time.time() - t0:.0f}s wall)\n")
     print(format_summary(summarize(results)))
     if args.save:
         with open(args.save, "w") as f:

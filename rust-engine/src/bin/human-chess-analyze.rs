@@ -1,0 +1,227 @@
+use std::{
+    io::{self, BufRead, Write},
+    sync::OnceLock,
+};
+
+use human_chess::{
+    book::{Book, BookOptions},
+    explain::{Explanation, Feature, Features, explain},
+    game::Game,
+    openings::Openings,
+    positional::Weights,
+    search::{Analysis, DEFAULT_DEPTH, Evaluation, Options, Ply, analyze_with_book},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use shakmaty::{CastlingMode, Color, Move, Position, san::SanPlus, uci::UciMove};
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Request {
+    fen: Option<String>,
+    moves: Vec<String>,
+    depth: u8,
+    eval: Evaluation,
+    book: bool,
+    threat: bool,
+    fallback_all: bool,
+    explain: bool,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            fen: None,
+            moves: Vec::new(),
+            depth: DEFAULT_DEPTH,
+            eval: Evaluation::default(),
+            book: true,
+            threat: true,
+            fallback_all: false,
+            explain: true,
+        }
+    }
+}
+
+fn uci(mv: Move) -> String {
+    UciMove::from_move(mv, CastlingMode::Standard).to_string()
+}
+
+fn analysis_json(
+    game: &Game,
+    analysis: &Analysis,
+    weights: &Weights,
+    explanation: Option<&Explanation>,
+) -> Result<Value, &'static str> {
+    let position = game.position();
+    let san = |mv| SanPlus::from_move(position.clone(), mv).to_string();
+    let ranked = analysis
+        .ranked
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let pv: Vec<_> = row
+                .pv
+                .iter()
+                .map(|ply| match *ply {
+                    Ply::Move(mv) => uci(mv),
+                    Ply::Pass => "0000".to_owned(),
+                })
+                .collect();
+            let san = if let Some(explanation) = explanation {
+                json!(explanation.lines[index].pv)
+            } else {
+                json!(row.pv_san(position).ok_or("invalid principal variation")?)
+            };
+            Ok(json!({
+                "move": row.san, "uci": uci(row.mv), "reasons": row.reasons.iter()
+                    .map(|reason| reason.text(weights)).collect::<Vec<_>>(),
+                "cand_index": row.candidate_index, "score": row.score, "win": row.win,
+                "pv": san, "pv_uci": pv, "vs_threat": row.vs_threat,
+            }))
+        })
+        .collect::<Result<Vec<_>, &str>>()?;
+    let book = analysis.book.as_ref().map(|book| {
+        json!({
+            "games": book.position.games,
+            "moves": book.position.moves.iter().map(|mv| json!({
+                "uci": mv.uci, "san": mv.san, "games": mv.games, "share": mv.share, "score": mv.score,
+            })).collect::<Vec<_>>(),
+            "chosen": book.chosen.map(san),
+            "rejected": book.rejected.iter().map(|&(mv, loss)| json!({"move": san(mv), "loss": loss}))
+                .collect::<Vec<_>>(),
+        })
+    });
+    let threat = analysis.threat.as_ref().map(|threat| -> Result<_, &str> {
+        let line = threat.pv_san(position).ok_or("invalid threat principal variation")?;
+        Ok(json!({
+            "move": threat.san, "uci": uci(threat.mv), "line": line,
+            "win": threat.win, "size": threat.size, "real": threat.real,
+            "reasons": threat.reasons.iter().map(|reason| reason.text(weights)).collect::<Vec<_>>(),
+            "stopped_by": threat.stopped_by.iter().copied().map(san).collect::<Vec<_>>(),
+            "allowed_by": threat.allowed_by.iter().copied().map(san).collect::<Vec<_>>(),
+        }))
+    }).transpose()?;
+    Ok(json!({
+        "fen": game.fen().to_string(), "to_move": position.turn() == Color::White,
+        "depth": analysis.depth, "eval": analysis.evaluation, "nodes": analysis.nodes,
+        "ranked": ranked, "stable": analysis.stable, "verdict": analysis.verdict,
+        "depths": analysis.best_by_depth.iter().map(|&(depth, _)| depth).collect::<Vec<_>>(),
+        "best_by_depth": analysis.best_by_depth.iter().map(|&(_, mv)| mv.map(san)).collect::<Vec<_>>(),
+        "classification": {
+            "kind": analysis.classification.kind,
+            "gap": analysis.classification.gap,
+            "second_label": analysis.classification.second_label,
+        },
+        "book": book, "threat": threat,
+    }))
+}
+
+fn features_json(features: &Features) -> Value {
+    let scored: Vec<_> = features
+        .scored
+        .iter()
+        .map(|term| {
+            let name = match term.feature {
+                Feature::Mate => "mate",
+                Feature::Draw => "draw",
+                Feature::Material => "material",
+                Feature::SurrenderedPiece => "en_prise_end",
+                Feature::Positional(feature) => feature.name(),
+            };
+            json!({"term": name, "label": term.label, "cp": term.cp})
+        })
+        .collect();
+    let context: Vec<_> = features
+        .context
+        .iter()
+        .map(|context| json!({"label": context.label, "value": context.value}))
+        .collect();
+    json!({"total": features.total(), "scored": scored, "context": context})
+}
+
+fn explanation_json(game: &Game, explanation: &Explanation, openings: &Openings) -> Value {
+    let opening = openings.lookup(game).map(|found| {
+        json!({
+            "eco": found.opening.eco, "name": found.opening.name, "line": found.opening.line,
+            "named": found.plies_out == 0, "plies_out": found.plies_out,
+        })
+    });
+    let lines: Vec<_> = explanation.lines.iter().map(|line| {
+        json!({"move": line.san, "pv": line.pv, "features": features_json(&line.features)})
+    }).collect();
+    let versus: Vec<_> = (1..explanation.lines.len()).filter_map(|index| {
+        explanation.describe_versus(index).map(|reason| json!({
+            "move": explanation.lines[index].san, "reason": reason,
+            "score_gap": explanation.lines[0].features.total() - explanation.lines[index].features.total(),
+        }))
+    }).collect();
+    json!({
+        "opening": opening, "structure": explanation.structure, "plans": explanation.plans,
+        "start": features_json(&explanation.start), "lines": lines,
+        "achieves": explanation.describe_achievement(), "versus": versus,
+    })
+}
+
+fn run(
+    request: Request,
+    weights: &Weights,
+    book: &OnceLock<Book>,
+    openings: &OnceLock<Openings>,
+) -> Result<Value, String> {
+    if !(1..=6).contains(&request.depth) {
+        return Err("depth must be between 1 and 6".into());
+    }
+    let mut game = match request.fen {
+        Some(fen) => Game::from_fen(&fen).map_err(|error| error.to_string())?,
+        None => Game::default(),
+    };
+    for mv in &request.moves {
+        game.play_uci(mv)
+            .map_err(|error| format!("{mv}: {error}"))?;
+    }
+    let book = request.book.then(|| BookOptions {
+        book: book.get_or_init(Book::bundled),
+        draw: None,
+    });
+    let options = Options {
+        depth: request.depth,
+        evaluation: request.eval,
+        threat: request.threat,
+        fallback_all: request.fallback_all,
+        ..Options::default()
+    };
+    let analysis = analyze_with_book(&game, weights, options, book, &|| false, &mut |_, _| {})
+        .expect("uninterruptible search");
+    let explanation = request
+        .explain
+        .then(|| explain(&game, &analysis, weights).ok_or("invalid principal variation"))
+        .transpose()?;
+    let mut response = analysis_json(&game, &analysis, weights, explanation.as_ref())?;
+    if let Some(explanation) = explanation {
+        response["explanation"] =
+            explanation_json(&game, &explanation, openings.get_or_init(Openings::bundled));
+    }
+    Ok(response)
+}
+
+fn main() -> io::Result<()> {
+    let weights = Weights::fitted();
+    let book = OnceLock::new();
+    let openings = OnceLock::new();
+    let mut out = io::stdout().lock();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let result = serde_json::from_str::<Request>(&line)
+            .map_err(|error| error.to_string())
+            .and_then(|request| run(request, &weights, &book, &openings));
+        let response = result.unwrap_or_else(|error| json!({ "error": error }));
+        serde_json::to_writer(&mut out, &response)?;
+        writeln!(out)?;
+        out.flush()?;
+    }
+    Ok(())
+}

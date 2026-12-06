@@ -311,3 +311,17 @@ def test_four_extensions_see_the_rook_check(monkeypatch):
     assert search.analyze_moves(b)["ranked"][0]["move"] == "Rh1+"
     monkeypatch.setattr(search, "EXTENSIONS", 2)
     assert search.analyze_moves(b)["ranked"][0]["move"] == "cxd4"
+
+
+def test_qsearch_scores_stalemate_and_bare_kings_as_draws():
+    # Found by the Rust port. After ...Bxc4+ Ka1 White has only Ka1 (no squares) and g4:
+    # ...hxg4 stalemates, not a pawn won.
+    b = chess.Board("7k/7p/8/7p/1pb3P1/p7/3n4/K7 b - - 1 58")
+    score, line = Searcher().qsearch(b, -10 * MATE, 10 * MATE, 0)
+    assert [m.uci() for m in line][:1] != ["h5g4"]
+    b.push_san("hxg4")
+    assert b.is_stalemate()
+    assert Searcher().qsearch(b, -10 * MATE, 10 * MATE, 0) == (0, [])
+    # ...Nf5 Nxf5 leaves K+N vs K: a draw, not a knight up.
+    b = chess.Board("6k1/8/8/5N2/8/7K/8/8 b - - 0 99")
+    assert Searcher().qsearch(b, -10 * MATE, 10 * MATE, 0) == (0, [])

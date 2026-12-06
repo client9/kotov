@@ -1,0 +1,35 @@
+import os
+
+import chess
+import pytest
+
+import rust_client
+from search import analyze_moves
+
+pytestmark = pytest.mark.skipif(not os.path.exists(rust_client.BIN), reason="Rust engine not built")
+
+
+def test_rust_matches_python_on_a_puzzle():
+    # Lichess 00Upm (Rh1+ needs 4 extensions): same ranking, scores and nodes.
+    b = chess.Board("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30")
+    r = rust_client.analyze(fen=b.fen())
+    p = analyze_moves(b)
+    assert [(m["uci"], m["score"]) for m in r["ranked"]] == [(m["uci"], m["score"]) for m in p["ranked"]]
+    assert r["ranked"][0]["move"] == "Rh1+" and r["nodes"] == p["nodes"]
+
+
+def test_analyze_board_sends_the_move_stack():
+    # Repetition draws need the game's moves, not only the final FEN: analyze_board sends
+    # the root FEN plus the move stack.
+    b = chess.Board()
+    for san in "Nf3 Nf6 Ng1 Ng8".split():
+        b.push_san(san)
+    with_history = rust_client.analyze_board(b, depth=2, book=False, threat=False)
+    assert with_history["fen"].split()[:4] == b.fen().split()[:4]
+    assert rust_client.analyze(fen=b.root().fen(), moves=["g1f3", "g8f6", "f3g1", "f6g8"],
+                               depth=2, book=False, threat=False) == with_history
+
+
+def test_errors_are_raised():
+    with pytest.raises(ValueError):
+        rust_client.analyze(moves=["e2e5"])

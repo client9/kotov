@@ -234,3 +234,10 @@ def test_promotion_next():
     # No pawn on the 7th, or the queening square is guarded now.
     assert positional.promotion_next(chess.Board("8/8/P6k/8/8/8/8/K7 b - - 0 1"), chess.WHITE) == 0
     assert positional.promotion_next(chess.Board("r7/P7/7k/8/8/8/8/K7 b - - 0 1"), chess.WHITE) == 0
+
+
+def test_promotion_next_ignores_capturing_the_checked_king():
+    # Found by the Rust port: after ...g2+ (Kf1) the probe flipped the turn and counted
+    # gxf1=Q, taking the king, as a safe promotion. g1=Q itself is lost to Bxg1.
+    b = chess.Board("6k1/5p2/4p3/P1B5/2P1P2P/5n2/Rb2r1p1/5K2 w - - 1 35")
+    assert positional.promotion_next(b, chess.BLACK) == 0

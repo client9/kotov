@@ -311,6 +311,8 @@ def _safe_promotion(b, color, seventh):
         if mv.promotion != chess.QUEEN or not b.is_legal(mv):
             continue
         captured = b.piece_type_at(mv.to_square)
+        if captured == chess.KING:
+            continue    # the probe (turn flipped) while the pawn gives check: not a promotion
         gain = VALUES[chess.QUEEN] - VALUES[chess.PAWN] + (VALUES[captured] if captured else 0)
         b.push(mv)
         gain -= _see_square(b, mv.to_square)

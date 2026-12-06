@@ -1,0 +1,520 @@
+use std::{
+    collections::VecDeque,
+    io::{self, BufRead, Write},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use human_chess::{
+    book::{Book, BookOptions},
+    candidates::Reason,
+    explain::explain_top_move,
+    game::Game,
+    positional::Weights,
+    search::{
+        Analysis, DEFAULT_DEPTH, Options, Ply, RankedMove, analyze_with_root_moves, is_mate_score,
+    },
+    tactics::MATE,
+};
+use shakmaty::{CastlingMode, Color, Move, Position, uci::UciMove};
+
+enum Event {
+    Command(String),
+    Eof,
+    Depth {
+        job: u64,
+        best: Move,
+        info: String,
+    },
+    Finished {
+        job: u64,
+        best: Option<Move>,
+        book_info: Option<String>,
+        explanation: Option<String>,
+        elapsed: Duration,
+    },
+}
+
+struct Job {
+    id: u64,
+    stop: Arc<AtomicBool>,
+    best: Option<Move>,
+    deadline: Option<Instant>,
+    infinite: bool,
+    full_depth: bool,
+}
+
+#[derive(Default)]
+struct Go {
+    depth: Option<u8>,
+    movetime: Option<u64>,
+    wtime: Option<u64>,
+    btime: Option<u64>,
+    winc: u64,
+    binc: u64,
+    infinite: bool,
+    searchmoves: Option<Vec<UciMove>>,
+}
+
+impl Go {
+    fn parse(words: std::slice::Iter<'_, &str>) -> Self {
+        let mut go = Self::default();
+        let mut words = words.peekable();
+        while let Some(word) = words.next() {
+            match *word {
+                "depth" => go.depth = words.next().and_then(|s| s.parse().ok()),
+                "movetime" => go.movetime = words.next().and_then(|s| s.parse().ok()),
+                "wtime" => go.wtime = words.next().and_then(|s| s.parse().ok()),
+                "btime" => go.btime = words.next().and_then(|s| s.parse().ok()),
+                "winc" => {
+                    go.winc = words
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_default()
+                }
+                "binc" => {
+                    go.binc = words
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_default()
+                }
+                "infinite" => go.infinite = true,
+                "searchmoves" => {
+                    let moves = go.searchmoves.get_or_insert_with(Vec::new);
+                    while let Some(mv) = words.peek().and_then(|word| word.parse::<UciMove>().ok())
+                    {
+                        moves.push(mv);
+                        words.next();
+                    }
+                }
+                _ => {}
+            }
+        }
+        go
+    }
+}
+
+struct Engine {
+    game: Game,
+    weights: Arc<Weights>,
+    book: Arc<OnceLock<Book>>,
+    use_book: bool,
+    weighted: bool,
+    explain: bool,
+    depth: u8,
+    full_depth_times: VecDeque<Duration>,
+    next_id: u64,
+    active: Option<Job>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self {
+            game: Game::default(),
+            weights: Arc::new(Weights::fitted()),
+            book: Arc::new(OnceLock::new()),
+            use_book: true,
+            weighted: false,
+            explain: true,
+            depth: DEFAULT_DEPTH,
+            full_depth_times: VecDeque::new(),
+            next_id: 0,
+            active: None,
+        }
+    }
+}
+
+impl Engine {
+    fn run(
+        &mut self,
+        events: Receiver<Event>,
+        sender: &Sender<Event>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        loop {
+            let event = if let Some(deadline) = self.active.as_ref().and_then(|job| job.deadline) {
+                match events.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.stop(out)?;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match events.recv() {
+                    Ok(event) => event,
+                    Err(_) => break,
+                }
+            };
+            match event {
+                Event::Command(line) => {
+                    if !self.command(&line, sender, out)? {
+                        break;
+                    }
+                }
+                Event::Eof => {
+                    self.stop(out)?;
+                    break;
+                }
+                Event::Depth { job, best, info } => {
+                    if let Some(active) = &mut self.active
+                        && active.id == job
+                    {
+                        active.best = Some(best);
+                        send(out, &info)?;
+                    }
+                }
+                Event::Finished {
+                    job,
+                    best,
+                    book_info,
+                    explanation,
+                    elapsed,
+                } => {
+                    if let Some(active) = &mut self.active
+                        && active.id == job
+                    {
+                        active.best = best.or(active.best);
+                        if active.full_depth && best.is_some() {
+                            if self.full_depth_times.len() == 10 {
+                                self.full_depth_times.pop_front();
+                            }
+                            self.full_depth_times.push_back(elapsed);
+                        }
+                        if let Some(info) = book_info {
+                            send(out, &info)?;
+                        }
+                        if let Some(explanation) = explanation {
+                            send(out, &format!("info string {explanation}"))?;
+                        }
+                        if !active.infinite {
+                            self.stop(out)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn command(
+        &mut self,
+        line: &str,
+        sender: &Sender<Event>,
+        out: &mut impl Write,
+    ) -> io::Result<bool> {
+        let words: Vec<_> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["uci"] => {
+                for message in [
+                    "id name human-chess Rust",
+                    "id author human-chess",
+                    "option name Depth type spin default 4 min 1 max 6",
+                    "option name Book type check default true",
+                    "option name BookChoice type combo default popular var popular var weighted",
+                    "option name Explain type check default true",
+                    "uciok",
+                ] {
+                    send(out, message)?;
+                }
+            }
+            ["isready"] => send(out, "readyok")?,
+            ["ucinewgame"] => {
+                self.stop(out)?;
+                self.game = Game::default();
+            }
+            ["setoption", "name", name, "value", value] => self.option(name, value),
+            ["position", args @ ..] => {
+                self.stop(out)?;
+                if let Some(game) = parse_position(args) {
+                    self.game = game;
+                }
+            }
+            ["go", args @ ..] => {
+                self.stop(out)?;
+                self.go(Go::parse(args.iter()), sender);
+            }
+            ["stop"] => self.stop(out)?,
+            ["quit"] => {
+                self.stop(out)?;
+                return Ok(false);
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn option(&mut self, name: &str, value: &str) {
+        let value = value.to_ascii_lowercase();
+        match name.to_ascii_lowercase().as_str() {
+            "depth" => {
+                if let Ok(depth) = value.parse::<i32>() {
+                    self.depth = depth.clamp(1, 6) as u8;
+                }
+            }
+            "book" => {
+                if let Ok(enabled) = value.parse() {
+                    self.use_book = enabled;
+                }
+            }
+            "bookchoice" if value == "popular" || value == "weighted" => {
+                self.weighted = value == "weighted"
+            }
+            "explain" => {
+                if let Ok(enabled) = value.parse() {
+                    self.explain = enabled;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn plan(&self, go: &Go) -> (u8, Option<Duration>) {
+        let depth = go
+            .depth
+            .map_or(self.depth, |depth| depth.clamp(1, self.depth));
+        if go.infinite {
+            return (depth, None);
+        }
+        let (left, inc) = if self.game.position().turn() == Color::White {
+            (go.wtime, go.winc)
+        } else {
+            (go.btime, go.binc)
+        };
+        let (budget, hard) = if let Some(ms) = go.movetime {
+            (ms, ms)
+        } else if let Some(left) = left {
+            let increment = inc / 5 * 4 + (inc % 5) * 4 / 5;
+            (
+                left.saturating_div(20).saturating_add(increment),
+                left.saturating_div(10).saturating_add(increment),
+            )
+        } else {
+            return (depth, None);
+        };
+        let avg = if self.full_depth_times.is_empty() {
+            Duration::from_secs(6)
+        } else {
+            self.full_depth_times.iter().sum::<Duration>() / self.full_depth_times.len() as u32
+        };
+        let depth = if go.depth.is_none() && avg > Duration::from_millis(budget) && depth > 2 {
+            depth - 2
+        } else {
+            depth
+        };
+        (depth, Some(Duration::from_millis(hard)))
+    }
+
+    fn go(&mut self, go: Go, sender: &Sender<Event>) {
+        let (depth, timeout) = self.plan(&go);
+        let started = Instant::now();
+        let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
+        let id = self.next_id;
+        self.next_id += 1;
+        let stop = Arc::new(AtomicBool::new(false));
+        let position = self.game.position();
+        let root_moves = go.searchmoves.map(|moves| {
+            moves
+                .into_iter()
+                .filter_map(|mv| mv.to_move(position).ok())
+                .collect::<Vec<_>>()
+        });
+        let fallback = match &root_moves {
+            Some(moves) => moves.first().copied(),
+            None => position.legal_moves().first().copied(),
+        };
+        self.active = Some(Job {
+            id,
+            stop: Arc::clone(&stop),
+            best: fallback,
+            deadline,
+            infinite: go.infinite,
+            full_depth: depth == self.depth,
+        });
+        let game = self.game.clone();
+        let weights = Arc::clone(&self.weights);
+        let book = Arc::clone(&self.book);
+        let use_book = self.use_book;
+        let weighted = self.weighted;
+        let explain_move = self.explain;
+        let sender = sender.clone();
+        thread::spawn(move || {
+            let cancelled =
+                || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
+            let random = |total| rand::random_range(0..total);
+            let book = use_book.then(|| BookOptions {
+                book: book.get_or_init(Book::bundled),
+                draw: weighted.then_some(&random),
+            });
+            let options = Options {
+                depth,
+                fallback_all: true,
+                ..Options::default()
+            };
+            let result = analyze_with_root_moves(
+                &game,
+                &weights,
+                options,
+                book,
+                root_moves.as_deref(),
+                &cancelled,
+                &mut |d, rows| {
+                    if let Some(best) = rows.first() {
+                        let _ = sender.send(Event::Depth {
+                            job: id,
+                            best: best.mv,
+                            info: info(d, best, started, weights.scale),
+                        });
+                    }
+                },
+            );
+            let Ok(analysis) = result else {
+                return;
+            };
+            if cancelled() {
+                return;
+            }
+            let best = analysis.ranked.first();
+            let book_info = best
+                .filter(|_| {
+                    analysis
+                        .book
+                        .as_ref()
+                        .is_some_and(|book| book.chosen.is_some())
+                })
+                .map(|best| info(depth, best, started, weights.scale));
+            let explanation =
+                (explain_move && best.is_some()).then(|| comment(&game, &analysis, &weights));
+            let _ = sender.send(Event::Finished {
+                job: id,
+                best: best.map(|row| row.mv),
+                book_info,
+                explanation,
+                elapsed: started.elapsed(),
+            });
+        });
+    }
+
+    fn stop(&mut self, out: &mut impl Write) -> io::Result<()> {
+        if let Some(job) = self.active.take() {
+            job.stop.store(true, Ordering::Relaxed);
+            let best = job.best.map_or_else(|| "0000".to_owned(), uci);
+            send(out, &format!("bestmove {best}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn parse_position(words: &[&str]) -> Option<Game> {
+    let move_index = words
+        .iter()
+        .position(|&word| word == "moves")
+        .unwrap_or(words.len());
+    let mut game = match &words[..move_index] {
+        ["startpos"] => Game::default(),
+        ["fen", fen @ ..] if !fen.is_empty() => Game::from_fen(&fen.join(" ")).ok()?,
+        _ => return None,
+    };
+    if move_index < words.len() {
+        for mv in &words[move_index + 1..] {
+            game.play_uci(mv).ok()?;
+        }
+    }
+    Some(game)
+}
+
+fn uci(mv: Move) -> String {
+    UciMove::from_move(mv, CastlingMode::Standard).to_string()
+}
+
+fn info(depth: u8, row: &RankedMove, started: Instant, scale: f64) -> String {
+    let score = if is_mate_score(row.score) {
+        let sign = row.score.signum();
+        let distance = (MATE - row.score.abs() + 1) / 2;
+        format!("mate {}", sign * distance)
+    } else {
+        format!(
+            "cp {}",
+            (f64::from(row.score) * scale).round_ties_even() as i32
+        )
+    };
+    let pv: Vec<_> = row
+        .pv
+        .iter()
+        .map_while(|ply| match *ply {
+            Ply::Move(mv) => Some(uci(mv)),
+            Ply::Pass => None,
+        })
+        .collect();
+    format!(
+        "info depth {depth} score {score} time {} pv {}",
+        started.elapsed().as_millis(),
+        pv.join(" ")
+    )
+}
+
+fn comment(game: &Game, analysis: &Analysis, weights: &Weights) -> String {
+    let best = &analysis.ranked[0];
+    if let Some(book) = &analysis.book
+        && let Some(chosen) = book.chosen
+        && let Some(selected) = book
+            .position
+            .moves
+            .iter()
+            .find(|candidate| candidate.mv == chosen)
+    {
+        return format!(
+            "{:.0}% book: {:.0}% of {} master games",
+            best.win,
+            selected.share * 100.0,
+            book.position.games
+        );
+    }
+    let reasons: Vec<_> = best
+        .reasons
+        .iter()
+        .filter(|reason| !matches!(reason, Reason::Book { .. }))
+        .map(|reason| reason.text(weights))
+        .collect();
+    let mut text = format!("{:.0}% {}", best.win, analysis.classification.kind);
+    if !reasons.is_empty() {
+        text.push_str(&format!(": {}", reasons.join(", ")));
+    }
+    if let Some(explanation) = explain_top_move(game, analysis, weights) {
+        if explanation.pv.len() > 1 {
+            text.push_str(&format!(". Expects {}", explanation.pv[1..].join(" ")));
+        }
+        if let Some(versus) = explanation.versus_next {
+            text.push_str(&format!(". Against {}: {versus}", analysis.ranked[1].san));
+        }
+    }
+    text
+}
+
+fn send(out: &mut impl Write, line: &str) -> io::Result<()> {
+    writeln!(out, "{line}")?;
+    out.flush()
+}
+
+fn main() -> io::Result<()> {
+    let (sender, events) = mpsc::channel();
+    let input = sender.clone();
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if input.send(Event::Command(line)).is_err() {
+                return;
+            }
+        }
+        let _ = input.send(Event::Eof);
+    });
+    Engine::default().run(events, &sender, &mut io::stdout().lock())
+}

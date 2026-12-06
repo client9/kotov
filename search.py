@@ -283,6 +283,13 @@ class Searcher:
             moves = list(board.legal_moves)
             if not moves:
                 return -(MATE - ply), []
+        elif not any(board.generate_legal_moves()):
+            # Stalemate is a draw here too: a capture that leaves the other side no move
+            # (...hxg4 against a lone king with no squares) was scored as a pawn won.
+            return 0, []
+        if board.is_insufficient_material():
+            return 0, []      # e.g. a knight trade into K+N vs K, scored as a knight up
+        if in_check:
             best = -INF
         else:
             if LEAF_MATE and (qd == 0 or (LEAF_MATE_ESCAPES and not escapes)):

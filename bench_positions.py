@@ -36,11 +36,13 @@ import chess.pgn
 
 import bench_stockfish as bs
 import gencache
+import rust_client
 import positional
 from search import analyze_moves
 
 DEFAULT_SET = os.path.join("data", "positions", "game_positions.json")
 _SEARCH = {}      # extra analyze_moves arguments (--depth, --eval), set in each worker
+_RUST = False     # --rust: search with the Rust engine
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
 
 
@@ -79,16 +81,21 @@ def build(runs, n, seed, out, exclude=()):
 def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = bs._analyse(board)
-    a = analyze_moves(board, fallback_all=True, **_SEARCH)       # as in games (play.py)
+    if _RUST:     # the Rust engine (rust_client.py); positions are FENs, no history (as here)
+        a = rust_client.analyze(fen=p["fen"], fallback_all=True, **_SEARCH)
+    else:
+        a = analyze_moves(board, fallback_all=True, **_SEARCH)   # as in games (play.py)
     ours = a["ranked"][0]["uci"] if a["ranked"] else None
     w = best_win if ours == best_uci else bs._score_move(board, chess.Move.from_uci(ours))
     return {"fen": p["fen"], "phase": p["phase"], "best": best_uci, "ours": ours,
             "loss": max(0.0, best_win - w), "kind": a["classification"]["kind"]}
 
 
-def _init(stockfish, nodes, search_args, consts=()):
+def _init(stockfish, nodes, search_args, consts=(), rust=False):
+    global _RUST
     bs._init(stockfish, nodes, True)
     _SEARCH.update(search_args)
+    _RUST = rust
     import search
     for k, v in consts:            # --set NAME=VALUE: a search.py switch, for A/B runs
         setattr(search, k, v)
@@ -153,16 +160,23 @@ def main(argv=None):
     r.add_argument("--eval", help="evaluation (search.EVALS; default: the engine's)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                    help="override a search.py constant (Python literal), e.g. EXTEND_RAIDS=False")
+    r.add_argument("--rust", action="store_true",
+                   help="search with the Rust engine (rust-engine/, via rust_client.py)")
     r.add_argument("--save")
     r.add_argument("--compare")
     args = ap.parse_args(argv)
     if args.cmd == "build":
         return build(args.runs, args.n, args.seed, args.out, args.exclude)
-    gencache.enable()
+    if args.rust:
+        if args.set:
+            ap.error("--set is not supported with --rust (the Rust engine's constants are compiled in)")
+        rust_client.check_binary()
+    else:
+        gencache.enable()
     pos = json.load(open(args.positions))["positions"][:args.limit]
     search_args = {k: v for k, v in (("depth", args.depth), ("eval", args.eval)) if v is not None}
     with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, search_args,
-                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)])) as pool:
+                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)], args.rust)) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:
