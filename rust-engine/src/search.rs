@@ -1104,6 +1104,71 @@ mod tests {
         Game::from_fen(fen).unwrap()
     }
 
+    fn material_options() -> Options {
+        Options {
+            evaluation: Evaluation::Material,
+            ..Options::default()
+        }
+    }
+
+    #[test]
+    fn quiescence_resolves_exchanges() {
+        // After 1.e4 e5 2.Nf3 d5 3.Nxe5, Black to move: ...dxe4 wins the pawn back.
+        let start = Game::from_san_moves("e4 e5 Nf3 d5 Nxe5").unwrap();
+        let line = root_quiescence(&start, material_options());
+        assert_eq!(line.score, 0);
+        assert_eq!(first_move(&line).as_deref(), Some("d5e4"));
+    }
+
+    #[test]
+    fn quiescence_sees_a_quiet_mate_at_the_line_end() {
+        // Ra8# is not a capture: without leaf_mate quiescence stood pat on the static score.
+        let start = game("7k/8/6K1/8/8/8/8/R7 w - - 0 1");
+        let line = root_quiescence(&start, material_options());
+        assert_eq!(line.score, MATE - 1);
+        assert_eq!(first_move(&line).as_deref(), Some("a1a8"));
+        let without = Options {
+            leaf_mate: false,
+            ..material_options()
+        };
+        assert!(root_quiescence(&start, without).score < MATE - 1000);
+    }
+
+    fn rows(wins: &[f64]) -> Vec<RankedMove> {
+        let game = Game::default();
+        let mv = game.position().legal_moves()[0];
+        wins.iter()
+            .map(|&win| RankedMove {
+                mv,
+                san: String::new(),
+                reasons: Vec::new(),
+                candidate_index: 0,
+                score: 0,
+                win,
+                pv: Vec::new(),
+                ending: Ending::Evaluation,
+                vs_threat: None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn classification_by_the_gap_to_the_second_move() {
+        let options = Options::default();
+        let kind = |wins: &[f64]| classify(&rows(wins), &options);
+        assert_eq!(kind(&[]).kind, "no candidates");
+        assert_eq!(kind(&[60.0]).kind, "only candidate");
+        assert_eq!(kind(&[52.0, 50.0]).kind, "several equal moves");
+        let c = kind(&[65.0, 50.0]);
+        assert_eq!(
+            (c.kind, c.second_label),
+            ("best of several good moves", Some("inaccurate"))
+        );
+        let c = kind(&[100.0, 40.0]);
+        assert_eq!((c.kind, c.second_label), ("only move", Some("losing")));
+        assert_eq!(kind(&[58.0, 50.0]).second_label, Some("fine"));
+    }
+
     #[test]
     fn quiescence_sees_mate_after_a_stand_pat_escape() {
         // Puzzle 00dRh line: the attacked Bb7 escapes to c8, but then White mates with Qe8#.

@@ -56,7 +56,7 @@ themes are easier, so compare with the theme's mean rating in mind.
 | Knight outposts | have | |
 | Development, king stuck in the centre | have | |
 | King shelter (pawn shield, open files, king-zone attacks) | have | |
-| 15 named pawn structures with plans (IQP, Carlsbad, Maroczy, hanging pawns, ...) | have (`structures.py`) | |
+| 15 named pawn structures with plans (IQP, Carlsbad, Maroczy, hanging pawns, ...) | have (`rust-engine/src/structures.rs`) | |
 | Backward pawn | missing | |
 | Pawn islands; protected and connected passers | missing | advancedPawn 65.0% (117, 1682) |
 | Weak squares / holes, colour complexes | partly: knight outposts only | |

@@ -6,7 +6,7 @@ engine, written as one HTML page with a game viewer per game.
 Per blunder: the position before and after our move (our move red, Stockfish's best
 green, Stockfish's refutation orange), what the engine said in the game, our candidates'
 win% next to Stockfish's, the opponent's replies in our generation order with the search's
-cut-off, the threat at the root (search.find_threat), and what the current engine plays.
+cut-off, the threat at the root (the engine's threat search), and what the current engine plays.
 
 Causes (automatic, first match; also shown as tags):
   threat on the board      Stockfish's refutation is the threat our engine finds at the root
@@ -36,8 +36,8 @@ import chess.pgn
 import chess.svg
 
 import export
-import engine
-from candidates import reason_text
+import rust_client
+from rust_client import reason_text
 
 NODES = 1_000_000
 FIXED_GAIN = 10
@@ -75,7 +75,7 @@ def diagnose(item):
         return round(win(sf.analyse(bb, lim)["score"].pov(us).score(mate_score=10000)), 1)
 
     try:
-        a = engine.analyze(b.copy(), fallback_all=True)
+        a = rust_client.analyze_board(b.copy(), fallback_all=True)
         played = b.parse_san(san)
         sf_cache = {}
 
@@ -100,7 +100,7 @@ def diagnose(item):
                 refutation = ref["pv"][0]
                 ref_line = after.variation_san(ref["pv"][:8])
         # Replies after our move, in generation order, and which ones the search takes.
-        gen = engine.generate(after, positional=True, plans=False)
+        gen = rust_client.candidates(after, positional=True, plans=False)
         threat = a.get("threat")
         replies, ref_rank = [], None
         for i, c in enumerate(gen):
@@ -110,12 +110,12 @@ def diagnose(item):
                 ref_rank = i + 1
             if i < 12 or is_ref:
                 check = after.gives_check(mv)
-                by = ("top" if i < engine.switch("REPLY_WIDTH") else "check" if check
+                by = ("top" if i < rust_client.switches()["REPLY_WIDTH"] else "check" if check
                       else "threat" if threat and c["uci"] == threat["uci"] else None)
                 replies.append({"rank": i + 1, "san": c["move"], "uci": c["uci"], "reasons": c["reasons"],
                                 "searched": by, "refutation": is_ref})
         ref_searched = refutation is not None and (
-            after.gives_check(refutation) or (ref_rank is not None and ref_rank <= engine.switch("REPLY_WIDTH"))
+            after.gives_check(refutation) or (ref_rank is not None and ref_rank <= rust_client.switches()["REPLY_WIDTH"])
             or (threat is not None and refutation.uci() == threat["uci"]))
         tags = []
         if threat and refutation is not None and refutation.uci() == threat["uci"]:
@@ -200,8 +200,8 @@ def _case(c):
 
     reps = []
     for r in c["replies"]:
-        if r["rank"] == engine.switch("REPLY_WIDTH") + 1:
-            reps.append(f'<li class="cut">search width: {engine.switch("REPLY_WIDTH")} replies, plus checks and the threat</li>')
+        if r["rank"] == rust_client.switches()["REPLY_WIDTH"] + 1:
+            reps.append(f'<li class="cut">search width: {rust_client.switches()["REPLY_WIDTH"]} replies, plus checks and the threat</li>')
         tag = {"top": "searched", "check": "searched (check)", "threat": "searched (threat)"}.get(r["searched"], "not searched")
         cls = " ".join(x for x in ("ref" if r["refutation"] else "", "searched" if r["searched"] else "skipped") if x)
         reps.append(f"<li class=\"{cls}\"><span class=\"rk\">{r['rank']}</span><span class=\"mv\">{E(r['san'])}</span>"
@@ -421,9 +421,8 @@ def main():
     ap.add_argument("--nodes", type=int, default=NODES, help="Stockfish nodes per analysis")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--out", help="output directory (default <run>/blunders)")
-    engine.add_argument(ap)
     args = ap.parse_args()
-    engine.configure(args)
+    rust_client.check_binary()
     out = args.out or os.path.join(args.run, "blunders")
     os.makedirs(os.path.join(out, "games"), exist_ok=True)
     results = json.load(open(os.path.join(args.run, "results.json")))

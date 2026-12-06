@@ -66,6 +66,11 @@ impl Term {
     pub fn name(self) -> &'static str {
         TERMS[self as usize].key
     }
+
+    /// Every term, in the evaluation's order.
+    pub fn all() -> impl Iterator<Item = Term> {
+        TERMS.iter().map(|meta| meta.term)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +154,12 @@ impl Weights {
 
     pub fn label(&self, term: Term) -> &str {
         &self.terms[term as usize].label
+    }
+
+    /// The term's (middlegame, endgame) weight in centipawns per unit.
+    pub fn weight(&self, term: Term) -> (f64, f64) {
+        let weight = &self.terms[term as usize];
+        (weight.mg, weight.eg)
     }
 
     pub fn evaluate(&self, position: &Chess) -> i32 {

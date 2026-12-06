@@ -1,9 +1,9 @@
 # To do
 
 Open work only, in order. When an item is done: results go to `docs/experiments.md`, the
-current state to `CLAUDE.md`, and the item leaves this list. Don't edit `features.py`,
-`positional.py`, `candidates.py` or `structures.py` while a benchmark runs (they are the
-generator cache key, and later steps of a chained run would load the edited code).
+current state to `CLAUDE.md`, and the item leaves this list. Don't rebuild the engine
+(`make rust`, or a make target that rebuilds it) while a benchmark runs: later steps of a
+chained run would load the new binary.
 
 ## Now
 

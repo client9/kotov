@@ -33,12 +33,13 @@ version fitted one multiplier per term by least squares in cp; it still lost
 (MAE 107.1 vs 104.7), because squared cp error is dominated by lopsided
 positions. Fitting in win% (rule 3) is what the engine needs.
 
-Writes fitted_weights.json, which positional.py loads when "use" is true.
+Writes fitted_weights.json, which the engine uses when "use" is true (bundled at build
+time: the next `make rust` or engine make target includes it).
 
 Usage:
     python fit_weights.py data/evals/evals_sample.jsonl [--limit 200000] [--jobs 10]
-    The term values come from the Rust engine (its "evaluate" request), so the fit follows
-    Rust's terms (--python: positional.py's); the next build bundles fitted_weights.json.
+    The term values and the textbook weights come from the engine (its "evaluate" and
+    "terms" requests).
 """
 
 import argparse
@@ -48,27 +49,11 @@ from multiprocessing import Pool
 import chess
 import numpy as np
 
-import engine
 import rust_client
-from features import VALUES, see
-from positional import MAX_PHASE, TERMS, TEXTBOOK_WEIGHTS, game_phase, term_values
 
 OUT = "fitted_weights.json"
-WIN_K = 0.00368208          # Lichess's win% curve, same constant as search.win_probability
-
-
-def _quiet(board):
-    if board.is_check():
-        return False
-    for mv in board.legal_moves:
-        if board.is_capture(mv) and see(board, mv) > 0:
-            return False
-    return True
-
-
-def _has_structure(board):
-    from structures import classify
-    return bool(classify(board))
+WIN_K = 0.00368208          # Lichess's win% curve, as the engine's win_probability
+MAX_PHASE = 24
 
 
 MAX_CP = 1000   # positions Stockfish rates beyond this are left out (--max-cp)
@@ -76,26 +61,33 @@ MATE_CP = 3000  # --mates: a forced mate counts as this (win% 99.998)
 
 
 def features(board):
-    """(game phase, material and term values from White's side, quiet, has a named structure)."""
-    mat = sum((VALUES[p.piece_type] if p.color else -VALUES[p.piece_type])
-              for p in board.piece_map().values() if p.piece_type != chess.KING)
-    v, _, _ = term_values(board, chess.WHITE)
-    return game_phase(board), mat, v, _quiet(board), _has_structure(board)
-
-
-def rust_features(board):
-    """features() from the Rust engine (rust-engine/, evaluate request)."""
+    """(game phase, material and term values from White's side, quiet, has a named
+    structure), from the engine's evaluate request."""
     e = rust_client.evaluate(board.fen())
     return e["phase"], e["material"], e["terms"], e["quiet"], e["structured"]
 
 
-def _row(line, max_cp=None, mate_max_phase=None, rust=False):
+_terms = None
+
+
+def textbook():
+    """{term: (label, middlegame cp, endgame cp)} in the evaluation's order (the engine's
+    textbook weights)."""
+    global _terms
+    if _terms is None:
+        whole = lambda x: int(x) if x == int(x) else x
+        _terms = {t["term"]: (t["label"], whole(t["mg"]), whole(t["eg"]))
+                  for t in rust_client.terms()}
+    return _terms
+
+
+def _row(line, max_cp=None, mate_max_phase=None):
     max_cp = MAX_CP if max_cp is None else max_cp
     d = json.loads(line)
     ev = max(d["evals"], key=lambda e: e.get("depth", 0))
     pv = ev["pvs"][0]
     board = chess.Board(d["fen"] + " 0 1")
-    game_ph, mat, v, quiet, structured = (rust_features if rust else features)(board)
+    game_ph, mat, v, quiet, structured = features(board)
     if "cp" in pv:
         if abs(pv["cp"]) > max_cp:
             return None
@@ -108,17 +100,16 @@ def _row(line, max_cp=None, mate_max_phase=None, rust=False):
         return None
     phase = game_ph / MAX_PHASE
     x = [mat]
-    for t in TERMS:
-        _, mg, eg = TEXTBOOK_WEIGHTS[t]
+    for t, (_, mg, eg) in textbook().items():
         x.append(v[t] * (mg * phase + eg * (1 - phase)))   # textbook cp for this term
     return x, cp, structured, game_ph
 
 
-def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None, rust=False):
+def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None):
     with open(path) as f:
         lines = [l for _, l in zip(range(limit), f)]
     with Pool(jobs) as pool:
-        rows = [r for r in pool.starmap(_row, ((l, max_cp, mate_max_phase, rust) for l in lines), chunksize=500) if r]
+        rows = [r for r in pool.starmap(_row, ((l, max_cp, mate_max_phase) for l in lines), chunksize=500) if r]
     X = np.array([r[0] for r in rows], dtype=float)
     y = np.array([r[1] for r in rows], dtype=float)
     structured = np.array([r[2] for r in rows], dtype=bool)
@@ -178,8 +169,8 @@ def fit(X, y, steps=3000, lr=0.02, k0=None, free=None):
 
 
 def weights_for(k):
-    return {t: (TEXTBOOK_WEIGHTS[t][0], round(k[i] * TEXTBOOK_WEIGHTS[t][1], 1),
-                round(k[i] * TEXTBOOK_WEIGHTS[t][2], 1)) for i, t in enumerate(TERMS)}
+    return {t: (textbook()[t][0], round(k[i] * textbook()[t][1], 1),
+                round(k[i] * textbook()[t][2], 1)) for i, t in enumerate(textbook())}
 
 
 def main(argv=None):
@@ -200,16 +191,15 @@ def main(argv=None):
                     help="fit (with --only) on positions with game phase <= N only, e.g. 4 = "
                          "at most a rook each; the scale is still fitted on all positions, and "
                          "rule 5 is checked on both the subset and all positions")
-    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    engine.configure(args)
+    rust_client.check_binary()
     if args.max_phase is not None and not args.only:
         raise SystemExit("--max-phase needs --only (the other terms must keep their all-position fit)")
 
     if args.mates and args.max_phase is None:
         raise SystemExit("--mates needs --max-phase")
     X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
-                                           args.max_phase if args.mates else None, engine.rust())
+                                           args.max_phase if args.mates else None)
     test = np.arange(len(y)) % 5 == 0
     Xtr, ytr, Xte, yte = X[~test], y[~test], X[test], y[test]
     ste = structured[test]
@@ -224,16 +214,16 @@ def main(argv=None):
     except (OSError, KeyError):
         prev = None
     if args.only:
-        unknown = set(args.only) - set(TERMS)
+        unknown = set(args.only) - set(textbook())
         if unknown or prev is None:
             raise SystemExit(f"--only needs known terms and an existing fit ({sorted(unknown)})")
-        k0 = [prev.get(t, 1.0) if t not in args.only else 1.0 for t in TERMS]
-        k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=[t in args.only for t in TERMS])
+        k0 = [prev.get(t, 1.0) if t not in args.only else 1.0 for t in textbook()]
+        k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=[t in args.only for t in textbook()])
     else:
         k_fit, _ = fit(Xtr, ytr)
-    models = {"material only": np.zeros(len(TERMS)), "textbook": np.ones(len(TERMS)), "fitted": k_fit}
+    models = {"material only": np.zeros(len(textbook())), "textbook": np.ones(len(textbook())), "fitted": k_fit}
     if prev is not None:
-        models["previous"] = np.array([prev.get(t, 0.0) for t in TERMS])   # new terms: 0
+        models["previous"] = np.array([prev.get(t, 0.0) for t in textbook()])   # new terms: 0
     scores = {}
     # The scale converts our cp to Stockfish's for win%; fit it on cp-scored positions only
     # (with --mates the mate-scored ones would shift it and the win% labels with it).
@@ -249,8 +239,8 @@ def main(argv=None):
 
     fitted = weights_for(k_fit)
     print(f"  {'term':<24} {'textbook mg/eg':>14}  {'k':>5}  {'fitted mg/eg':>14}")
-    for i, t in enumerate(TERMS):
-        tb, ft = TEXTBOOK_WEIGHTS[t], fitted[t]
+    for i, t in enumerate(textbook()):
+        tb, ft = textbook()[t], fitted[t]
         mark = "  dropped (k = 0)" if k_fit[i] == 0 else ""
         print(f"  {t:<24} {tb[1]:>6} {tb[2]:>6}  {k_fit[i]:5.2f}  {ft[1]:>6} {ft[2]:>6}{mark}")
     print("\nHeld-out error (each model gets its best scale a):")
@@ -280,9 +270,9 @@ def main(argv=None):
         return
     with open(OUT, "w") as f:
         json.dump({"use": use,
-                   "weights": {t: list(fitted[t]) for t in TERMS},
-                   "multipliers": {t: round(float(k_fit[i]), 3) for i, t in enumerate(TERMS)},
-                   "dropped": [t for i, t in enumerate(TERMS) if k_fit[i] == 0],
+                   "weights": {t: list(fitted[t]) for t in textbook()},
+                   "multipliers": {t: round(float(k_fit[i]), 3) for i, t in enumerate(textbook())},
+                   "dropped": [t for i, t in enumerate(textbook()) if k_fit[i] == 0],
                    "heldout": scores, "quiet_positions": int(len(y))}, f, indent=1)
     print(f"Wrote {OUT}.")
 

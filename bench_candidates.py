@@ -17,17 +17,18 @@ import argparse
 import time
 from collections import Counter, defaultdict
 
+import rust_client
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position, rating_band
-from candidates import DEFAULT_K, MATE, generate
-from features import gives_mate
+from rust_client import MATE, gives_mate
 
 KS = (1, 3, 5)
+DEFAULT_K = 5
 
 
 def score_puzzle(row, positional=True):
     board, solution = puzzle_position(row)
     first = solution[0]
-    ranked = generate(board, positional=positional)
+    ranked = rust_client.candidates(board, positional=positional)
     if gives_mate(board, first):
         rank = next((i for i, c in enumerate(ranked) if c["score"] >= MATE), None)
     else:

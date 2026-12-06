@@ -448,3 +448,43 @@ fn describe_difference(
         explained.join(", ")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn features(material: i32, trapped: i32, attacks: i32) -> Features {
+        let context = |key, value, alarm| Context {
+            key,
+            label: key.to_owned(),
+            value,
+            impact_per_unit: 1,
+            alarm,
+        };
+        Features {
+            scored: vec![Contribution {
+                feature: Feature::Material,
+                label: "material".to_owned(),
+                cp: material,
+            }],
+            context: vec![
+                context("trapped_them", trapped, true),
+                context("threat_on_us", attacks, false),
+            ],
+            ending: Ending::Evaluation,
+        }
+    }
+
+    #[test]
+    fn alarms_are_cited_next_to_a_scored_difference_other_context_only_on_a_tie() {
+        let text = describe_difference(&features(100, 320, 0), &features(0, 0, 50), "A", "B");
+        assert_eq!(
+            text,
+            "material (A +100, B +0), trapped_them (A 320, B 0, unscored)"
+        );
+        let tie = describe_difference(&features(0, 0, 0), &features(0, 0, 50), "A", "B");
+        assert_eq!(tie, "threat_on_us (A 0, B 50, unscored)");
+        let same = describe_difference(&features(0, 0, 0), &features(0, 0, 0), "A", "B");
+        assert_eq!(same, "same material and features at the end of both lines");
+    }
+}

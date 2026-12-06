@@ -223,3 +223,87 @@ fn push_square(result: &mut String, bytes: &[u8], index: usize, owner: Color) {
         b'9' - (rank - b'0')
     }));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Game;
+    use shakmaty::{CastlingMode, uci::UciMove};
+
+    const QGD_EXCHANGE: &str =
+        "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 O-O Qc2 Nbd7 Nf3 Re8";
+    const KID_CLASSICAL: &str = "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7";
+    const NAJDORF_E5: &str = "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e5 Nb3 Be7";
+    const TARRASCH: &str = "d4 d5 c4 e6 Nc3 c5 cxd5 exd5 Nf3 Nc6 g3 cxd4 Nxd4";
+
+    /// Plan suggestions by UCI move for the side to move.
+    fn suggestions(game: &Game) -> HashMap<String, String> {
+        let position = game.position();
+        let moves: Vec<_> = position.legal_moves().into_iter().collect();
+        plan_moves(position, &moves)
+            .into_iter()
+            .map(|(mv, label)| {
+                (
+                    UciMove::from_move(mv, CastlingMode::Standard).to_string(),
+                    label,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn plan_text_mirrors_squares_and_marks_black_moves() {
+        let render = render_squares;
+        assert_eq!(
+            render("minority attack b4-b5", Color::White, Some(Color::White)),
+            "minority attack b4-b5"
+        );
+        assert_eq!(
+            render("minority attack b4-b5", Color::Black, Some(Color::Black)),
+            "minority attack ...b5-b4"
+        );
+        assert_eq!(
+            render("knight to the e4 outpost", Color::Black, Some(Color::White)),
+            "knight to the e5 outpost"
+        );
+        assert_eq!(
+            render(
+                "...c7-c5 break at the base",
+                Color::White,
+                Some(Color::Black)
+            ),
+            "...c7-c5 break at the base"
+        );
+    }
+
+    #[test]
+    fn plan_moves_follow_the_structure() {
+        let plans = suggestions(&Game::from_san_moves(QGD_EXCHANGE).unwrap()); // White to move
+        assert_eq!(plans["b2b4"], "plan (Carlsbad): minority attack b4-b5");
+        assert!(plans.contains_key("e3e4"));
+        let plans = suggestions(&Game::from_san_moves(KID_CLASSICAL).unwrap());
+        assert!(plans.contains_key("c4c5") && plans.contains_key("b2b4"));
+        // Najdorf with ...e5, White to move: Nd5 into the hole.
+        let plans = suggestions(&Game::from_san_moves(NAJDORF_E5).unwrap());
+        assert!(plans["c3d5"].ends_with("knight to the d5 hole"));
+    }
+
+    #[test]
+    fn the_trade_generator_suggests_only_even_piece_trades() {
+        // White's plans against Black's isolated queen's pawn.
+        let mut game = Game::from_san_moves(TARRASCH).unwrap();
+        game.play_san("Nf6").unwrap();
+        let position = game.position();
+        let moves: Vec<_> = position.legal_moves().into_iter().collect();
+        let plans = plan_moves(position, &moves);
+        assert!(!plans.is_empty());
+        for (mv, label) in plans {
+            if label.contains("trade pieces") {
+                assert!(
+                    mv.capture().is_some_and(|victim| victim != Role::Pawn),
+                    "{label}"
+                );
+            }
+        }
+    }
+}

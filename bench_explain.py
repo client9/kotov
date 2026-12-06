@@ -22,24 +22,23 @@ import time
 from collections import Counter, defaultdict
 from multiprocessing import Pool
 
+import rust_client
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position
-from candidates import MATE
-import engine
-from explain import DRAWS, SPECS, compare, explain, scored_total, select
-from features import gives_mate
-from search import DEFAULT_DEPTH, DEFAULT_EVAL, is_mate_score
+from rust_client import DEFAULT_DEPTH, DEFAULT_EVAL, EVALS, MATE, gives_mate, is_mate_score
 
 MATE_THEMES = {"mate", "mateIn1", "mateIn2", "mateIn3", "mateIn4", "mateIn5", "smotheredMate",
                "backRankMate", "anastasiaMate", "arabianMate", "bodenMate", "doubleBishopMate",
                "dovetailMate", "hookMate", "killBoxMate", "vukovicMate"}
 MATERIAL_THEMES = {"hangingPiece", "fork", "pin", "skewer", "discoveredAttack", "trappedPiece",
                    "capturingDefender", "xRayAttack", "doubleCheck"}
+MAX_REASONS = 3                 # scored differences cited, as the engine's explanations
+NOT_POSITIONAL = {"material", "en_prise_end", "mate", "draw"}
 
 
-def context_score(features, eval=DEFAULT_EVAL):
-    """Weighted sum of the unscored context features (higher = better for the side to move)."""
-    return sum(sign * weight * features[name]
-               for name, kind, weight, sign, _ in SPECS[eval] if kind == "context")
+def context_score(features):
+    """Weighted sum of the unscored context features (higher = better for the side to move):
+    each context entry's value times its impact per unit, as the engine weighs them."""
+    return sum(c["impact"] * c["value"] for c in features["context"])
 
 
 def theme_family(themes):
@@ -51,61 +50,54 @@ def theme_family(themes):
     return "other"
 
 
-_DRAW_KEY = {text: key for key, text in DRAWS.items()}
+def _scored(features):
+    """{term: cp} of a line's scored features, without tempo (never cited)."""
+    return {t["term"]: t["cp"] for t in features["scored"] if t["term"] != "tempo"}
 
 
-def _flat(features, eval):
-    """A Rust line's features ({"scored": [{term, cp}], "context": [{key, value}]}) as
-    explain.end_features() names them, so compare / select / scored_total apply."""
-    f = {name: 0 for name, *_ in SPECS[eval]}
-    for t in features["scored"]:
-        if t["term"] == "mate":
-            f["mate"] = 1 if t["cp"] > 0 else -1
-        elif t["term"] == "draw":
-            f["draw"] = _DRAW_KEY[t["label"]]
-        elif t["term"] in ("material", "en_prise_end"):
-            f[t["term"]] = t["cp"]
-        else:
-            f[f"term:{t['term']}"] = t["cp"]
-    for c in features["context"]:
-        f[c["key"]] = c["value"]
-    return f
-
-
-def rust_explain(board, depth, eval):
-    """explain()'s dict (analysis, lines with features, achieves) from the Rust engine."""
-    import rust_client
-    a = rust_client.analyze_board(board, depth=depth, eval=eval, explain=True)
-    x = a.pop("explanation")
-    start = _flat(x["start"], eval)
-    lines = [{"move": m["move"], "score": m["score"], "win": m["win"], "pv": m["pv"],
-              "features": _flat(line["features"], eval)} for m, line in zip(a["ranked"], x["lines"])]
-    achieves = compare(lines[0]["features"], start, board.turn, eval) if lines else None
-    return {"analysis": a, "start": start, "lines": lines, "achieves": achieves}
+def achievement(best, start):
+    """What the best line's end achieves over the start position, in one word: checkmate,
+    draw, material gain, positional, context only, or nothing. As the explanations' salience:
+    a mate or draw alone; else the MAX_REASONS largest scored differences; context only on
+    a scored tie."""
+    b, s = _scored(best), _scored(start)
+    if b.get("mate", 0) > 0:
+        return "checkmate"
+    if "draw" in b:
+        return "draw"
+    diffs = sorted(((k, b.get(k, 0) - s.get(k, 0)) for k in set(b) | set(s)), key=lambda kd: -abs(kd[1]))
+    top = [(k, d) for k, d in diffs if d][:MAX_REASONS]
+    if any(k == "material" and d > 0 for k, d in top):
+        return "material gain"
+    if any(k not in NOT_POSITIONAL and d > 0 for k, d in top):
+        return "positional"
+    if not top and any(a["value"] != c["value"] for a, c in zip(best["context"], start["context"])):
+        return "context only"
+    return "nothing"
 
 
 def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
-    e = rust_explain(board, depth, eval) if engine.rust() else explain(board, depth=depth, eval=eval)
-    ranked = e["analysis"]["ranked"]
-    lines = e["lines"]
+    a = rust_client.analyze_board(board, depth=depth, eval=eval, explain=True)
+    x = a["explanation"]
+    ranked, lines = a["ranked"], [line["features"] for line in x["lines"]]
 
     # 1. Faithfulness, per line.
     faithful = unfaithful = 0
     examples = []
-    for m, l in zip(ranked, lines):
-        f = l["features"]
+    for m, f in zip(ranked, lines):
+        mate = _scored(f).get("mate")
         if is_mate_score(m["score"]):
-            ok = f["mate"] == (1 if m["score"] > 0 else -1)
+            ok = mate is not None and (mate > 0) == (m["score"] > 0)
         else:
-            ok = f["mate"] == 0 and scored_total(f) == m["score"]
+            ok = mate is None and f["total"] == m["score"]
         if ok:
             faithful += 1
         else:
             unfaithful += 1
-            examples.append((m["move"], m["score"], f["mate"], scored_total(f), " ".join(m["pv"])))
+            examples.append((m["move"], m["score"], mate, f["total"], " ".join(m["pv"])))
 
     # Where is the solution?
     if m1:
@@ -115,27 +107,14 @@ def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
 
     # 2. Theme agreement (only when search's top move is the solution).
     family = theme_family(row["Themes"].split())
-    reason = None
-    if sol_idx == 0 and e["achieves"] is not None:
-        scored, context = select(e["achieves"])
-        names = {d["feature"]: d for d in scored}
-        if "mate" in names and names["mate"]["a"] == 1:
-            reason = "checkmate"
-        elif "material" in names and names["material"]["delta"] > 0:
-            reason = "material gain"
-        elif any(n.startswith("term:") and d["impact"] > 0 for n, d in names.items()):
-            reason = "positional"
-        elif context:
-            reason = "context only"
-        else:
-            reason = "nothing"
+    reason = achievement(lines[0], x["start"]) if sol_idx == 0 else None
 
     # 3. Tie-breaking among moves tied with the solution on search score.
     tie = None
     if sol_idx is not None and not is_mate_score(ranked[sol_idx]["score"]):
         group = [i for i, m in enumerate(ranked) if m["score"] == ranked[sol_idx]["score"]]
         if len(group) > 1:
-            ctx = {i: context_score(lines[i]["features"], eval) for i in group}
+            ctx = {i: context_score(lines[i]) for i in group}
             best_ctx = max(ctx.values())
             winners = [i for i in group if ctx[i] == best_ctx]
             tie = {
@@ -208,16 +187,10 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=1000)
     ap.add_argument("--depth", type=int, default=DEFAULT_DEPTH)
     ap.add_argument("--jobs", type=int, default=1)
-    ap.add_argument("--eval", choices=list(SPECS), default=DEFAULT_EVAL)
-    ap.add_argument("--no-cache", action="store_true",
-                    help="don't cache generate() results on disk (gencache.py)")
-    engine.add_argument(ap)
+    ap.add_argument("--eval", choices=EVALS, default=DEFAULT_EVAL)
     ap.add_argument("--save", help="write the per-puzzle results as JSON")
     args = ap.parse_args(argv)
-    engine.configure(args)
-    if not engine.rust() and not args.no_cache:
-        import gencache
-        gencache.enable()
+    rust_client.check_binary()
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.limit))
@@ -227,7 +200,7 @@ def main(argv=None):
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
-    print(f"({time.time() - t0:.0f}s wall, depth {args.depth}, eval {args.eval}, {engine.name()})")
+    print(f"({time.time() - t0:.0f}s wall, depth {args.depth}, eval {args.eval})")
     if args.save:
         import json
         with open(args.save, "w") as f:

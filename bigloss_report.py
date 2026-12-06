@@ -30,9 +30,7 @@ import chess.engine
 import chess.svg
 
 import bench_stockfish as bs
-import candidates
-import gencache
-import engine
+import rust_client
 from blunder_report import E, GREEN, ORANGE, RED, STYLE, _board
 
 GOOD = 10        # a root candidate losing less than this counts as a good move
@@ -42,7 +40,6 @@ MISSED = 10      # an opponent reply this much better (for them) than our line's
 
 def _init():
     bs._init("stockfish", 1_000_000, True)
-    gencache.enable()
 
 
 def _us(w, board, us):
@@ -50,7 +47,7 @@ def _us(w, board, us):
 
 
 def _ours(board, us):
-    a = engine.analyze(board, fallback_all=True)
+    a = rust_client.analyze_board(board, fallback_all=True)
     return None if not a["ranked"] else _us(a["ranked"][0]["win"], board, us)
 
 
@@ -58,16 +55,16 @@ def diagnose(row):
     board = chess.Board(row["fen"])
     us = board.turn
     best_w, best_uci = bs._analyse(board)
-    a = engine.analyze(board, fallback_all=True)
+    a = rust_client.analyze_board(board, fallback_all=True)
     cands = []
     for c in a["ranked"]:
         w = best_w if c["uci"] == best_uci else bs._score_move(board, chess.Move.from_uci(c["uci"]))
         cands.append({"move": c["move"], "uci": c["uci"], "win": c["win"], "sf_win": round(w, 1),
                       "loss": round(max(0, best_w - w), 1),
-                      "pv": c["pv"], "reasons": candidates.reason_text(c["reasons"])})
+                      "pv": c["pv"], "reasons": rust_client.reason_text(c["reasons"])})
     chosen = cands[0]
     good = min(cands, key=lambda c: c["loss"])
-    gen = [c["uci"] for c in engine.generate(board, positional=True, plans=False)]
+    gen = [c["uci"] for c in rust_client.candidates(board, positional=True, plans=False)]
     out = {"fen": row["fen"], "us": us, "loss": row["loss"], "best": best_uci, "best_win": round(best_w, 1),
            "best_san": board.san(chess.Move.from_uci(best_uci)), "best_gen_rank": (gen.index(best_uci) + 1
                                                                                   if best_uci in gen else None),
@@ -94,14 +91,14 @@ def diagnose(row):
             if sf_best != ours_reply.uci():
                 w_ours = bs._score_move(pos, ours_reply)            # opponent's win% after our line's reply
                 if sf_w - w_ours >= MISSED:
-                    g = [c["uci"] for c in engine.generate(pos, positional=True, plans=False)]
+                    g = [c["uci"] for c in rust_client.candidates(pos, positional=True, plans=False)]
                     sb = chess.Move.from_uci(sf_best)
                     rank = g.index(sf_best) + 1 if sf_best in g else None
                     tree_ply = k + 1          # plies from the root of our search (root move = ply 1)
                     # Full generation at every ply of the main search, then quiescence
                     # (captures and promotions; every move when in check). Extensions not counted.
-                    full = tree_ply < engine.switch("DEFAULT_DEPTH")
-                    width = engine.switch("REPLY_WIDTH") if full else None
+                    full = tree_ply < rust_client.switches()["DEFAULT_DEPTH"]
+                    width = rust_client.switches()["REPLY_WIDTH"] if full else None
                     if full:
                         looked = pos.gives_check(sb) or (rank is not None and rank <= width)
                     else:
@@ -117,12 +114,12 @@ def diagnose(row):
     out["line_class"] = ("line wrong" if last and abs(last["sf"] - chosen["win"]) <= AGREE else "end misjudged")
     if not end.is_game_over():
         out["end_sf_best"] = bs._analyse(end)[1]
-        b = engine.breakdown(end, us)
+        b = rust_client.breakdown(end, us)
         out["end_terms"] = sorted(((t["label"], t["cp"]) for t in b["terms"] if t["cp"]), key=lambda x: -abs(x[1]))[:6]
         out["end_material"] = b["material"]
-        out["end_en_prise"] = {side: [f"{e['piece']} (-{e['loses']})" for e in engine.hanging(end, c)["en_prise"]]
+        out["end_en_prise"] = {side: [f"{e['piece']} (-{e['loses']})" for e in rust_client.hanging(end, c)["en_prise"]]
                                for side, c in (("us", us), ("them", not us))}
-        out["end_trapped"] = {side: [t["piece"] for t in engine.trapped(end, c)] for side, c in (("us", us), ("them", not us))}
+        out["end_trapped"] = {side: [t["piece"] for t in rust_client.trapped(end, c)] for side, c in (("us", us), ("them", not us))}
         out["end_checks"] = [end.san(m) for m in end.legal_moves if end.gives_check(m)][:8]
     # Stockfish's refutation of our move.
     after = board.copy()
@@ -283,9 +280,8 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--html-only", action="store_true", help="rebuild the page from the saved .json")
-    engine.add_argument(ap)
     args = ap.parse_args()
-    engine.configure(args)
+    rust_client.check_binary()
     out = args.out or os.path.splitext(args.rows)[0] + "_bigloss.html"
     if args.html_only:
         cases = json.load(open(os.path.splitext(out)[0] + ".json"))

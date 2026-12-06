@@ -31,12 +31,9 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import chess
 import chess.engine
 
-import engine
 import book
 import play
-import positional
 import rust_client
-import search
 
 OPENING_CP = 60
 DRAW_RULE = (80, 20, 10)     # after ply 80, referee within ±20 cp for 10 plies: draw
@@ -81,7 +78,7 @@ def level_spec(level):
 def play_one(job):
     """Worker: one game. Returns a summary dict (no analysis dicts, to keep results small)."""
     args = Namespace(depth=job["depth"], book_choice="popular", no_book=False, seed=job["seed"],
-                     no_explain=False, movetime=job["movetime"], rust=job["rust"])
+                     no_explain=False, movetime=job["movetime"])
     us = play.make_player("us", args)
     them = play.make_player(level_spec(job["level"]), args)
     referee = play.Referee(job["referee_nodes"])
@@ -112,7 +109,7 @@ def play_one(job):
                 loss = (prev_w - w) if r["side"] == "white" else (w - prev_w)
             a = r["analysis"]
             moves.append({"ply": r["ply"], "san": r["san"], "seconds": r["seconds"],
-                          "phase": positional.game_phase(chess.Board(r["fen_before"])),
+                          "phase": rust_client.game_phase(chess.Board(r["fen_before"])),
                           "book": bool(a.get("book") and a["book"]["chosen"]),
                           "kind": a["classification"]["kind"], "loss": loss})
         if w is not None:
@@ -201,16 +198,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--levels", nargs="+", default=["1320", "1600", "2000"])
     ap.add_argument("--openings", type=int, default=10, help="openings per level (each played with both colours)")
-    ap.add_argument("--depth", type=int, default=search.DEFAULT_DEPTH)
+    ap.add_argument("--depth", type=int, default=rust_client.DEFAULT_DEPTH)
     ap.add_argument("--movetime", type=float, default=0.2, help="Stockfish seconds per move")
     ap.add_argument("--referee-nodes", type=int, default=play.REFEREE_NODES)
     ap.add_argument("--max-moves", type=int, default=150)
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
-    engine.add_argument(ap)
     args = ap.parse_args()
-    engine.configure(args)
+    rust_client.check_binary()
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
     os.makedirs(out, exist_ok=True)
     openings = make_openings(args.openings, args.seed, args.referee_nodes)
@@ -221,7 +217,7 @@ def main():
             for us_white in (True, False):
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
                              "depth": args.depth, "movetime": args.movetime, "referee_nodes": args.referee_nodes,
-                             "max_moves": args.max_moves, "seed": args.seed, "out": out, "rust": engine.rust()})
+                             "max_moves": args.max_moves, "seed": args.seed, "out": out})
     results = []
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(play_one, j) for j in jobs]

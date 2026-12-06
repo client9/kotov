@@ -4,6 +4,7 @@ use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, FromSetup, Move, MoveList, Position, PositionError,
     PositionErrorKinds, Role,
     fen::{Epd, Fen, ParseFenError},
+    san::San,
     uci::{IllegalUciMoveError, ParseUciMoveError, UciMove},
     zobrist::Zobrist64,
 };
@@ -14,6 +15,7 @@ pub enum GameError {
     Position(PositionErrorKinds),
     Uci(ParseUciMoveError),
     IllegalMove(IllegalUciMoveError),
+    San(String),
 }
 
 impl fmt::Display for GameError {
@@ -23,6 +25,7 @@ impl fmt::Display for GameError {
             Self::Position(kinds) => write!(f, "invalid chess position ({kinds:?})"),
             Self::Uci(error) => error.fmt(f),
             Self::IllegalMove(error) => error.fmt(f),
+            Self::San(san) => write!(f, "{san}: not a legal move in SAN"),
         }
     }
 }
@@ -68,6 +71,31 @@ impl Game {
         let mv = uci
             .to_move(&self.position)
             .map_err(GameError::IllegalMove)?;
+        self.play(mv);
+        Ok(mv)
+    }
+
+    /// Plays a move given in SAN ("Nf3", "exd5", "O-O", "e8=Q+").
+    pub fn play_san(&mut self, san: &str) -> Result<Move, GameError> {
+        let mv = san
+            .parse::<San>()
+            .ok()
+            .and_then(|parsed| parsed.to_move(&self.position).ok())
+            .ok_or_else(|| GameError::San(san.to_owned()))?;
+        self.play(mv);
+        Ok(mv)
+    }
+
+    /// The game after the SAN moves `moves` (space-separated) from the initial position.
+    pub fn from_san_moves(moves: &str) -> Result<Self, GameError> {
+        let mut game = Self::default();
+        for san in moves.split_whitespace() {
+            game.play_san(san)?;
+        }
+        Ok(game)
+    }
+
+    fn play(&mut self, mv: Move) {
         if self.position.is_irreversible(mv) {
             self.prior_positions.clear();
         } else {
@@ -75,7 +103,6 @@ impl Game {
         }
         self.played_positions.push(self.position.clone());
         self.position.play_unchecked(mv);
-        Ok(mv)
     }
 
     /// Checks the real game's reversible history before the current root.

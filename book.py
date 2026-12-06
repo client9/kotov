@@ -9,7 +9,7 @@ its score. Kept, so every book move has a readable reason:
   - positions reached in at least MIN_POSITION_GAMES games;
   - moves played at least MIN_MOVE_GAMES times and in at least MIN_SHARE of those games.
 
-The book suggests, the search checks (search.py): book moves join the root candidates,
+The book suggests, the search checks (rust-engine/src/book.rs): book moves join the root candidates,
 and a book move is played only if the search doesn't find it more than BOOK_MAX_LOSS win%
 worse than its own best move (a human leaves theory when they see a tactic).
 

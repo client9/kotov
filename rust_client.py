@@ -1,10 +1,9 @@
 """
-Client for the Rust engine (rust-engine/): analyses through the `human-chess-analyze`
-binary, which reads one JSON request per line and writes one JSON response.
-
-The response has the same shape as search.analyze_moves() ("ranked" rows with move, uci,
-score, win, cand_index, reasons, pv; "stable", "verdict", "classification", "nodes"), so
-the Python tools can use either engine (engine.py; --python for the reference).
+Client for the engine (rust-engine/): the Python tools (benchmarks, games, reports, the
+weight fit) analyse through the `human-chess-analyze` binary, which reads one JSON request
+per line and writes one JSON response. An analysis has "ranked" rows (move, uci, score, win,
+cand_index, reasons, pv, pv_uci), "stable", "verdict", "classification", "nodes", "threat"
+and "book".
 
 Send the game's moves, not only the final FEN: repetition draws need the history. A puzzle
 is its FEN plus the setup move; a board is its root FEN plus its move stack (analyze_board).
@@ -18,6 +17,8 @@ import json
 import os
 import subprocess
 
+import chess
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, "rust-engine", "src")
 # Data compiled into the binary (include_str!): a change needs a rebuild.
@@ -25,7 +26,17 @@ BUNDLED = [os.path.join(ROOT, p) for p in (
     "fitted_weights.json", "data/book/book.json",
     *(f"data/openings/{x}.tsv" for x in "abcde"))]
 BIN = os.path.join(ROOT, "rust-engine", "target", "release", "human-chess-analyze")
-BUILD = "cargo build --release --locked --manifest-path rust-engine/Cargo.toml"
+BUILD = "make rust"
+
+# The engine's constants, for the tools (rust-engine/src: tactics::MATE, search.rs).
+MATE = 100_000
+DEFAULT_DEPTH = 4
+EVALS = ("material", "positional", "plans")
+DEFAULT_EVAL = "plans"
+
+
+def is_mate_score(score):
+    return abs(score) >= MATE - 1000
 
 
 def check_binary():
@@ -77,10 +88,10 @@ def _get():
 def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
             fallback_all=None, explain=False, set=None, book_draw=None):
     """Analyse the position after `moves` from `fen` (None: the initial position).
-    Arguments left None take the engine's defaults (search.py's, by parity).
-    `set`: search switches by their search.py names, e.g. {"LEAF_MATE": False}.
-    `book_draw`: a number in [0, 1) choosing a book move in proportion to its games
-    (search.py's book_choice="weighted" with rng.random() = book_draw); None: the most popular."""
+    Arguments left None take the engine's defaults.
+    `set`: search switches by name (search::Options::set), e.g. {"LEAF_MATE": False}.
+    `book_draw`: a number in [0, 1) choosing a book move in proportion to its games;
+    None: the most popular."""
     req = {"moves": list(moves), "explain": explain}
     if set:
         req["set"] = dict(set)
@@ -120,8 +131,9 @@ def evaluate(fen=None, moves=()):
 
 
 def features(fen=None, moves=()):
-    """The position summary from Rust, shaped like features.analyze() (colours as
-    chess.WHITE / chess.BLACK keys), so features.report() prints it."""
+    """The position summary (rust-engine/src/features.rs), colours as chess.WHITE /
+    chess.BLACK keys: material, and per side attacked, hanging {loose, en_prise}, trapped,
+    captures, king, mates."""
     req = {"moves": list(moves), "features": True}
     if fen is not None:
         req["fen"] = fen
@@ -132,7 +144,8 @@ def features(fen=None, moves=()):
 
 
 def candidates(board, positional=True, plans=False):
-    """The candidate generator's list for `board`, best first (candidates.generate's rows)."""
+    """The candidate generator's list for `board`, best first: rows with move, uci, score,
+    gain, reply, reasons, positional, threat_gain."""
     fen, moves = _history(board)
     return _get().request({"fen": fen, "moves": moves,
                            "candidates": {"positional": positional, "plans": plans}})
@@ -142,8 +155,65 @@ _switches = None
 
 
 def switches():
-    """The engine's search settings by their search.py names (its defaults)."""
+    """The engine's search settings by name, e.g. switches()["EQUAL_GAP"] (its defaults)."""
     global _switches
     if _switches is None:
         _switches = _get().request({"switches": True})
     return _switches
+
+
+def terms():
+    """Every evaluation term in order: [{"term", "label", "mg", "eg"}] with the textbook
+    weights (cp per unit, middlegame and endgame)."""
+    return _get().request({"terms": True})["terms"]
+
+
+def breakdown(board, us):
+    """Material and the scored terms from `us`'s side: {"phase", "material", "positional",
+    "total", "terms": [{"term", "label", "cp"}]}."""
+    e = evaluate(board.fen())
+    sign = 1 if us == chess.WHITE else -1
+    return {"phase": e["phase"], "material": sign * e["material"],
+            "positional": sign * e["positional"], "total": sign * e["total"],
+            "terms": [{"term": t["term"], "label": t["label"], "cp": sign * t["cp"]}
+                      for t in e["scored"]]}
+
+
+def hanging(board, colour):
+    """{"loose": [...], "en_prise": [...]} for `colour`'s pieces."""
+    return features(fen=board.fen())["sides"][colour]["hanging"]
+
+
+def trapped(board, colour):
+    """`colour`'s trapped pieces (en prise, no safe square)."""
+    return features(fen=board.fen())["sides"][colour]["trapped"]
+
+
+# Chess helpers for the tools.
+
+def board_from_moves(san_moves):
+    b = chess.Board()
+    for san in san_moves.split():
+        b.push_san(san)
+    return b
+
+
+def gives_mate(board, move):
+    board.push(move)
+    try:
+        return board.is_checkmate()
+    finally:
+        board.pop()
+
+
+def game_phase(board):
+    """0 (bare kings and pawns) to 24 (all pieces): knights and bishops 1, rooks 2, queens 4
+    (positional::game_phase)."""
+    units = {chess.KNIGHT: 1, chess.BISHOP: 1, chess.ROOK: 2, chess.QUEEN: 4}
+    return min(sum(units.get(p.piece_type, 0) for p in board.piece_map().values()), 24)
+
+
+def reason_text(reasons):
+    """Reasons for display: a discovered or double check replaces the plain "check"."""
+    named = any(r.startswith(("discovered check", "double check")) for r in reasons)
+    return ", ".join(r for r in reasons if not (named and r == "check"))

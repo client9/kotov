@@ -9,7 +9,7 @@ scores, for the same positions:
   - our search's top move,
   - a random legal move (baseline),
 and reports each move's *loss*: the win% Stockfish gives its best move minus the
-win% it gives the move (side to move's view, Lichess's win% curve, as in search.py).
+win% it gives the move (side to move's view, Lichess's win% curve, as in the engine).
 
 Each move is scored with `root_moves=[move]` at a fixed node budget, so all moves
 get the same effort. Results are cached on disk (data/cache/stockfish.sqlite, keyed
@@ -20,7 +20,6 @@ run-to-run noise of hash tables carried between positions (~2 points before).
 Usage:
     python bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast [--positions 600] [--nodes 1000000] [--jobs 10]
     python bench_stockfish.py data/games/games_2024-01_head.pgn   (Lichess blitz sample)
-    --python: our moves from the frozen Python reference instead of the Rust engine (FEN only, both).
 """
 
 import argparse
@@ -37,10 +36,7 @@ import chess
 import chess.engine
 
 from bench_games import DEFAULT_MIN_ELO, PLY_MAX, PLY_MIN, SOURCES, parse_plies, positions_from_pgn
-import engine
-import gencache
 import rust_client
-from search import analyze_moves
 
 WIN_K = 0.00368208
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "cache", "stockfish.sqlite")
@@ -48,7 +44,6 @@ _engine = None
 _nodes = None
 _db = None
 _engine_id = None
-_rust = False
 _use_book = True
 
 
@@ -60,11 +55,9 @@ def _win_of(info, turn):
     return win(info["score"].pov(turn).score(mate_score=100_000))
 
 
-def _init(path, nodes, use_book=True, rust=False):
-    global _engine, _nodes, _db, _engine_id, _rust, _use_book
-    import search
-    search.BOOK = use_book
-    _rust, _use_book = rust, use_book
+def _init(path, nodes, use_book=True):
+    global _engine, _nodes, _db, _engine_id, _use_book
+    _use_book = use_book
     _engine = chess.engine.SimpleEngine.popen_uci(path)
     _engine.configure({"Threads": 1, "Hash": 64})
     _engine_id = _engine.id.get("name", "stockfish")
@@ -96,8 +89,8 @@ def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = _analyse(board)
     best = chess.Move.from_uci(best_uci)
-    # The FEN alone, no game history (as the Python search here): same positions for both engines.
-    a = rust_client.analyze(fen=p["fen"], book=_use_book) if _rust else analyze_moves(board)
+    # The FEN alone, no game history.
+    a = rust_client.analyze(fen=p["fen"], book=_use_book)
     ranked = [m["uci"] for m in a["ranked"]]
     ours = chess.Move.from_uci(ranked[0]) if ranked else None
     rnd = random.Random(hashlib.sha1(p["fen"].encode()).hexdigest())
@@ -191,18 +184,14 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--stockfish", default=shutil.which("stockfish") or "stockfish")
     ap.add_argument("--save", help="write per-position rows as JSON")
-    ap.add_argument("--no-cache", action="store_true", help="don't cache generate() results (gencache.py)")
-    ap.add_argument("--no-book", action="store_true", help="search without the opening book (book.py)")
-    engine.add_argument(ap)
+    ap.add_argument("--no-book", action="store_true", help="search without the opening book")
     args = ap.parse_args(argv)
-    engine.configure(args)
-    if not engine.rust() and not args.no_cache:
-        gencache.enable()
+    rust_client.check_binary()
     pos = positions_from_pgn(args.path, args.positions, args.min_elo or DEFAULT_MIN_ELO[args.source],
                              source=args.source, plies=parse_plies(args.plies))
     print(f"{len(pos)} positions from {len({p['game'] for p in pos})} games ({args.source}, "
           f"mean Elo {sum(p['elo'] for p in pos) / len(pos):.0f})")
-    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book, engine.rust())) as pool:
+    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book)) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:

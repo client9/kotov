@@ -7,6 +7,7 @@ pub mod features;
 pub mod game;
 pub mod openings;
 pub mod positional;
+pub mod report;
 pub mod search;
 pub mod structures;
 pub mod tactics;

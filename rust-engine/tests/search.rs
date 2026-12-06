@@ -4,11 +4,13 @@ use human_chess::{
     positional::Weights,
     search::{Evaluation, Options, Ply, analyze, analyze_with_control},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use shakmaty::{CastlingMode, san::SanPlus, uci::UciMove};
 
-#[derive(Deserialize)]
+mod support;
+
+#[derive(Deserialize, Serialize)]
 struct Fixture {
     origin: String,
     moves: Vec<String>,
@@ -17,6 +19,8 @@ struct Fixture {
     evaluation: String,
     use_threat: bool,
     fallback: bool,
+    /// The analyze binary's response (the fields checked here; first exported from the
+    /// Python reference's analyze_moves).
     expected: Value,
 }
 
@@ -25,10 +29,10 @@ fn uci(mv: shakmaty::Move) -> String {
 }
 
 #[test]
-fn search_scores_lines_and_four_extension_regression_match_python() {
+fn search_scores_and_lines_match_the_golden_fixture() {
     let weights = Weights::fitted();
-    for line in include_str!("fixtures/search-5a2d85e.jsonl").lines() {
-        let case: Fixture = serde_json::from_str(line).unwrap();
+    let mut golden = support::Golden::open("search.jsonl");
+    for mut case in golden.cases::<Fixture>() {
         let mut game = Game::from_fen(&case.origin).unwrap();
         for mv in &case.moves {
             game.play_uci(mv).unwrap();
@@ -57,101 +61,58 @@ fn search_scores_lines_and_four_extension_regression_match_python() {
             short.and_then(|top| top.versus_next),
             explanation.describe_versus(1)
         );
-        let expected = case.expected;
         let fen = game.fen();
-        let rows = expected["ranked"].as_array().unwrap();
-        let order: Vec<_> = actual.ranked.iter().map(|row| uci(row.mv)).collect();
-        assert_eq!(
-            json!(order),
-            json!(rows.iter().map(|row| &row["uci"]).collect::<Vec<_>>()),
-            "{fen}"
-        );
-        for (row, expected) in actual.ranked.iter().zip(rows) {
-            let pv = row
-                .pv
-                .iter()
-                .map(|ply| match ply {
-                    Ply::Move(mv) => uci(*mv),
-                    Ply::Pass => "0000".to_owned(),
-                })
-                .collect::<Vec<_>>();
-            for (key, value) in [
-                ("score", json!(row.score)),
-                ("win", json!(row.win)),
-                ("pv_uci", json!(pv)),
-                ("pv", json!(row.pv_san(game.position()))),
-                ("cand_index", json!(row.candidate_index)),
-                ("vs_threat", json!(row.vs_threat)),
-                (
-                    "reasons",
-                    json!(
-                        row.reasons
-                            .iter()
-                            .map(|reason| reason.text(&weights))
-                            .collect::<Vec<_>>()
-                    ),
-                ),
-            ] {
-                assert_eq!(value, expected[key], "{key} for {} in {fen}", row.san);
-            }
-        }
-        for (row, line) in actual.ranked.iter().zip(explanation.lines) {
+        for (row, line) in actual.ranked.iter().zip(&explanation.lines) {
             assert_eq!(line.features.total(), row.score, "{} in {fen}", row.san);
         }
-        assert_eq!(json!(actual.nodes), expected["nodes"], "{fen}");
-        assert_eq!(json!(actual.stable), expected["stable"], "{fen}");
-        assert_eq!(json!(actual.verdict), expected["verdict"], "{fen}");
-        assert_eq!(
-            json!(actual.classification.kind),
-            expected["classification"]["kind"],
-            "{fen}"
-        );
-        assert_eq!(
-            json!(actual.classification.gap),
-            expected["classification"]["gap"],
-            "{fen}"
-        );
-        assert_eq!(
-            json!(actual.classification.second_label),
-            expected["classification"]["second_label"],
-            "{fen}"
-        );
-        assert_eq!(
-            json!(
-                actual
-                    .best_by_depth
+        let position = game.position();
+        let san = |mv| SanPlus::from_move(position.clone(), mv).to_string();
+        let ranked: Vec<_> = actual
+            .ranked
+            .iter()
+            .map(|row| {
+                let pv: Vec<_> = row
+                    .pv
                     .iter()
-                    .map(|(depth, _)| *depth)
-                    .collect::<Vec<_>>()
-            ),
-            expected["depths"],
-            "{fen}"
-        );
-        assert_eq!(
-            json!(
-                actual
-                    .best_by_depth
-                    .iter()
-                    .map(|(_, mv)| mv
-                        .map(|mv| { SanPlus::from_move(game.position().clone(), mv).to_string() }))
-                    .collect::<Vec<_>>()
-            ),
-            expected["best_by_depth"],
-            "{fen}"
-        );
-        if let Some(threat) = actual.threat {
-            assert_eq!(json!(uci(threat.mv)), expected["threat"]["uci"], "{fen}");
-            assert_eq!(json!(threat.win), expected["threat"]["win"], "{fen}");
-            assert_eq!(json!(threat.size), expected["threat"]["size"], "{fen}");
-            assert_eq!(
-                threat.real,
-                expected["threat"]["real"].as_bool().unwrap_or_default(),
-                "{fen}"
-            );
-        } else {
-            assert!(expected["threat"].is_null(), "{fen}");
+                    .map(|ply| match ply {
+                        Ply::Move(mv) => uci(*mv),
+                        Ply::Pass => "0000".to_owned(),
+                    })
+                    .collect();
+                json!({
+                    "move": row.san, "uci": uci(row.mv), "score": row.score, "win": row.win,
+                    "pv_uci": pv, "pv": row.pv_san(position), "cand_index": row.candidate_index,
+                    "vs_threat": row.vs_threat,
+                    "reasons": row.reasons.iter().map(|r| r.text(&weights)).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let threat = actual.threat.as_ref().map(|threat| {
+            json!({"uci": uci(threat.mv), "win": threat.win, "size": threat.size, "real": threat.real})
+        });
+        let found = json!({
+            "fen": fen.to_string(),
+            "ranked": ranked,
+            "nodes": actual.nodes,
+            "stable": actual.stable,
+            "verdict": actual.verdict,
+            "classification": {
+                "kind": actual.classification.kind,
+                "gap": actual.classification.gap,
+                "second_label": actual.classification.second_label,
+            },
+            "depths": actual.best_by_depth.iter().map(|(depth, _)| *depth).collect::<Vec<_>>(),
+            "best_by_depth": actual.best_by_depth.iter().map(|(_, mv)| mv.map(san)).collect::<Vec<_>>(),
+            "threat": threat,
+        });
+        if golden.updating() {
+            case.expected = found;
+            golden.record(&case);
+            continue;
         }
+        support::assert_subset(&found, &case.expected, &fen.to_string());
     }
+    golden.finish();
 }
 
 #[test]

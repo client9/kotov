@@ -35,15 +35,10 @@ import chess
 import chess.pgn
 
 import bench_stockfish as bs
-import engine
-import gencache
 import rust_client
-import positional
-from search import analyze_moves
 
 DEFAULT_SET = os.path.join("data", "positions", "game_positions.json")
-_SEARCH = {}      # extra analyze_moves arguments (--depth, --eval), set in each worker
-_RUST = False     # the Rust engine (engine.py; set in each worker by _init)
+_SEARCH = {}      # extra analyze arguments (--depth, --eval), set in each worker
 _CONSTS = {}      # --set switches, sent to the Rust engine with each request
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
 
@@ -68,7 +63,7 @@ def build(runs, n, seed, out, exclude=()):
                         seen.add(key)
                         pool.append({"fen": b.fen(), "run": os.path.basename(run.rstrip("/")),
                                      "game": os.path.basename(g["pgn"]), "ply": i,
-                                     "phase": positional.game_phase(b), "played": mv.uci()})
+                                     "phase": rust_client.game_phase(b), "played": mv.uci()})
                 b.push(mv)
     rng = random.Random(seed)
     pos = rng.sample(pool, min(n, len(pool)))
@@ -83,25 +78,18 @@ def build(runs, n, seed, out, exclude=()):
 def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = bs._analyse(board)
-    if _RUST:     # the Rust engine (rust_client.py); positions are FENs, no history (as here)
-        a = rust_client.analyze(fen=p["fen"], fallback_all=True, set=_CONSTS, **_SEARCH)
-    else:
-        a = analyze_moves(board, fallback_all=True, **_SEARCH)   # as in games (play.py)
+    # As in games (play.py); positions are FENs, no history.
+    a = rust_client.analyze(fen=p["fen"], fallback_all=True, set=_CONSTS, **_SEARCH)
     ours = a["ranked"][0]["uci"] if a["ranked"] else None
     w = best_win if ours == best_uci else bs._score_move(board, chess.Move.from_uci(ours))
     return {"fen": p["fen"], "phase": p["phase"], "best": best_uci, "ours": ours,
             "loss": max(0.0, best_win - w), "kind": a["classification"]["kind"]}
 
 
-def _init(stockfish, nodes, search_args, consts=(), rust=False):
-    global _RUST
+def _init(stockfish, nodes, search_args, consts=()):
     bs._init(stockfish, nodes, True)
     _SEARCH.update(search_args)
-    _RUST = rust
     _CONSTS.update(consts)
-    import search
-    for k, v in consts:            # --set NAME=VALUE: a search.py switch, for A/B runs
-        setattr(search, k, v)
 
 
 def phase_name(ph):
@@ -160,23 +148,20 @@ def main(argv=None):
     r.add_argument("--jobs", type=int, default=10)
     r.add_argument("--stockfish", default=shutil.which("stockfish") or "stockfish")
     r.add_argument("--depth", type=int, help="search depth (default: the engine's)")
-    r.add_argument("--eval", help="evaluation (search.EVALS; default: the engine's)")
+    r.add_argument("--eval", choices=rust_client.EVALS, help="evaluation (default: the engine's)")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                   help="switch a search setting by its search.py name (Python literal), e.g. LEAF_MATE=False: "
-                        "the Rust engine's switch (search::Options::set), or with --python the constant")
-    engine.add_argument(r)
+                   help="switch a search setting by name (search::Options::set; a Python literal), "
+                        "for A/B runs, e.g. LEAF_MATE=False")
     r.add_argument("--save")
     r.add_argument("--compare")
     args = ap.parse_args(argv)
     if args.cmd == "build":
         return build(args.runs, args.n, args.seed, args.out, args.exclude)
-    engine.configure(args)
-    if not engine.rust():
-        gencache.enable()
+    rust_client.check_binary()
     pos = json.load(open(args.positions))["positions"][:args.limit]
     search_args = {k: v for k, v in (("depth", args.depth), ("eval", args.eval)) if v is not None}
     with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, search_args,
-                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)], engine.rust())) as pool:
+                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)])) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:

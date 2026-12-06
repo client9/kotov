@@ -8,7 +8,7 @@ use human_chess::{
     explain::{Explanation, Feature, Features, explain},
     game::Game,
     openings::Openings,
-    positional::{Weights, game_phase},
+    positional::{Term, Weights, game_phase},
     search::{Analysis, DEFAULT_DEPTH, Evaluation, Options, Ply, analyze_with_book},
 };
 use serde::Deserialize;
@@ -30,16 +30,18 @@ struct Request {
     explain: bool,
     /// No search: the position's raw term values for fit_weights.py (evaluate_json).
     evaluate: bool,
-    /// No search: the position summary (features::analyze, features.py's analyze()).
+    /// No search: the position summary (features::analyze).
     features: bool,
-    /// No search: the candidate generator's list (candidates.generate), best first.
+    /// No search: the candidate generator's list (candidates::generate), best first.
     candidates: Option<Generate>,
-    /// No search: the search switches by their Python names, after `set`.
+    /// No search: the search switches by name, after `set`.
     switches: bool,
+    /// No search: every evaluation term in order, with its textbook weights (fit_weights.py).
+    terms: bool,
     /// A number in [0, 1) that picks a book move in proportion to its games (weighted play);
     /// leave out for the most popular accepted move.
     book_draw: Option<f64>,
-    /// Search switches by their search.py names, e.g. {"LEAF_MATE": false} (Options::set).
+    /// Search switches by name, e.g. {"LEAF_MATE": false} (Options::set).
     set: serde_json::Map<String, Value>,
 }
 
@@ -58,6 +60,7 @@ impl Default for Request {
             features: false,
             candidates: None,
             switches: false,
+            terms: false,
             book_draw: None,
             set: serde_json::Map::new(),
         }
@@ -290,6 +293,16 @@ fn run(
     if request.evaluate {
         return Ok(evaluate_json(&game, weights));
     }
+    if request.terms {
+        let textbook = Weights::textbook();
+        let terms: Vec<_> = Term::all()
+            .map(|term| {
+                let (mg, eg) = textbook.weight(term);
+                json!({"term": term.name(), "label": textbook.label(term), "mg": mg, "eg": eg})
+            })
+            .collect();
+        return Ok(json!({ "terms": terms }));
+    }
     if let Some(generate) = &request.candidates {
         return Ok(candidates_json(game.position(), generate, weights));
     }
@@ -331,7 +344,93 @@ fn run(
     Ok(response)
 }
 
+const USAGE: &str =
+    "usage: human-chess-analyze                 JSON requests on stdin, one per line
+       human-chess-analyze --report [--depth N] [--eval material|positional|plans] [--no-book]
+                           [--moves \"e4 e5 Nf3\"] [FEN]
+  --report prints the text report for one position: FEN (default: the initial position),
+  then --moves in SAN.";
+
+/// `--report`: the text report for one position.
+fn report(args: &[String]) -> Result<String, String> {
+    let mut depth = DEFAULT_DEPTH;
+    let mut evaluation = Evaluation::default();
+    let mut use_book = true;
+    let mut moves = String::new();
+    let mut fen = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--depth" => {
+                depth = value()?
+                    .parse()
+                    .map_err(|_| "--depth: a number from 1 to 6")?
+            }
+            "--eval" => {
+                evaluation = serde_json::from_value(json!(value()?))
+                    .map_err(|_| "--eval: material, positional or plans")?
+            }
+            "--no-book" => use_book = false,
+            "--moves" => moves = value()?.clone(),
+            "-h" | "--help" => return Err(USAGE.to_owned()),
+            _ if arg.starts_with("--") => return Err(format!("{arg}: unknown option\n{USAGE}")),
+            _ => fen.push(arg.as_str()),
+        }
+    }
+    if !(1..=6).contains(&depth) {
+        return Err("--depth: a number from 1 to 6".to_owned());
+    }
+    let mut game = if fen.is_empty() {
+        Game::default()
+    } else {
+        Game::from_fen(&fen.join(" ")).map_err(|error| error.to_string())?
+    };
+    for san in moves.split_whitespace() {
+        game.play_san(san).map_err(|error| error.to_string())?;
+    }
+    let weights = Weights::fitted();
+    let book = Book::bundled();
+    let options = Options {
+        depth,
+        evaluation,
+        ..Options::default()
+    };
+    let book = use_book.then_some(BookOptions {
+        book: &book,
+        draw: None,
+    });
+    let analysis = analyze_with_book(&game, &weights, options, book, &|| false, &mut |_, _| {})
+        .expect("uninterruptible search");
+    let explanation = explain(&game, &analysis, &weights).ok_or("invalid principal variation")?;
+    let summary = features::analyze(game.position(), game.fen().to_string());
+    let openings = Openings::bundled();
+    Ok(human_chess::report::report(
+        &game,
+        &analysis,
+        &explanation,
+        &summary,
+        openings.lookup(&game),
+        &weights,
+    ))
+}
+
 fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(first) = args.first() {
+        if first != "--report" {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+        match report(&args[1..]) {
+            Ok(text) => print!("{text}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
     let weights = Weights::fitted();
     let book = OnceLock::new();
     let openings = OnceLock::new();

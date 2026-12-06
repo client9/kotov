@@ -40,12 +40,9 @@ from multiprocessing import Pool
 import chess
 import chess.pgn
 
+import rust_client
 from openings import opening
-
-from positional import game_phase
-import search
-from search import EVALS
-import engine
+from rust_client import game_phase
 
 KS = (1, 3, 5)
 PLY_MIN, PLY_MAX, PER_GAME = 16, 80, 2
@@ -148,15 +145,16 @@ def score_position(args):
     board = chess.Board(pos["fen"])
     out = {**pos, "phase": phase_label(board), "legal": board.legal_moves.count()}
     for name in evals:
-        _, _, positional, plans = EVALS[name]
-        cands = engine.generate(board, positional=positional, plans=plans)
+        # The root generation of each evaluation: material only, + positional, + plans.
+        plans = name == "plans"
+        cands = rust_client.candidates(board, positional=name != "material", plans=plans)
         if plans:
             pr = next((c for c in cands if c["uci"] == pos["played"]), None)
             out[f"{name}:played_is_plan"] = bool(pr and any(r.startswith("plan (") for r in pr["reasons"]))
             out[f"{name}:n_plan"] = sum(any(r.startswith("plan (") for r in c["reasons"]) for c in cands)
         out[f"{name}:cand"] = next((i for i, c in enumerate(cands) if c["uci"] == pos["played"]), None)
         out[f"{name}:n_cand"] = len(cands)
-        r = engine.analyze(board, depth=depth, eval=name)
+        r = rust_client.analyze_board(board, depth=depth, eval=name)
         out[f"{name}:search"] = next((i for i, m in enumerate(r["ranked"]) if m["uci"] == pos["played"]), None)
         out[f"{name}:kind"] = r["classification"]["kind"]
     return out
@@ -226,17 +224,11 @@ def main(argv=None):
                     help=f"plies to sample from (default {PLY_MIN}-{PLY_MAX}; opening slice: 0-23)")
     ap.add_argument("--source", choices=SOURCES, default="lichess")
     ap.add_argument("--min-elo", type=int, default=None, help="default: 2200 lichess, 2400 broadcast")
-    ap.add_argument("--depth", type=int, default=search.DEFAULT_DEPTH)
+    ap.add_argument("--depth", type=int, default=rust_client.DEFAULT_DEPTH)
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--evals", default="material,positional")
-    ap.add_argument("--no-cache", action="store_true",
-                    help="don't cache generate() results on disk (gencache.py)")
-    engine.add_argument(ap)
     args = ap.parse_args(argv)
-    engine.configure(args)
-    if not args.no_cache:
-        import gencache
-        gencache.enable()
+    rust_client.check_binary()
     evals = args.evals.split(",")
 
     t0 = time.time()

@@ -233,3 +233,52 @@ fn batch_analysis_recovers_after_a_bad_request_and_explains_the_score() {
         lines[1]["explanation"]["lines"][0]["features"]["total"]
     );
 }
+
+#[test]
+fn the_text_report_names_the_threat_the_candidates_and_the_reasons() {
+    // Scholar position: Black must stop Qxf7#.
+    let output = Command::new(env!("CARGO_BIN_EXE_human-chess-analyze"))
+        .args(["--report", "--depth", "3", "--moves", "e4 e5 Bc4 Nc6 Qh5"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "FEN: r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3",
+        "Opening: Bishop's Opening (C23)",
+        "== Black (to move) ==",
+        "!! THREATENS MATE (if it were its move): Qxf7#",
+        "Threat: if Black passed, White would play Qxf7#",
+        "1. g6",
+        "Best: g6",
+        "vs Nf6 (0%): checkmate (g6 no mate, Nf6 gets mated).",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+    let bad = Command::new(env!("CARGO_BIN_EXE_human-chess-analyze"))
+        .args(["--report", "--moves", "e4 e4"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}
+
+#[test]
+fn the_text_report_shows_the_structure_and_plans() {
+    let output = Command::new(env!("CARGO_BIN_EXE_human-chess-analyze"))
+        .args([
+            "--report",
+            "--depth",
+            "1",
+            "--no-book",
+            "--moves",
+            "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 O-O Qc2 Nbd7 Nf3 Re8",
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Structure: Carlsbad"), "{text}");
+    assert!(
+        text.contains("Plans for White: minority attack b4-b5"),
+        "{text}"
+    );
+}

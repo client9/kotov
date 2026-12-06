@@ -2,8 +2,8 @@
 Search benchmark on Lichess puzzles: does searching the candidates rank the
 solution higher than the candidate generator alone?
 
-For each puzzle, records the solution's rank before search (candidates.py order)
-and after search (search.py), plus the stability check and classification, so
+For each puzzle, records the solution's rank before search (the candidate generator's
+order) and after search, plus the stability check and classification, so
 we can see whether "stable" / "only move" verdicts are actually more reliable.
 
 Usage:
@@ -11,21 +11,15 @@ Usage:
 """
 
 import argparse
+import ast
 import json
 import time
 from collections import defaultdict
-import ast
 from multiprocessing import Pool
 
-import chess
-
-import engine
-import gencache
 import rust_client
 from bench_puzzles import iter_puzzles, open_puzzles, puzzle_position, rating_band
-from candidates import MATE
-from features import gives_mate
-from search import DEFAULT_DEPTH, DEFAULT_EVAL, EVALS, analyze_moves
+from rust_client import DEFAULT_DEPTH, DEFAULT_EVAL, EVALS, MATE, gives_mate
 
 KS = (1, 3, 5)
 
@@ -36,15 +30,13 @@ def _rank(rows, first, mates_in_one):
     return next((i for i, r in enumerate(rows) if r["uci"] == first.uci()), None)
 
 
-def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, rust=False, consts=()):
+def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, consts=()):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
     t0 = time.time()
-    if rust:      # the Rust engine (rust_client.py), with the setup move as history
-        r = rust_client.analyze_board(board, depth=depth, eval=eval, set=dict(consts))
-    else:
-        r = analyze_moves(board, depth=depth, eval=eval)
+    # The setup move is the game history (repetition).
+    r = rust_client.analyze_board(board, depth=depth, eval=eval, set=dict(consts))
     elapsed = time.time() - t0
     # Candidate order = root order before search (depth-independent).
     cand_rows = sorted(r["ranked"], key=lambda x: x["cand_index"])
@@ -136,8 +128,8 @@ def format_miss(r):
 
 
 def _score(args):
-    row, depth, eval, rust, consts = args
-    return score_puzzle(row, depth, eval, rust, consts)
+    row, depth, eval, consts = args
+    return score_puzzle(row, depth, eval, consts)
 
 
 def sign_test(won, lost):
@@ -165,12 +157,6 @@ def format_comparison(old, new):
     return "\n".join(lines)
 
 
-def _set_consts(consts):
-    import search
-    for k, v in consts:            # --set NAME=VALUE: a search.py switch, for A/B runs
-        setattr(search, k, v)
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("path")
@@ -186,28 +172,22 @@ def main(argv=None):
     ap.add_argument("--save", help="write per-puzzle results (JSON) for a later --compare")
     ap.add_argument("--compare", help="results JSON from an earlier --save: list puzzles solved/lost at top-1")
     ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
-                    help="switch a search setting by its search.py name, for A/B runs (as bench_positions.py): "
-                         "the Rust engine's switch (search::Options::set), or with --python the constant")
-    ap.add_argument("--no-cache", action="store_true",
-                    help="don't cache generate() results on disk (gencache.py)")
-    engine.add_argument(ap)
+                    help="switch a search setting by name (search::Options::set; a Python literal), "
+                         "for A/B runs, e.g. LEAF_MATE=False")
     args = ap.parse_args(argv)
-    engine.configure(args)
-    if not engine.rust() and not args.no_cache:
-        gencache.enable()
+    rust_client.check_binary()
 
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.offset + args.limit))[args.offset:]
     consts = [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)]
-    work = [(row, args.depth, args.eval, engine.rust(), consts if engine.rust() else ()) for row in rows]
-    _set_consts(consts)
+    work = [(row, args.depth, args.eval, consts) for row in rows]
     if args.jobs > 1:
-        with Pool(args.jobs, initializer=_set_consts, initargs=(consts,)) as pool:
+        with Pool(args.jobs) as pool:
             results = pool.map(_score, work, chunksize=8)
     else:
         results = [_score(w) for w in work]
-    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}  ({engine.name()})  "
+    print(f"Puzzles: {len(results)}  depth {args.depth}  eval {args.eval}  "
           f"({time.time() - t0:.0f}s wall)\n")
     print(format_summary(summarize(results)))
     if args.save:

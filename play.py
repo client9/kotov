@@ -2,7 +2,7 @@
 Play full games and write them as PGN with our reasoning.
 
 Players (--white / --black):
-  us                 our engine (--depth, --book-choice, --no-book, --seed; the Rust engine, --python the reference)
+  us                 our engine (--depth, --book-choice, --no-book, --seed)
   human              you, typing moves (SAN or UCI) in the terminal; "resign" resigns
   stockfish          Stockfish at full strength (--movetime per move)
   stockfish:1600     Stockfish limited to UCI_Elo 1600 (1320..3190)
@@ -37,12 +37,9 @@ import chess
 import chess.engine
 import chess.pgn
 
-import engine
-import explain
 import openings
 import rust_client
-import search
-from candidates import reason_text
+from rust_client import reason_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAYED_DIR = os.path.join(HERE, "data", "played")
@@ -70,32 +67,19 @@ def engine_version():
 # ---------------------------------------------------------------------------
 
 class Ours:
-    def __init__(self, depth=search.DEFAULT_DEPTH, book_choice="popular", use_book=True, seed=None,
-                 explain=True, rust=None):
+    def __init__(self, depth=rust_client.DEFAULT_DEPTH, book_choice="popular", use_book=True, seed=None,
+                 explain=True):
         self.depth, self.book_choice, self.use_book, self.explain = depth, book_choice, use_book, explain
-        self.rust = engine.rust() if rust is None else rust      # None: engine.py's choice
         self.rng = random.Random(seed)
-        self.name = (f"human-chess {engine_version()} d{depth} " + (book_choice if use_book else "nobook")
-                     + (" rust" if rust else ""))
+        self.name = f"human-chess {engine_version()} d{depth} " + (book_choice if use_book else "nobook")
 
     def analyze(self, board):
-        if self.rust:
-            t = time.time()
-            draw = self.rng.random() if self.use_book and self.book_choice == "weighted" else None
-            a = rust_client.analyze_board(board, depth=self.depth, book=self.use_book, fallback_all=True,
-                                          explain=self.explain, book_draw=draw)
-            e = a.pop("explanation", None)
-            return {"analysis": a, "explanation": e, "seconds": round(time.time() - t, 2)}
-        saved = search.BOOK
-        search.BOOK = self.use_book
-        try:
-            t = time.time()
-            a = search.analyze_moves(board, depth=self.depth, book_choice=self.book_choice,
-                                     rng=self.rng, fallback_all=True)
-            e = explain.explain(board, analysis=a) if self.explain else None
-            return {"analysis": a, "explanation": e, "seconds": round(time.time() - t, 2)}
-        finally:
-            search.BOOK = saved
+        t = time.time()
+        draw = self.rng.random() if self.use_book and self.book_choice == "weighted" else None
+        a = rust_client.analyze_board(board, depth=self.depth, book=self.use_book, fallback_all=True,
+                                      explain=self.explain, book_draw=draw)
+        e = a.pop("explanation", None)
+        return {"analysis": a, "explanation": e, "seconds": round(time.time() - t, 2)}
 
     def play(self, board):
         info = self.analyze(board)
@@ -148,8 +132,7 @@ class Human:
 
 def make_player(spec, args):
     if spec == "us":
-        return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain,
-                    getattr(args, "rust", None))
+        return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain)
     if spec == "human":
         return Human()
     if spec == "stockfish":
@@ -204,7 +187,7 @@ def comment(info):
     if len(ranked) == 1:
         text = f"{head} only legal candidate"
     elif a["verdict"] == "roughly equal":
-        close = [r for r in ranked[:4] if best["win"] - r["win"] < search.EQUAL_GAP] or ranked[:2]
+        close = [r for r in ranked[:4] if best["win"] - r["win"] < rust_client.switches()["EQUAL_GAP"]] or ranked[:2]
         text = f"{head} roughly equal: " + ", ".join(f"{r['move']} {r['win']:.0f}%" for r in close)
         if not a["stable"]:
             text += f" (best by depth {'/'.join(map(str, a['best_by_depth']))})"
@@ -220,8 +203,7 @@ def comment(info):
     e = info.get("explanation")
     if e and e["versus"]:
         v = e["versus"][0]
-        why = v["reason"] if "reason" in v else explain._describe(v["diffs"], best["move"], v["move"])
-        text += f". vs {v['move']}: {why}"
+        text += f". vs {v['move']}: {v['reason']}"
     return text
 
 
@@ -367,7 +349,7 @@ def main():
     ap.add_argument("--black", default="stockfish:1320")
     ap.add_argument("--fen")
     ap.add_argument("--moves", help='opening moves in SAN, e.g. "e4 c5 Nf3"')
-    ap.add_argument("--depth", type=int, default=search.DEFAULT_DEPTH)
+    ap.add_argument("--depth", type=int, default=rust_client.DEFAULT_DEPTH)
     ap.add_argument("--book-choice", choices=["popular", "weighted"], default="popular")
     ap.add_argument("--no-book", action="store_true")
     ap.add_argument("--no-explain", action="store_true", help="leave out the 'vs second move' explanation")
@@ -376,9 +358,8 @@ def main():
     ap.add_argument("--max-moves", type=int, default=150)
     ap.add_argument("--referee-nodes", type=int, default=REFEREE_NODES, help="0 = no referee")
     ap.add_argument("--out", default=PLAYED_DIR)
-    engine.add_argument(ap)
     args = ap.parse_args()
-    engine.configure(args)
+    rust_client.check_binary()
     use_referee = args.referee_nodes > 0 and shutil.which("stockfish")
     white, black = make_player(args.white, args), make_player(args.black, args)
     referee = Referee(args.referee_nodes) if use_referee else None

@@ -25,7 +25,7 @@ from collections import Counter, defaultdict
 
 import chess
 
-from features import captures, hanging
+import rust_client
 
 
 # ---------------------------------------------------------------------------
@@ -91,11 +91,12 @@ def score_hanging_piece(row):
         return result
 
     name = chess.square_name(target)
-    h = hanging(board, victim)
+    summary = rust_client.features(fen=board.fen())["sides"]
+    h = summary[victim]["hanging"]
     en_prise = h["en_prise"]
     entry = next((e for e in en_prise if e["square"] == name), None)
 
-    caps = captures(board, solver)
+    caps = summary[solver]["captures"]
     sol_cap = next((c for c in caps if c["uci"] == first.uci()), None)
 
     # Ranking keys match the features' sort order: mates first, then material.

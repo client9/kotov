@@ -1,11 +1,9 @@
 import io
-import time
 
 import chess
 import chess.pgn
 
 import play
-import uci
 
 
 def test_self_play_game_finishes_with_legal_pgn():
@@ -40,48 +38,6 @@ def test_comment_for_empty_generator_position():
     mv, info = play.Ours(depth=1).play(board)
     assert mv in board.legal_moves
     assert play.comment(info).startswith(f"{info['analysis']['ranked'][0]['win']:.0f}%")
-
-
-def run_uci(commands, wait=5.0):
-    lines = []
-    e = uci.Engine(out=lines.append)
-    for c in commands:
-        e.handle(c)
-    deadline = time.time() + wait
-    while time.time() < deadline and not any(x.startswith("bestmove") for x in lines):
-        time.sleep(0.05)
-    return lines
-
-
-def test_uci_handshake():
-    lines = run_uci(["uci", "isready"])
-    assert lines[0].startswith("id name")
-    assert "uciok" in lines and lines[-1] == "readyok"
-
-
-def test_uci_go_depth_gives_legal_bestmove():
-    lines = run_uci(["position startpos moves e2e4 e7e5 g1f3", "go depth 1"])
-    best = [x for x in lines if x.startswith("bestmove")]
-    assert len(best) == 1
-    board = chess.Board()
-    for u in ("e2e4", "e7e5", "g1f3"):
-        board.push_uci(u)
-    assert chess.Move.from_uci(best[0].split()[1]) in board.legal_moves
-    assert any(x.startswith("info depth 1 score") for x in lines)
-
-
-def test_uci_stop_answers_once():
-    lines = []
-    e = uci.Engine(out=lines.append)
-    e.handle("position fen r1bqkb1r/p4pp1/2p2n1p/n3p1N1/8/8/PPPPBPPP/RNBQK2R w KQkq - 0 9")
-    e.handle("go infinite")
-    time.sleep(0.5)
-    e.handle("stop")
-    e.stop(wait=True)
-    best = [x for x in lines if x.startswith("bestmove")]
-    assert len(best) == 1
-    board = chess.Board("r1bqkb1r/p4pp1/2p2n1p/n3p1N1/8/8/PPPPBPPP/RNBQK2R w KQkq - 0 9")
-    assert chess.Move.from_uci(best[0].split()[1]) in board.legal_moves
 
 
 def test_export_reads_our_comments_back():
