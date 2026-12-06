@@ -20,7 +20,7 @@ fn every_term_matches_the_python_reference() {
     let fitted = Weights::fitted();
     let textbook = Weights::textbook();
     assert_eq!(fitted.scale, 0.5);
-    for line in include_str!("fixtures/positional-91efaef.jsonl").lines() {
+    for line in include_str!("fixtures/positional-5a2d85e.jsonl").lines() {
         let case: Fixture = serde_json::from_str(line).unwrap();
         let game = Game::from_fen(&case.fen).unwrap_or_else(|err| panic!("{}: {err}", case.fen));
         let position = game.position();

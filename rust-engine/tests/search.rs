@@ -27,7 +27,7 @@ fn uci(mv: shakmaty::Move) -> String {
 #[test]
 fn search_scores_lines_and_four_extension_regression_match_python() {
     let weights = Weights::fitted();
-    for line in include_str!("fixtures/search-91efaef.jsonl").lines() {
+    for line in include_str!("fixtures/search-5a2d85e.jsonl").lines() {
         let case: Fixture = serde_json::from_str(line).unwrap();
         let mut game = Game::from_fen(&case.origin).unwrap();
         for mv in &case.moves {

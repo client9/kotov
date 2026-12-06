@@ -73,7 +73,7 @@ impl Row {
 #[test]
 fn candidate_scores_reasons_order_and_plans_match_python() {
     let weights = Weights::fitted();
-    for line in include_str!("fixtures/candidates-91efaef.jsonl").lines() {
+    for line in include_str!("fixtures/candidates-5a2d85e.jsonl").lines() {
         let case: Fixture = serde_json::from_str(line).unwrap();
         let game = Game::from_fen(&case.fen).unwrap_or_else(|err| panic!("{}: {err}", case.fen));
         let position = game.position();
