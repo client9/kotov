@@ -119,6 +119,38 @@ bench-heldout: $(RUST_BIN)
 bench-search: $(RUST_BIN)
 	$(PY) bench_search.py $(PUZZLES) --limit 2000 --jobs 10
 
+# Focused puzzle sets (puzzle_sets.py; frozen in git): each file is a dev half, then a
+# held-out half of the same size. Same keep rule: choose on dev, confirm on held-out.
+#   hard:    rating >= 1500 without mateIn1 / mateIn2 / oneMove (800 + 800, from $(PUZZLES))
+#   endgame: theme endgame without mate / oneMove (2,000 + 2,000, from the 300k sample)
+# Compare with the last run: make bench-hard COMPARE=1
+HARD_PUZZLES = data/puzzles_hard.csv
+ENDGAME_PUZZLES = data/puzzles_endgame.csv
+HARD_DEV = data/cache/hard_results.json
+HARD_HELDOUT = data/cache/hard_heldout_results.json
+ENDGAME_DEV = data/cache/endgame_results.json
+ENDGAME_HELDOUT = data/cache/endgame_heldout_results.json
+
+# Rebuild the frozen sets (needs make puzzles); only when deliberately changing them.
+puzzle-sets:
+	$(PY) puzzle_sets.py
+
+bench-hard: $(RUST_BIN)
+	$(PY) bench_search.py $(HARD_PUZZLES) --limit 800 --jobs 10 --save $(HARD_DEV).new $(if $(COMPARE),--compare $(HARD_DEV))
+	mv $(HARD_DEV).new $(HARD_DEV)
+
+bench-hard-heldout: $(RUST_BIN)
+	$(PY) bench_search.py $(HARD_PUZZLES) --offset 800 --limit 800 --jobs 10 --save $(HARD_HELDOUT).new $(if $(COMPARE),--compare $(HARD_HELDOUT))
+	mv $(HARD_HELDOUT).new $(HARD_HELDOUT)
+
+bench-endgame: $(RUST_BIN)
+	$(PY) bench_search.py $(ENDGAME_PUZZLES) --limit 2000 --jobs 10 --save $(ENDGAME_DEV).new $(if $(COMPARE),--compare $(ENDGAME_DEV))
+	mv $(ENDGAME_DEV).new $(ENDGAME_DEV)
+
+bench-endgame-heldout: $(RUST_BIN)
+	$(PY) bench_search.py $(ENDGAME_PUZZLES) --offset 2000 --limit 2000 --jobs 10 --save $(ENDGAME_HELDOUT).new $(if $(COMPARE),--compare $(ENDGAME_HELDOUT))
+	mv $(ENDGAME_HELDOUT).new $(ENDGAME_HELDOUT)
+
 bench-explain: $(RUST_BIN)
 	$(PY) bench_explain.py $(PUZZLES) --limit 1000 --jobs 10
 
@@ -136,4 +168,4 @@ bench-games: $(RUST_BIN)
 bench-stockfish-blitz: $(RUST_BIN)
 	$(PY) bench_stockfish.py data/games/games_2024-01_head.pgn --positions 600 --jobs 10
 
-.PHONY: rust test-rust env play bench-play bench-positions blunder-report test bench-dev bench-heldout openings book broadcast-feb puzzles evals games broadcast fit bench bench-candidates bench-search bench-explain bench-games bench-masters bench-stockfish bench-stockfish-blitz
+.PHONY: puzzle-sets bench-hard bench-hard-heldout bench-endgame bench-endgame-heldout rust test-rust env play bench-play bench-positions blunder-report test bench-dev bench-heldout openings book broadcast-feb puzzles evals games broadcast fit bench bench-candidates bench-search bench-explain bench-games bench-masters bench-stockfish bench-stockfish-blitz
