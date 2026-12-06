@@ -31,7 +31,7 @@ fn replays_standard_castling_in_uci_and_san() {
 }
 
 #[test]
-fn en_passant_notation_matches_python_for_a_pinned_pawn() {
+fn en_passant_notation_for_a_pinned_pawn() {
     let mut game = Game::from_fen("k3r3/8/8/3pP3/8/8/8/4K3 w - d6 0 1").unwrap();
     assert_eq!(game.epd().to_string(), "k3r3/8/8/3pP3/8/8/8/4K3 w - -");
     assert_eq!(game.fen().to_string(), "k3r3/8/8/3pP3/8/8/8/4K3 w - - 0 1");

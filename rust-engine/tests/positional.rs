@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Color, Position};
 
 mod support;
+use support::moves;
 
 #[derive(Deserialize, Serialize)]
 struct Fixture {
@@ -139,7 +140,7 @@ fn promotion_next_counts_a_pawn_no_quiet_reply_stops() {
         0.0
     );
     // After ...g2+ (Kf1), g1=Q is lost to Bxg1, and gxf1=Q would take the king: no
-    // promotion (the Python reference counted the king capture until this port found it).
+    // promotion (the old Python engine counted the king capture until the Rust port found it).
     assert_eq!(
         promotion_next(
             "6k1/5p2/4p3/P1B5/2P1P2P/5n2/Rb2r1p1/5K2 w - - 1 35",
@@ -149,9 +150,9 @@ fn promotion_next_counts_a_pawn_no_quiet_reply_stops() {
     );
 }
 
-// Term counts and the evaluation (ported from tests/test_positional.py).
+// Term counts and the evaluation.
 
-/// `color`'s count of `term` (Python's side_counts(board, color)[term]).
+/// `color`'s count of `term`.
 fn count_in(game: &Game, color: Color, term: Term) -> f64 {
     let breakdown = Weights::fitted().breakdown(game.position(), color);
     breakdown.terms[term as usize].ours
@@ -159,10 +160,6 @@ fn count_in(game: &Game, color: Color, term: Term) -> f64 {
 
 fn count(fen: &str, term: Term) -> f64 {
     count_in(&Game::from_fen(fen).unwrap(), Color::White, term)
-}
-
-fn moves(san: &str) -> Game {
-    Game::from_san_moves(san).unwrap()
 }
 
 #[test]

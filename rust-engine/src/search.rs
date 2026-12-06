@@ -6,12 +6,14 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, Move, Position, Role, Square, san::SanPlus, uci::UciMove};
+use shakmaty::{
+    CastlingMode, Chess, Move, MoveList, Position, Role, Square, san::SanPlus, uci::UciMove,
+};
 
 use crate::{
     book::{BookOptions, BookPosition},
     candidates::{Reason, generate},
-    game::{Game, ordered_moves, pass},
+    game::{Game, ordered_moves, pass, sort_moves},
     notation::san,
     positional::{Weights, material},
     tactics::{
@@ -238,6 +240,9 @@ struct Line {
     score: i32,
     reversed_pv: Vec<Ply>,
     ending: Ending,
+    /// Set by the node right after a root move: the score (for the side to move there) of
+    /// playing the threat found at the root, when it was searched.
+    threat_reply: Option<i32>,
 }
 
 impl Line {
@@ -246,6 +251,7 @@ impl Line {
             score,
             reversed_pv: Vec::new(),
             ending,
+            threat_reply: None,
         }
     }
 
@@ -545,7 +551,6 @@ pub fn analyze_with(
             let spent = u8::from(
                 options.extensions > 0 && options.extends(&next, has_mate_threat(&root.reasons)),
             );
-            search.threat_score = None;
             let node = Node {
                 depth: d - 1 + spent,
                 ply: 1,
@@ -573,8 +578,8 @@ pub fn analyze_with(
                 win: round_win(win_probability(line.score, scale)),
                 pv: line.reversed_pv,
                 ending: line.ending,
-                vs_threat: search
-                    .threat_score
+                vs_threat: line
+                    .threat_reply
                     .map(|score| round_win(win_probability(-score, scale))),
             });
         }
@@ -884,8 +889,8 @@ struct Searcher<'a> {
     options: Options,
     cancelled: &'a dyn Fn() -> bool,
     nodes: u64,
+    /// The threat found at the root, searched first right after each root move.
     threat: Option<UciMove>,
-    threat_score: Option<i32>,
     cache: HashMap<Chess, Rc<[SearchMove]>>,
 }
 
@@ -903,7 +908,6 @@ impl<'a> Searcher<'a> {
             cancelled,
             nodes: 0,
             threat: None,
-            threat_score: None,
             cache: HashMap::new(),
         }
     }
@@ -952,11 +956,14 @@ impl<'a> Searcher<'a> {
     ) -> Result<Line, Cancelled> {
         self.check_cancelled()?;
         self.nodes += 1;
-        if position.is_checkmate() {
-            return Ok(Line::leaf(-(MATE - node.ply), Ending::Mate));
-        }
-        if position.is_stalemate() {
-            return Ok(Line::leaf(0, Ending::Draw(Draw::Stalemate)));
+        // Generated once: they decide mate and stalemate, and a line's end searches them.
+        let legal = position.legal_moves();
+        if legal.is_empty() {
+            return Ok(if position.is_check() {
+                Line::leaf(-(MATE - node.ply), Ending::Mate)
+            } else {
+                Line::leaf(0, Ending::Draw(Draw::Stalemate))
+            });
         }
         if position.is_insufficient_material() {
             return Ok(Line::leaf(0, Ending::Draw(Draw::InsufficientMaterial)));
@@ -968,7 +975,7 @@ impl<'a> Searcher<'a> {
             return Ok(Line::leaf(0, Ending::Draw(Draw::Repetition)));
         }
         if node.depth == 0 {
-            return self.quiescence(position, window, node.ply, 0, true);
+            return self.quiescence_with(position, legal, window, node.ply, 0, true);
         }
 
         let moves = self.candidates(position);
@@ -985,6 +992,7 @@ impl<'a> Searcher<'a> {
             .copied()
             .filter(|candidate| Some(candidate.mv) != forced);
         let mut best = Line::leaf(-INF, Ending::Evaluation);
+        let mut threat_reply = None;
         if node.allow_pass
             && let Some(passed) = pass(position)
         {
@@ -1017,23 +1025,39 @@ impl<'a> Searcher<'a> {
             };
             let line = self.negamax(&next, window.reversed(), child)?;
             if forced == Some(candidate.mv) {
-                self.threat_score = Some(-line.score);
+                threat_reply = Some(-line.score);
             }
             if -line.score > best.score {
                 best = line.with_parent(Ply::Move(candidate.mv));
             }
             window.alpha = window.alpha.max(best.score);
         }
-        Ok(if best.score == -INF {
+        let mut result = if best.score == -INF {
             self.evaluate(position)
         } else {
             best
-        })
+        };
+        result.threat_reply = threat_reply;
+        Ok(result)
     }
 
     fn quiescence(
         &mut self,
         position: &Chess,
+        window: Window,
+        ply: i32,
+        depth: u8,
+        escapes: bool,
+    ) -> Result<Line, Cancelled> {
+        let legal = position.legal_moves();
+        self.quiescence_with(position, legal, window, ply, depth, escapes)
+    }
+
+    /// [`Self::quiescence`] with the position's legal moves already generated.
+    fn quiescence_with(
+        &mut self,
+        position: &Chess,
+        legal: MoveList,
         mut window: Window,
         ply: i32,
         depth: u8,
@@ -1042,7 +1066,7 @@ impl<'a> Searcher<'a> {
         self.check_cancelled()?;
         self.nodes += 1;
         let in_check = position.is_check();
-        let mut moves = ordered_moves(position);
+        let mut moves = sort_moves(position, legal);
         if moves.is_empty() {
             return Ok(if in_check {
                 Line::leaf(-(MATE - ply), Ending::Mate)
@@ -1071,7 +1095,7 @@ impl<'a> Searcher<'a> {
             }
             let evaluation = self.evaluate(position);
             let stand = if depth == 0 && escapes && self.options.stand_pat_escapes {
-                self.stand_pat(position, evaluation, window, ply)?
+                self.stand_pat(position, &moves, evaluation, window, ply)?
             } else {
                 evaluation
             };
@@ -1108,9 +1132,11 @@ impl<'a> Searcher<'a> {
         Ok(best)
     }
 
+    /// `moves`: the position's legal moves, in `ordered_moves`' order.
     fn stand_pat(
         &mut self,
         position: &Chess,
+        moves: &[Move],
         evaluation: Line,
         mut window: Window,
         ply: i32,
@@ -1127,7 +1153,6 @@ impl<'a> Searcher<'a> {
             return Ok(best);
         }
         window.alpha = window.alpha.max(best.score);
-        let moves = ordered_moves(position);
         for (square, _) in losses {
             for mv in moves
                 .iter()

@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::HashSet, fmt, num::NonZeroU32};
+use std::{collections::HashSet, fmt, num::NonZeroU32};
 
 use shakmaty::{
     CastlingMode, Chess, Color, EnPassantMode, FromSetup, Move, MoveList, Position, PositionError,
@@ -165,28 +165,46 @@ fn repetition_key(position: &Chess) -> Zobrist64 {
 /// moves; higher squares first). The order decides ties between equal replies, mates and
 /// main lines, so changing it changes results.
 pub(crate) fn ordered_moves(position: &Chess) -> MoveList {
+    sort_moves(position, position.legal_moves())
+}
+
+/// `moves`, the legal moves of `position`, in [`ordered_moves`]' order (for a caller that
+/// already generated them).
+pub(crate) fn sort_moves(position: &Chess, mut moves: MoveList) -> MoveList {
     let in_check = position.is_check();
-    let mut moves = position.legal_moves();
-    moves.sort_unstable_by_key(|mv| {
-        let from = mv.from().expect("standard chess move").to_u32();
-        let to = mv.to().to_u32();
-        let kind = if in_check && mv.role() == Role::King {
-            0
-        } else if mv.is_castle() {
-            2
-        } else if mv.role() != Role::Pawn {
-            1
-        } else if mv.is_en_passant() {
-            6
-        } else if mv.is_capture() {
-            3
-        } else if from.abs_diff(to) == 16 {
-            5
-        } else {
-            4
-        };
-        let promotion = mv.promotion().map_or(0, |role| role as u32);
-        (kind, Reverse(from), Reverse(to), Reverse(promotion))
-    });
+    // Each move's key is computed once, then the (key, move) pairs are sorted: a key
+    // function passed to sort_by_key runs on every comparison, and that made this sort 45%
+    // of the search's time (sort_by_cached_key is slower here, as it sorts indices).
+    let mut keyed: Vec<_> = moves
+        .iter()
+        .map(|&mv| (order_key(mv, in_check), mv))
+        .collect();
+    keyed.sort_unstable_by_key(|&(key, _)| key);
+    moves.clear();
+    moves.extend(keyed.into_iter().map(|(_, mv)| mv));
     moves
+}
+
+/// The move's place in [`ordered_moves`] as one number: its kind, then the higher
+/// from-square, the higher to-square and the higher promotion first. Unique per move.
+fn order_key(mv: Move, in_check: bool) -> u32 {
+    let from = mv.from().expect("standard chess move").to_u32();
+    let to = mv.to().to_u32();
+    let kind = if in_check && mv.role() == Role::King {
+        0
+    } else if mv.is_castle() {
+        2
+    } else if mv.role() != Role::Pawn {
+        1
+    } else if mv.is_en_passant() {
+        6
+    } else if mv.is_capture() {
+        3
+    } else if from.abs_diff(to) == 16 {
+        5
+    } else {
+        4
+    };
+    let promotion = mv.promotion().map_or(0, |role| role as u32);
+    (kind << 15) | ((63 - from) << 9) | ((63 - to) << 3) | (7 - promotion)
 }

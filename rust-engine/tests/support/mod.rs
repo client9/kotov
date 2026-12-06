@@ -1,16 +1,32 @@
+//! Shared test helpers: games from SAN moves or a FEN, and the golden fixtures.
+//!
 //! Golden fixtures: one JSON case per line in tests/fixtures/, each with the engine's
-//! expected output. They were first exported from the Python reference engine (parity);
-//! now they pin the current engine's results. After a deliberate change to the search,
+//! expected output. They were first exported from the old Python engine (when the Rust
+//! port had to match it); now they pin the current engine's results. After a deliberate change to the search,
 //! evaluation or candidates, regenerate them with
 //!
 //!     UPDATE_FIXTURES=1 cargo test --release --manifest-path rust-engine/Cargo.toml
 //!
 //! and review the diff (`git diff rust-engine/tests/fixtures/`) like any other change.
 
+// Each test file compiles this module and uses only part of it.
+#![allow(dead_code)]
+
 use std::path::PathBuf;
 
+use human_chess::game::Game;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+
+/// The game after these SAN moves from the initial position ("e4 e5 Nf3").
+pub fn moves(san: &str) -> Game {
+    Game::from_san_moves(san).unwrap()
+}
+
+/// A game starting from this FEN.
+pub fn fen(fen: &str) -> Game {
+    Game::from_fen(fen).unwrap()
+}
 
 pub struct Golden {
     path: PathBuf,
@@ -56,7 +72,6 @@ impl Golden {
 
 /// `expected` agrees with `actual` on every key `actual` has (objects), element by
 /// element (arrays); extra keys in `expected` are ignored.
-#[allow(dead_code)]
 pub fn assert_subset(actual: &Value, expected: &Value, path: &str) {
     match (actual, expected) {
         (Value::Object(actual), _) => {

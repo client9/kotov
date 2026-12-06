@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use shakmaty::{
     Chess, Move, Position, Role, Square,
-    san::{SanPlus, Suffix},
+    san::{San, SanPlus, Suffix},
 };
 
 use crate::{
@@ -10,7 +10,9 @@ use crate::{
     notation::{piece_name, san},
     positional::{Breakdown, Term, Weights},
     structures,
-    tactics::{MATE, Reply, best_reply, exchange_after, is_underpromotion, move_gain},
+    tactics::{
+        MATE, Reply, best_reply, best_reply_among, exchange_after, is_underpromotion, move_gain,
+    },
 };
 
 const POSITIONAL_SUGGESTIONS: usize = 3;
@@ -192,16 +194,27 @@ struct Offer {
 
 impl Generator<'_> {
     fn assess(&self, mv: Move, plan: Option<&str>) -> Option<Offer> {
+        let san = San::from_move(self.position, mv);
         let mut next = self.position.clone();
-        let san = SanPlus::from_move_and_play_unchecked(&mut next, mv);
-        let mates = san.suffix == Some(Suffix::Checkmate);
-        let mut reasons = immediate_reasons(&next, mv, san.suffix, self.in_check);
+        next.play_unchecked(mv);
+        // The replies, generated once: they give the check suffix, stalemate and best reply.
+        let replies = ordered_moves(&next);
+        let suffix = next.is_check().then(|| {
+            if replies.is_empty() {
+                Suffix::Checkmate
+            } else {
+                Suffix::Check
+            }
+        });
+        let san = SanPlus { san, suffix };
+        let mates = suffix == Some(Suffix::Checkmate);
+        let mut reasons = immediate_reasons(&next, mv, suffix, self.in_check);
 
         let gain = move_gain(mv);
         let reply = if mates {
             Reply::default()
         } else {
-            best_reply(&next)
+            best_reply_among(&next, &replies)
         };
         let (positional, positional_reason) =
             self.positional
@@ -224,7 +237,7 @@ impl Generator<'_> {
         } else {
             0
         };
-        if san.suffix.is_none() && next.is_stalemate() {
+        if suffix.is_none() && replies.is_empty() {
             reasons.push(Reason::Stalemates);
         }
 

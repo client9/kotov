@@ -1,3 +1,4 @@
+use human_chess::notation::uci;
 use human_chess::{
     book::{Book, BookOptions},
     game::Game,
@@ -6,7 +7,6 @@ use human_chess::{
     search::{Extras, Options, analyze_with},
 };
 use serde_json::json;
-use shakmaty::{CastlingMode, uci::UciMove};
 
 fn play(moves: &str) -> Game {
     let mut game = Game::default();
@@ -72,10 +72,7 @@ fn book_rejects_a_losing_move_and_ignores_illegal_entries() {
     let analysis = analyze_with(&game, &weights, options, extras).unwrap();
     let book = analysis.book.unwrap();
     assert_eq!(book.chosen, None);
-    assert_eq!(
-        UciMove::from_move(book.rejected[0].0, CastlingMode::Standard).to_string(),
-        "d8g5"
-    );
+    assert_eq!(uci(book.rejected[0].0), "d8g5");
 }
 
 #[test]

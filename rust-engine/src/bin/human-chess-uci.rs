@@ -223,8 +223,14 @@ impl Engine {
             ["setoption", "name", name, "value", value] => self.option(name, value),
             ["position", args @ ..] => {
                 self.stop(out)?;
-                if let Some(game) = parse_position(args) {
-                    self.game = game;
+                match parse_position(args) {
+                    Ok((game, problem)) => {
+                        self.game = game;
+                        if let Some(problem) = problem {
+                            send(out, &format!("info string {problem}"))?;
+                        }
+                    }
+                    Err(problem) => send(out, &format!("info string {problem}"))?,
                 }
             }
             ["go", args @ ..] => {
@@ -399,22 +405,27 @@ impl Engine {
     }
 }
 
-fn parse_position(words: &[&str]) -> Option<Game> {
-    let move_index = words
-        .iter()
-        .position(|&word| word == "moves")
-        .unwrap_or(words.len());
-    let mut game = match &words[..move_index] {
-        ["startpos"] => Game::default(),
-        ["fen", fen @ ..] if !fen.is_empty() => Game::from_fen(&fen.join(" ")).ok()?,
-        _ => return None,
+/// The game a `position` command sets up. Its moves are played up to the first illegal
+/// one, which is returned as the problem (as other engines do). `Err` when the starting
+/// position itself is invalid: the previous game stays.
+fn parse_position(words: &[&str]) -> Result<(Game, Option<String>), String> {
+    let (start, moves) = match words.iter().position(|&word| word == "moves") {
+        Some(index) => (&words[..index], &words[index + 1..]),
+        None => (words, &[][..]),
     };
-    if move_index < words.len() {
-        for mv in &words[move_index + 1..] {
-            game.play_uci(mv).ok()?;
+    let mut game = match start {
+        ["startpos"] => Game::default(),
+        ["fen", fen @ ..] if !fen.is_empty() => {
+            Game::from_fen(&fen.join(" ")).map_err(|error| format!("position ignored: {error}"))?
+        }
+        _ => return Err(format!("position ignored: {}", start.join(" "))),
+    };
+    for mv in moves {
+        if let Err(error) = game.play_uci(mv) {
+            return Ok((game, Some(format!("moves from {mv} ignored: {error}"))));
         }
     }
-    Some(game)
+    Ok((game, None))
 }
 
 fn info(depth: u8, row: &RankedMove, started: Instant, scale: f64) -> String {

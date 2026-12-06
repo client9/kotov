@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod support;
+use support::{fen, moves};
 
 #[derive(Deserialize, Serialize)]
 struct Fixture {
@@ -37,19 +38,11 @@ fn position_summary_matches_the_golden_fixture() {
     golden.finish();
 }
 
-// Behaviour of the position summary (ported from tests/test_features.py). The summary is
+// Behaviour of the position summary. The summary is
 // read through its JSON form, the one rust_client.features() and the report use.
 
 fn summary(game: &Game) -> Value {
     serde_json::to_value(analyze(game.position())).unwrap()
-}
-
-fn moves(san: &str) -> Game {
-    Game::from_san_moves(san).unwrap()
-}
-
-fn fen(fen: &str) -> Game {
-    Game::from_fen(fen).unwrap()
 }
 
 fn field<'a>(rows: &'a Value, key: &str) -> Vec<&'a str> {

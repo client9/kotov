@@ -2,8 +2,8 @@ use std::{borrow::Cow, collections::HashMap};
 
 use serde::Deserialize;
 use shakmaty::{
-    Bitboard, CastlingMode, CastlingSide, Chess, Color, EnPassantMode, File, FromSetup, Piece,
-    Position, PositionError, Rank, Role, Square, attacks,
+    Bitboard, Board, CastlingMode, CastlingSide, Chess, Color, EnPassantMode, File, FromSetup,
+    Piece, Position, PositionError, Rank, Role, Square, attacks,
 };
 
 use crate::tactics::{material_value, recapture_gain, static_exchange_legal};
@@ -342,14 +342,9 @@ fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
         (home & own & (board.knights() | board.bishops())).count() as i32,
     );
 
-    let shield_ranks: Bitboard = (1..=2)
-        .filter_map(|n| king.rank().offset(n * step.signum()))
-        .map(Bitboard::from_rank)
-        .fold(Bitboard::EMPTY, |mask, rank| mask | rank);
-    for file in (-1..=1).filter_map(|n| king.file().offset(n)) {
-        let file = Bitboard::from_file(file);
-        add(KingShield, i32::from((file & shield_ranks & pawns).any()));
-        add(KingOpenFiles, i32::from((file & pawns).is_empty()));
+    for file in king_files(board, color) {
+        add(KingShield, i32::from(file.shield));
+        add(KingOpenFiles, i32::from(!file.own_pawns));
     }
     let zone = attacks::king_attacks(king).with(king);
     let zone_attacks: usize = zone
@@ -396,6 +391,38 @@ fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
         counts[PromotionNext as usize] = f64::from(promotion_next(position));
     }
     counts
+}
+
+/// One of the files around a king: its own file and the ones beside it.
+pub(crate) struct KingFile {
+    pub file: File,
+    /// The king's side has a pawn on this file one or two ranks in front of the king.
+    pub shield: bool,
+    pub own_pawns: bool,
+    pub enemy_pawns: bool,
+}
+
+/// The files around `color`'s king (the evaluation's king terms and the position summary).
+pub(crate) fn king_files(board: &Board, color: Color) -> impl Iterator<Item = KingFile> {
+    let king = board.king_of(color).expect("standard chess king");
+    let own = board.by_piece(color.pawn());
+    let enemy = board.by_piece((!color).pawn());
+    let forward = if color == Color::White { 1 } else { -1 };
+    let shield_ranks = (1..=2)
+        .filter_map(|n| king.rank().offset(n * forward))
+        .map(Bitboard::from_rank)
+        .fold(Bitboard::EMPTY, |mask, rank| mask | rank);
+    (-1..=1)
+        .filter_map(move |n| king.file().offset(n))
+        .map(move |file| {
+            let mask = Bitboard::from_file(file);
+            KingFile {
+                file,
+                shield: (mask & shield_ranks & own).any(),
+                own_pawns: (mask & own).any(),
+                enemy_pawns: (mask & enemy).any(),
+            }
+        })
 }
 
 fn relative_rank(square: Square, color: Color) -> i32 {

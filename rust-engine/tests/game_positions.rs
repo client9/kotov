@@ -1,14 +1,14 @@
 //! Positions from played games where the engine went wrong (docs/experiments.md, "Full
-//! games"). Each test names what a strong human sees. (Ported from the Python reference's
-//! tests/test_game_positions.py.)
+//! games"). Each test names what a strong human sees.
 
+use human_chess::notation::uci;
 use human_chess::{
     candidates::generate,
     game::Game,
     positional::Weights,
     search::{Options, analyze},
 };
-use shakmaty::{CastlingMode, Color, Position, Square, uci::UciMove};
+use shakmaty::{Color, Position, Square};
 
 /// First game vs Stockfish 1320, before White's 10th move. Stockfish: 10. Bf6! +4.0 (attacks
 /// Rh8 from a square no black piece covers; after the forced ...Rg8 Black can't castle
@@ -17,10 +17,6 @@ const BF6_GAME: &str = "e4 Nc6 Nf3 d6 d4 Nf6 Nc3 g6 Be3 Bd7 h3 e6 e5 Nd5 Nxd5 ex
 
 fn bf6() -> Game {
     Game::from_san_moves(BF6_GAME).unwrap()
-}
-
-fn uci(mv: shakmaty::Move) -> String {
-    UciMove::from_move(mv, CastlingMode::Standard).to_string()
 }
 
 #[test]

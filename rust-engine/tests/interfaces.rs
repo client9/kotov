@@ -205,6 +205,33 @@ fn searchmoves_restricts_the_search_book_and_stop_fallback() {
 }
 
 #[test]
+fn an_illegal_move_in_position_keeps_the_moves_before_it() {
+    let mut engine = Engine::new();
+    engine.send("setoption name Book value false");
+    // e7e9 is not a move: the game is the position after 1. f3 e5 2. g4, and the
+    // engine says which moves it ignored.
+    engine.send("position startpos moves f2f3 e7e5 g2g4 e7e9 d8h4");
+    engine.send("go depth 2");
+    let lines = engine.until("bestmove");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("info string moves from e7e9 ignored"))
+    );
+    assert_eq!(lines.last().unwrap(), "bestmove d8h4");
+    // An invalid starting position is reported and the previous game stays.
+    engine.send("position fen not-a-fen");
+    engine.send("go depth 2");
+    let lines = engine.until("bestmove");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("info string position ignored"))
+    );
+    assert_eq!(lines.last().unwrap(), "bestmove d8h4");
+}
+
+#[test]
 fn batch_analysis_recovers_after_a_bad_request_and_explains_the_score() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_human-chess-analyze"))
         .stdin(Stdio::piped())

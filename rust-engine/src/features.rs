@@ -13,7 +13,7 @@ use shakmaty::{
 use crate::{
     game::{for_side, ordered_moves},
     notation::{piece_name, san, uci},
-    positional::material,
+    positional::{king_files, material},
     tactics::{en_prise, is_underpromotion, static_exchange_legal, trapped},
 };
 
@@ -280,29 +280,13 @@ fn captures(position: &Chess, color: Color) -> Vec<Capture> {
 fn king_safety(position: &Chess, color: Color) -> KingSafety {
     let board = position.board();
     let king = board.king_of(color).expect("a king on the board");
-    let forward = if color == Color::White { 1 } else { -1 };
-    let files: Vec<_> = [-1, 0, 1]
-        .into_iter()
-        .filter_map(|delta| king.file().offset(delta))
-        .collect();
-    let own = board.by_piece(color.pawn());
-    let theirs = board.by_piece((!color).pawn());
-    let shield = files
-        .iter()
-        .filter(|&&file| {
-            [1, 2].into_iter().any(|step| {
-                king.rank()
-                    .offset(forward * step)
-                    .is_some_and(|rank| own.contains(Square::from_coords(file, rank)))
-            })
-        })
-        .count();
+    let files: Vec<_> = king_files(board, color).collect();
+    let shield = files.iter().filter(|file| file.shield).count();
     let (mut open_files, mut half_open_files) = (Vec::new(), Vec::new());
-    for &file in &files {
-        let mask = Bitboard::from(file);
-        match ((own & mask).any(), (theirs & mask).any()) {
-            (false, false) => open_files.push(file.char().to_string()),
-            (false, true) => half_open_files.push(file.char().to_string()),
+    for file in &files {
+        match (file.own_pawns, file.enemy_pawns) {
+            (false, false) => open_files.push(file.file.char().to_string()),
+            (false, true) => half_open_files.push(file.file.char().to_string()),
             _ => {}
         }
     }

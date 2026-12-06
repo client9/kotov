@@ -1,4 +1,4 @@
-//! Pawn-structure classification and plans (ported from tests/test_structures.py).
+//! Pawn-structure classification and plans.
 
 use human_chess::{
     candidates::generate,
@@ -8,6 +8,9 @@ use human_chess::{
 };
 use shakmaty::Color;
 
+mod support;
+use support::moves;
+
 const QGD_EXCHANGE: &str = "d4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6 e3 Be7 Bd3 O-O Qc2 Nbd7 Nf3 Re8";
 const CARO_EXCHANGE: &str = "e4 c6 d4 d5 exd5 cxd5 Bd3 Nc6 c3 Nf6";
 const FRENCH_ADVANCE: &str = "e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6";
@@ -15,15 +18,11 @@ const KID_CLASSICAL: &str = "d4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d
 const NAJDORF_E5: &str = "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be2 e5 Nb3 Be7";
 const TARRASCH: &str = "d4 d5 c4 e6 Nc3 c5 cxd5 exd5 Nf3 Nc6 g3 cxd4 Nxd4";
 
-fn game(moves: &str) -> Game {
-    Game::from_san_moves(moves).unwrap()
-}
-
-fn primary(moves: &str) -> Structure {
-    classify(game(moves).position())
+fn primary(line: &str) -> Structure {
+    classify(moves(line).position())
         .into_iter()
         .next()
-        .unwrap_or_else(|| panic!("no structure after {moves}"))
+        .unwrap_or_else(|| panic!("no structure after {line}"))
 }
 
 #[test]
@@ -56,7 +55,7 @@ fn plans_depend_on_the_role() {
 
 #[test]
 fn every_classified_structure_has_plans_for_both_sides() {
-    for moves in [
+    for line in [
         QGD_EXCHANGE,
         CARO_EXCHANGE,
         FRENCH_ADVANCE,
@@ -64,7 +63,7 @@ fn every_classified_structure_has_plans_for_both_sides() {
         NAJDORF_E5,
         TARRASCH,
     ] {
-        for structure in classify(game(moves).position()) {
+        for structure in classify(moves(line).position()) {
             for side in [Color::White, Color::Black] {
                 assert!(
                     structure.plans(side).next().is_some(),
@@ -79,7 +78,7 @@ fn every_classified_structure_has_plans_for_both_sides() {
 #[test]
 fn candidates_include_safe_plan_moves() {
     let weights = Weights::fitted();
-    let position = game(QGD_EXCHANGE).position().clone();
+    let position = moves(QGD_EXCHANGE).position().clone();
     let text = |reason: &human_chess::candidates::Reason| reason.text(&weights);
     let planned: Vec<_> = generate(&position, Some(&weights), true)
         .into_iter()

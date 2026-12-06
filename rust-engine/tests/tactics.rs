@@ -1,10 +1,11 @@
+use human_chess::notation::uci;
 use human_chess::{
     game::Game,
     tactics::{best_reply, static_exchange},
 };
-use shakmaty::{CastlingMode, Move, Role, Square, uci::UciMove};
+use shakmaty::{Move, Role, Square, uci::UciMove};
 
-// Golden scores from features.see at Python revision 91efaef.
+// Golden exchange scores, first taken from the old Python engine.
 fn assert_exchange(game: &Game, uci: &str, expected: i32) {
     let position = game.position();
     let mv = uci.parse::<UciMove>().unwrap().to_move(position).unwrap();
@@ -78,9 +79,7 @@ fn best_reply_counts_a_queen_promotion() {
     // A pawn on the 7th threatens to queen (00AuR: h7 threatens h8=Q); a guarded square doesn't.
     let reply = |fen: &str| {
         let reply = best_reply(Game::from_fen(fen).unwrap().position());
-        let mv = reply
-            .mv
-            .map(|mv| UciMove::from_move(mv, CastlingMode::Standard).to_string());
+        let mv = reply.mv.map(uci);
         (mv, reply.loss, reply.mates)
     };
     assert_eq!(

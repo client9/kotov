@@ -1,6 +1,5 @@
 //! Explanations: each candidate's main line is replayed and its end position described in
 //! the evaluation's own terms, so the named features add up to the search score.
-//! (Ported from the Python reference's tests/test_explain.py.)
 
 use human_chess::{
     explain::{Explanation, Feature, explain},
@@ -8,6 +7,9 @@ use human_chess::{
     positional::Weights,
     search::{Analysis, Draw, Ending, Evaluation, Options, analyze, is_mate_score},
 };
+
+mod support;
+use support::moves;
 
 const SCHOLAR: &str = "e4 e5 Bc4 Nc6 Qh5";
 /// Lichess 00LI0: ...Nxd5 counter-captures.
@@ -26,10 +28,6 @@ fn material_eval(depth: u8) -> Options {
         evaluation: Evaluation::Material,
         ..Options::default()
     }
-}
-
-fn moves(san: &str) -> Game {
-    Game::from_san_moves(san).unwrap()
 }
 
 fn versus(analysis: &Analysis, explanation: &Explanation, san: &str) -> String {

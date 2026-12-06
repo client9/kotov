@@ -21,8 +21,14 @@ impl Reply {
 
 /// Best immediate reply. Mate takes precedence over winning material.
 pub fn best_reply(position: &Chess) -> Reply {
+    best_reply_among(position, &ordered_moves(position))
+}
+
+/// [`best_reply`] for a caller that already has the position's legal moves, in
+/// `ordered_moves`' order (the order decides between equal replies).
+pub(crate) fn best_reply_among(position: &Chess, moves: &[Move]) -> Reply {
     let mut best = Reply::default();
-    for mv in ordered_moves(position) {
+    for &mv in moves {
         let mut next = position.clone();
         next.play_unchecked(mv);
         if next.is_checkmate() {

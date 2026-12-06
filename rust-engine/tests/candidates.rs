@@ -7,7 +7,9 @@ use human_chess::{
 use serde::{Deserialize, Serialize};
 
 mod support;
-use shakmaty::{CastlingMode, Chess, Color, Position, san::SanPlus, uci::UciMove};
+use human_chess::notation::{san, uci};
+use shakmaty::{Chess, Color, Position};
+use support::{fen, moves};
 
 #[derive(Deserialize, Serialize)]
 struct Fixture {
@@ -47,14 +49,11 @@ impl Row {
         next.play_unchecked(candidate.mv);
         Self {
             san: candidate.san,
-            uci: UciMove::from_move(candidate.mv, CastlingMode::Standard).to_string(),
+            uci: uci(candidate.mv),
             score: candidate.score,
             gain: candidate.gain,
             reply: Reply {
-                san: candidate
-                    .reply
-                    .mv
-                    .map(|mv| SanPlus::from_move(next, mv).to_string()),
+                san: candidate.reply.mv.map(|mv| san(&next, mv)),
                 loss: candidate.reply.loss,
                 mates: candidate.reply.mates,
             },
@@ -123,7 +122,7 @@ fn candidate_scores_reasons_order_and_plans_match_the_golden_fixture() {
     golden.finish();
 }
 
-// Behaviour of the generator (ported from tests/test_candidates.py). These pin the
+// Behaviour of the generator. These pin the
 // material-only generator (no weights); positional suggestions are in positional.rs.
 
 const MATE: i32 = human_chess::tactics::MATE;
@@ -139,14 +138,6 @@ fn rows_for(game: &Game, weights: Option<&Weights>) -> Vec<Row> {
 
 fn material_rows(game: &Game) -> Vec<Row> {
     rows_for(game, None)
-}
-
-fn moves(san: &str) -> Game {
-    Game::from_san_moves(san).unwrap()
-}
-
-fn fen(fen: &str) -> Game {
-    Game::from_fen(fen).unwrap()
 }
 
 fn find<'a>(rows: &'a [Row], san: &str) -> &'a Row {
@@ -168,9 +159,7 @@ fn best_reply_prefers_mate_then_material() {
     let reply = |game: &Game| {
         let position = game.position();
         let reply = human_chess::tactics::best_reply(position);
-        let san = reply
-            .mv
-            .map(|mv| SanPlus::from_move(position.clone(), mv).to_string());
+        let san = reply.mv.map(|mv| san(position, mv));
         (san, reply.loss, reply.mates)
     };
     assert_eq!(

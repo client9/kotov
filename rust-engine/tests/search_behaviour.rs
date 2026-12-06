@@ -1,13 +1,16 @@
 //! Search behaviour: mates, threats, extensions, stability and classification, repetition.
-//! (Ported from the Python reference's tests/test_search.py.)
 
+use human_chess::notation::san;
 use human_chess::{
     game::Game,
     positional::{Weights, material},
     search::{Analysis, Evaluation, MoveKind, Options, Ply, RankedMove, analyze, win_probability},
     tactics::MATE,
 };
-use shakmaty::{Chess, Move, Position, san::SanPlus};
+use shakmaty::Position;
+
+mod support;
+use support::{fen, moves};
 
 fn options(depth: u8, evaluation: Evaluation) -> Options {
     Options {
@@ -19,14 +22,6 @@ fn options(depth: u8, evaluation: Evaluation) -> Options {
 
 fn run(game: &Game, options: Options) -> Analysis {
     analyze(game, &Weights::fitted(), options)
-}
-
-fn fen(fen: &str) -> Game {
-    Game::from_fen(fen).unwrap()
-}
-
-fn moves(san: &str) -> Game {
-    Game::from_san_moves(san).unwrap()
 }
 
 fn row<'a>(analysis: &'a Analysis, san: &str) -> Option<&'a RankedMove> {
@@ -43,10 +38,6 @@ fn reasons(row: &RankedMove) -> Vec<String> {
         .iter()
         .map(|reason| reason.text(&weights))
         .collect()
-}
-
-fn san(position: &Chess, mv: Move) -> String {
-    SanPlus::from_move(position.clone(), mv).to_string()
 }
 
 fn best(game: &Game, options: Options) -> String {

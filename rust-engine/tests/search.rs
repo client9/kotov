@@ -1,3 +1,4 @@
+use human_chess::notation::{san, uci};
 use human_chess::{
     explain::{explain, explain_top_move},
     game::Game,
@@ -6,7 +7,6 @@ use human_chess::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use shakmaty::{CastlingMode, san::SanPlus, uci::UciMove};
 
 mod support;
 
@@ -19,13 +19,8 @@ struct Fixture {
     evaluation: String,
     use_threat: bool,
     fallback: bool,
-    /// The analyze binary's response (the fields checked here; first exported from the
-    /// Python reference's analyze_moves).
+    /// The analyze binary's response (the fields checked here).
     expected: Value,
-}
-
-fn uci(mv: shakmaty::Move) -> String {
-    UciMove::from_move(mv, CastlingMode::Standard).to_string()
 }
 
 #[test]
@@ -66,7 +61,7 @@ fn search_scores_and_lines_match_the_golden_fixture() {
             assert_eq!(line.features.total(), row.score, "{} in {fen}", row.san);
         }
         let position = game.position();
-        let san = |mv| SanPlus::from_move(position.clone(), mv).to_string();
+        let to_san = |mv| san(position, mv);
         let ranked: Vec<_> = actual
             .ranked
             .iter()
@@ -102,7 +97,7 @@ fn search_scores_and_lines_match_the_golden_fixture() {
                 "second_label": actual.classification.second_label.map(|label| label.as_str()),
             },
             "depths": actual.best_by_depth.iter().map(|(depth, _)| *depth).collect::<Vec<_>>(),
-            "best_by_depth": actual.best_by_depth.iter().map(|(_, mv)| mv.map(san)).collect::<Vec<_>>(),
+            "best_by_depth": actual.best_by_depth.iter().map(|(_, mv)| mv.map(to_san)).collect::<Vec<_>>(),
             "threat": threat,
         });
         if golden.updating() {
@@ -206,7 +201,7 @@ fn every_switch_reads_back_what_was_set() {
 
 #[test]
 fn four_extensions_see_the_rook_check() {
-    // Lichess 00Upm (as tests/test_search.py): Rh1+ needs 4 extensions; with 2, cxd4.
+    // Lichess 00Upm: Rh1+ needs 4 extensions; with 2, cxd4.
     let weights = Weights::fitted();
     let game =
         Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
