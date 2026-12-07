@@ -83,7 +83,7 @@ Measured on the symmetric depth-4 tree with stand-pat escapes (2026-12-03, `docs
 | Master games moves 9–40, Stockfish loss (win%): ours vs masters | January 3.2 vs 1.2, our move loses ≥ 20 in 3.3% vs 1.0%; February 2.8 vs 1.8 (tree: 3.8 / 4.0) (`sf_{jan,feb}_ab.json`) |
 | Master games moves 1–12, with book | loss 1.6 (masters 0.3), master's move = ours 52%; February 1.7, 46% |
 | Games vs Stockfish (0.2 s/move, 20 games per level; depth 3, not yet re-run) | 1320: 90%; **1600: 52.5% (≈ equal)**; 2000: 15% (second sweep; first: 97.5 / 52.5 / 2.5%). Our middlegame moves lose 3.8 win% on average; 27 of 32 blunders were classified "several equal moves". In blunder positions our candidate ranking barely agrees with Stockfish's (the refutation is usually searched; the position after it is misjudged: see `docs/experiments-archive.md`) |
-| "Several equal moves" | still 74% of game positions (set A 742 / 1,000; tree 758): the search picks better moves, but the compressed win% scale (EVAL_SCALE 0.5) and the 5-win% gap still call most positions ties: the next problem |
+| "Several equal moves" | 76% of game positions (set A 760 / 1,000), and that is about right: Stockfish's own top two moves are within 5 win% in 79% of them, our label agrees with Stockfish's in 74%, and rescaling win% makes it worse (`gap_study.py`, 2026-12-07). What's wrong is inside those positions: our cp gaps under ~50 cp predict nothing about Stockfish's, and 60 of the 69 moves losing 10+ were called equal (mostly middlegames) |
 | Explanations | 100% faithful (alpha-beta: 8,537 / 8,537 lines on 1,000 puzzles): every main line ends in a position whose named terms add up to the score (draws by repetition, stalemate or bare kings, and a piece given up at the line's end, are named as such) |
 
 ## Where the engine is weak (see `docs/experiments-archive.md` for the diagnoses)
@@ -102,6 +102,6 @@ The working backlog (ordered, open items only) is `docs/todo.md`. Which named ch
 
 1. **Play games**: plan in `docs/plan-games.md` (game driver + UCI interface done; games against Stockfish at set Elo levels for a rating and a per-phase loss profile; export to Lichess / chess.com / a web page; optional Lichess bot).
 2. Endgame judgement at the end of lines (the near-tie gap), tested on endgame puzzles with the keep rule above.
-3. Choosing among quiet moves in the middlegame.
+3. Choosing among quiet moves in the middlegame: the evaluation's resolution between sibling moves (`docs/experiments.md`, "Is 'several equal moves' wrong?"; candidate: fit weights on move pairs).
 
 Longer-term directions (Rust port, minimal rule set, constrained engines, human perception model) and references (Schut et al. PNAS 2025, Flores Rios, ...): `docs/background.md`.

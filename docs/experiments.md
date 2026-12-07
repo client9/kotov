@@ -349,6 +349,38 @@ Top-5 gains more than with 4 explained alternatives (puzzles z +2.0 -> +5.6): mo
 moves get exact scores. New baselines: `data/cache/{pos,posb,search,heldout,hard,
 hard_heldout,endgame,endgame_heldout}_ab.json`, `sf_{jan,feb}_ab.json`.
 
+**Is "several equal moves" wrong? (2026-12-07, `gap_study.py`).** The classification
+calls 760 of set A's 1,000 positions "several equal moves" (gap between our top two < 5
+win%). Stockfish (1M nodes) judged each of our ranked moves and found its own second-best
+move (a search with its best move excluded):
+
+- **The 76% is about right.** Stockfish's own top two are within 5 win% in 79% of these
+  positions (within 2 in 62%; middlegame 74%, endgame 88%). Our label matches Stockfish's
+  in 74% of positions: of our 760 "equal", 658 are equal for Stockfish, 92 have a gap of
+  5-20, 10 of 20+. We over-call gaps more than we miss them: of our 196 "best of several
+  good moves", 119 are equal for Stockfish.
+- **The scale is not the lever.** Reclassifying at scale 0.75 / 1.0 / 1.5 / 2.0 (instead of
+  0.5) lowers "equal" to 71 / 68 / 66 / 66% and agreement with Stockfish to 72 / 71 / 69 /
+  69%. Scale 1.0 fits the size of gaps slightly better (RMSE vs Stockfish's win% gap 15.3
+  vs 16.9) but sorts positions worse. (The material-at-scale-1 experiment in section 3 found
+  the same: fewer "equal", no better play.)
+- **The problem is the evaluation's resolution.** Over 7,047 pairs (our move vs each
+  re-searched alternative), our cp gap predicts Stockfish's win% gap weakly (Spearman 0.53):
+  gaps under 25 cp mean nothing (Stockfish's mean gap 0.1-0.2 win%); at 50-100 cp our move
+  is better by 5+ in only 32% of pairs, at 100-200 cp in 46%; only above 200 cp do we
+  usually agree (70%).
+- **Where it costs games.** 60 of the 69 moves losing 10+ were called equal (mean loss in
+  "equal" positions 3.01 vs 1.27 elsewhere); 53 of the 60 are middlegames. In 24 of them our
+  #2 also loses 10+ (both moves we thought best are bad), and Stockfish's best is not among
+  our ranked moves in 20; where it is, we rank it below ours by 0-204 cp (median 46). So the
+  label is honest about our evaluation's uncertainty; what's missing is an evaluation that
+  separates moves Stockfish separates, mostly in the middlegame.
+- Next: fit the weights on move pairs (the gap between sibling moves after a short search,
+  Stockfish's gap as the target) instead of absolute evaluations, and compare named terms
+  along our line and Stockfish's in the 60 positions, to find what we miss.
+- Rows: `gap_study.py run --save data/cache/gap_a.json` (~25 min cold, minutes with the
+  Stockfish cache; the second-best searches are cached under `"not:<move>"`).
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -416,3 +448,4 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Material at full scale (2026-12-06; from A-0304, where every candidate read 56-62% while Stockfish's spread 20-87%). (a) Switch `MATERIAL_SCALE=1.0`: material on the win% curve at scale 1, each positional term keeping its fitted win% effect (positional cp x 0.5). (b) Refit with the scale held at 1.0 (`fit_weights.py --scale 1.0 --max-cp 100000`). (c) The same with mate-scored positions (`--mates` on all phases, a local change, reverted; held-out win% RMSE 14.71 vs the current fit's 14.69, cp MAE 560 vs 616; the endgame terms come back: unstoppable passers x1.12, was 0) | not kept for play: (a) puzzles z +0.8 (top-5 -2.4), endgame -2.3, hard +0.8, set A +0.1, set B +0.7; (b) +0.3 / -0.4 / +1.3 / -0.3 / +0.9; (c) +1.4 / +1.5 / +1.3 / -1.0 / +0.5 (top-5 not hurt), explanations 100% faithful. Calibration on set A (our win% vs Stockfish's for our top 3 moves): current slope 0.58, MAE 16.9 (22.0 in decided positions), top-3 spread 8.3 vs Stockfish's 12.3, "several equal moves" 728 of 1,000; (c) slope 0.74, MAE 13.9 (16.0), spread 10.7, 656 (only move 52 -> 72). (c) is saved as `data/cache/fitted_weights_scale1_mates.json`. Found on the way: the fit's +-1000 cp cut drops 54-99.6% of quiet positions with a material lead >= 3.5 pawns and keeps the compensated ones, so material alone fits at scale 0.64 (all quiet positions, mates as +-3000: 1.08); lifting the cut but fitting the scale goes the other way (scale 0.30, terms x1.5). A first run of (b) and (c) measured the textbook weights by mistake (`--out` writes `use: false` when rule 5 rejects the fit: set `use` to true by hand in an A/B file). The switch, `--mates` on all phases and the refit were reverted (2026-12-06): the scale is wrong, but not the lever now | not now; the cut and the scale need a principled fit later |
 | Stockfish 11 as a yardstick (2026-12-07; `compare_eval.py`, `bench_positions.py --uci`) | measurement: SF11's static evaluation only slightly better than ours on quiet middlegames (correlation 0.51 vs 0.44, close pairs 65% vs 64%; endgames 73.5% vs 63.7%); on set A SF11 at depth 4 (~420 nodes) is worse than us (4.12 vs 3.14, z -3.6), at our ~13k nodes much better (2.01, z +4.5; set B 1.76, z +6.8), equal to us at ~3k nodes. The search shape is the bigger lever (section 2) | next: our evaluation in an alpha-beta search with reductions |
 | Alpha-beta search with our evaluation (2026-12-07, switch `ALPHABETA`, `AB_NODES`; `src/search/alphabeta.rs`) | at equal time (50k nodes, 34 ms): game positions A 3.14 -> 2.60 (z +3.3), B 3.18 -> 2.47 (z +3.6); puzzles 89.7 -> 94.2% (z +7.4), held-out 90.1 -> 95.0% (z +7.3), endgame 83.2 -> 91.2% (z +9.9), held-out 82.5 -> 92.5% (z +11.8); explanations 100% faithful. Material-only inside it z -3.9. Section 2 | **kept: the default since 2026-12-07** (with the threat search and 9 explained alternatives: A / B z +3.4 / +3.7, masters z +2.1 / +2.7) |
+| Win% scale for the classification (2026-12-07, `gap_study.py`): is "several equal moves" (76% of set A) wrong? | no: Stockfish's own top two are within 5 win% in 79% of the same positions; our label agrees with Stockfish's in 74%, and rescaling (0.75-2.0) lowers agreement (72-69%). The weakness is the evaluation's resolution: our cp gap predicts Stockfish's gap with Spearman 0.53, gaps under 50 cp carry almost no information; 60 of 69 moves losing 10+ were called equal (53 middlegame). Section 2 | no; next: fit weights on move pairs |

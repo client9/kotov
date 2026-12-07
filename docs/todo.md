@@ -51,4 +51,6 @@ first measure, using the cheap tests in that document (frequency in our failures
 - 027 18.Bd2: the refutation ...Qxd2 ranks 12th among replies (ordering oddity).
 - "Best move not generated": quiet moves such as Bb6, Qg6, a6, Kb7.
 - Win% scale is compressed (EVAL_SCALE 0.5), so "roughly equal" covers bigger real gaps.
-  Decided: leave it; more evaluation knowledge should widen the gaps.
+  Decided: leave it; more evaluation knowledge should widen the gaps. Confirmed 2026-12-07
+  (`gap_study.py`): Stockfish calls 79% of set A equal too, rescaling lowers agreement; the
+  gap is the evaluation's resolution between sibling moves (try fitting weights on move pairs).
