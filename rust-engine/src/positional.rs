@@ -58,6 +58,11 @@ define_terms! {
     KingPasserRace, "king_passer_race", "kings' distance to passed pawns", 0.0, 3.0;
     MaterialLead, "material_lead", "material lead as pieces come off", 0.0, 15.0;
     PromotionNext, "promotion_next", "pawn about to queen", 700.0, 700.0;
+    ThreatByPawn, "threat_by_pawn", "pieces attacked by a pawn", 80.0, 45.0;
+    ThreatByLesser, "threat_by_lesser", "pieces attacked by a lesser piece", 50.0, 25.0;
+    Hanging, "hanging", "undefended pieces under attack", 35.0, 20.0;
+    KingDanger, "king_danger", "king danger (attack on the king zone, squared)", 100.0, 0.0;
+    RestrictedPieces, "restricted_pieces", "pieces with few safe squares (per missing square)", -10.0, -10.0;
 }
 
 pub const TERM_COUNT: usize = TERMS.len();
@@ -407,6 +412,8 @@ fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
         }
     }
 
+    threats(board, color, &mut counts);
+
     counts[Tempo as usize] = f64::from(position.turn() == color);
     let lead = material(position, color) - material(position, !color);
     counts[MaterialLead as usize] = f64::from(lead.max(0)) / 100.0;
@@ -414,6 +421,124 @@ fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
         counts[PromotionNext as usize] = f64::from(promotion_next(position));
     }
     counts
+}
+
+/// The squares each kind of piece of one side attacks.
+struct AttackMap {
+    pawns: Bitboard,
+    minors: Bitboard,
+    rooks: Bitboard,
+    all: Bitboard,
+}
+
+fn attack_map(board: &Board, color: Color) -> AttackMap {
+    let own = board.by_color(color);
+    let occupied = board.occupied();
+    let union = |role: Role| {
+        (own & board.by_role(role))
+            .into_iter()
+            .fold(Bitboard::EMPTY, |mask, square| {
+                mask | attacks::attacks(square, Piece { role, color }, occupied)
+            })
+    };
+    let pawns = union(Role::Pawn);
+    let minors = union(Role::Knight) | union(Role::Bishop);
+    let rooks = union(Role::Rook);
+    AttackMap {
+        pawns,
+        minors,
+        rooks,
+        all: pawns | minors | rooks | union(Role::Queen) | union(Role::King),
+    }
+}
+
+/// Attack weight of a piece reaching the enemy king's zone, and the bonus for a safe check
+/// by that kind of piece (Stockfish 11's king-danger units).
+fn king_attack_units(role: Role) -> (i32, i32) {
+    match role {
+        Role::Knight => (81, 790),
+        Role::Bishop => (52, 635),
+        Role::Rook => (44, 1080),
+        Role::Queen => (10, 780),
+        _ => (0, 0),
+    }
+}
+
+/// `color`'s threats: enemy pieces attacked by a pawn or by a lesser piece, undefended
+/// pieces under attack; the danger to the enemy king (attackers on its zone, attacked zone
+/// squares, safe checks; squared, in pawns); and `color`'s own pieces with few safe squares.
+fn threats(board: &Board, color: Color, counts: &mut [f64; TERM_COUNT]) {
+    use Term::*;
+
+    let own = board.by_color(color);
+    let enemy = board.by_color(!color);
+    let ours = attack_map(board, color);
+    let theirs = attack_map(board, !color);
+    let pieces = enemy & !board.pawns() & !board.kings();
+    counts[ThreatByPawn as usize] = (ours.pawns & pieces).count() as f64;
+    let lesser = (ours.minors & enemy & (board.rooks() | board.queens()))
+        | (ours.rooks & enemy & board.queens());
+    counts[ThreatByLesser as usize] = lesser.count() as f64;
+    counts[Hanging as usize] = (ours.all & pieces & !theirs.all).count() as f64;
+
+    // King danger.
+    let king = board.king_of(!color).expect("standard chess king");
+    let zone = attacks::king_attacks(king).with(king);
+    let occupied = board.occupied();
+    let mut attackers = 0;
+    let mut weight = 0;
+    let mut zone_attacks = 0;
+    let mut checks = 0;
+    let safe = !theirs.all & !own;
+    for role in [Role::Knight, Role::Bishop, Role::Rook, Role::Queen] {
+        let (unit, check) = king_attack_units(role);
+        let checking = attacks::attacks(
+            king,
+            Piece {
+                role,
+                color: !color,
+            },
+            occupied,
+        );
+        let mut reaches_safe_check = false;
+        for square in own & board.by_role(role) {
+            let reach = attacks::attacks(square, Piece { role, color }, occupied);
+            if (reach & zone).any() {
+                attackers += 1;
+                weight += unit;
+                zone_attacks += (reach & zone).count() as i32;
+            }
+            reaches_safe_check |= (reach & checking & safe).any();
+        }
+        if reaches_safe_check {
+            checks += check;
+        }
+    }
+    let weak = zone & ours.all & !theirs.pawns & !theirs.minors & !theirs.rooks;
+    let has_queen = (own & board.queens()).any();
+    let danger = if attackers >= 2 || (attackers >= 1 && has_queen) {
+        attackers * weight / 2 + 69 * zone_attacks + 185 * weak.count() as i32 + checks
+            - if has_queen { 0 } else { 873 }
+    } else {
+        0
+    };
+    counts[KingDanger as usize] = f64::from(danger.max(0)).powi(2) / 4096.0 / 100.0;
+
+    // Pieces with few safe squares (not attacked by enemy pawns, not our own pieces).
+    let mut missing = 0;
+    for (role, needed) in [
+        (Role::Knight, 3),
+        (Role::Bishop, 3),
+        (Role::Rook, 3),
+        (Role::Queen, 4),
+    ] {
+        for square in own & board.by_role(role) {
+            let reach = attacks::attacks(square, Piece { role, color }, occupied);
+            let mobility = (reach & !own & !theirs.pawns).count() as i32;
+            missing += (needed - mobility).max(0);
+        }
+    }
+    counts[RestrictedPieces as usize] = f64::from(missing);
 }
 
 /// One of the files around a king: its own file and the ones beside it.

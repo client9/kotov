@@ -81,6 +81,10 @@ struct AlphaBeta<'a> {
     killers: Vec<[Option<Move>; 2]>,
     /// Quiet-move history by side to move, from-square and to-square.
     history: Vec<i32>,
+    /// `AB_COUNTER`: the quiet move that last refuted each previous move (by its piece and
+    /// destination), and the history of each quiet move after each previous move.
+    counters: Vec<Option<Move>>,
+    continuation: Vec<i32>,
     /// The positions on the current line from the root (`None` after a null move: a
     /// repetition can't reach across it).
     path: Vec<Option<Zobrist64>>,
@@ -118,6 +122,13 @@ fn reduction(depth: i32, index: usize) -> i32 {
     (0.75 + f64::from(depth).ln() * (index as f64).ln() / 2.25) as i32
 }
 
+/// A move's piece and destination, for the counter-move and continuation tables.
+fn piece_to(position: &Chess, mv: Move) -> usize {
+    (position.turn() as usize * 6 + mv.role() as usize - 1) * 64 + mv.to().to_usize()
+}
+
+const PIECE_TO: usize = 12 * 64;
+
 fn has_pieces(position: &Chess) -> bool {
     let board = position.board();
     (position.us() & !board.pawns() & !board.kings()).any()
@@ -131,6 +142,16 @@ impl<'a> AlphaBeta<'a> {
             table: HashMap::new(),
             killers: vec![[None; 2]; 256],
             history: vec![0; 2 * 64 * 64],
+            counters: if options.ab_counter {
+                vec![None; PIECE_TO]
+            } else {
+                Vec::new()
+            },
+            continuation: if options.ab_counter {
+                vec![0; PIECE_TO * PIECE_TO]
+            } else {
+                Vec::new()
+            },
             path: Vec::new(),
             limit: u64::MAX,
             out_of_nodes: false,
@@ -164,6 +185,7 @@ impl<'a> AlphaBeta<'a> {
         best: Option<Move>,
         ply: i32,
         generated: &[Move],
+        prev: Option<usize>,
     ) -> i32 {
         if Some(mv) == best {
             return 3_000_000;
@@ -192,10 +214,26 @@ impl<'a> AlphaBeta<'a> {
         if let Some(index) = generated.iter().position(|&candidate| candidate == mv) {
             return 1_200_000 - 1_000 * index as i32;
         }
-        self.history[Self::history_index(position, mv)].clamp(-1_000_000, 1_000_000)
+        let history = self.history[Self::history_index(position, mv)];
+        let Some(prev) = prev.filter(|_| self.options.ab_counter) else {
+            return history.clamp(-1_000_000, 1_000_000);
+        };
+        if self.counters[prev] == Some(mv) {
+            return 1_300_000;
+        }
+        let follow = self.continuation[prev * PIECE_TO + piece_to(position, mv)];
+        (history + follow).clamp(-1_000_000, 1_000_000)
     }
 
-    fn reward(&mut self, position: &Chess, ply: i32, depth: i32, mv: Move, tried: &[Move]) {
+    fn reward(
+        &mut self,
+        position: &Chess,
+        ply: i32,
+        depth: i32,
+        mv: Move,
+        tried: &[Move],
+        prev: Option<usize>,
+    ) {
         let killers = &mut self.killers[ply as usize];
         if killers[0] != Some(mv) {
             killers[1] = killers[0];
@@ -205,6 +243,13 @@ impl<'a> AlphaBeta<'a> {
         self.history[Self::history_index(position, mv)] += bonus;
         for &other in tried {
             self.history[Self::history_index(position, other)] -= bonus;
+        }
+        if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
+            self.counters[prev] = Some(mv);
+            self.continuation[prev * PIECE_TO + piece_to(position, mv)] += bonus;
+            for &other in tried {
+                self.continuation[prev * PIECE_TO + piece_to(position, other)] -= bonus;
+            }
         }
     }
 
@@ -218,6 +263,7 @@ impl<'a> AlphaBeta<'a> {
         mut window: Window,
         pv: bool,
         passed: bool,
+        prev: Option<usize>,
     ) -> Result<Line, Cancelled> {
         let legal = position.legal_moves();
         if let Some(terminal) = self.searcher.terminal(position, &legal, ply, passed) {
@@ -296,7 +342,15 @@ impl<'a> AlphaBeta<'a> {
                     alpha: -window.beta,
                     beta: -window.beta + 1,
                 };
-                let line = self.search(&after, depth - 1 - r, ply + 1, null_window, false, true);
+                let line = self.search(
+                    &after,
+                    depth - 1 - r,
+                    ply + 1,
+                    null_window,
+                    false,
+                    true,
+                    None,
+                );
                 self.path.truncate(self.path.len() - 2);
                 let score = -line?.score;
                 if score >= window.beta {
@@ -323,7 +377,10 @@ impl<'a> AlphaBeta<'a> {
         let best_move = entry.and_then(|entry| entry.mv);
         let mut moves: Vec<(i32, Move)> = legal
             .iter()
-            .map(|&mv| (self.order_key(position, mv, best_move, ply, &generated), mv))
+            .map(|&mv| {
+                let order = self.order_key(position, mv, best_move, ply, &generated, prev);
+                (order, mv)
+            })
             .collect();
         moves.sort_by_key(|&(order, _)| Reverse(order));
 
@@ -372,8 +429,17 @@ impl<'a> AlphaBeta<'a> {
             }
             let mut next = position.clone();
             next.play_unchecked(mv);
+            let follow = Some(piece_to(position, mv));
             let line = if index == 0 {
-                self.search(&next, depth - 1, ply + 1, window.reversed(), pv, passed)?
+                self.search(
+                    &next,
+                    depth - 1,
+                    ply + 1,
+                    window.reversed(),
+                    pv,
+                    passed,
+                    follow,
+                )?
             } else {
                 let mut r = 0;
                 if self.options.ab_lmr
@@ -391,15 +457,23 @@ impl<'a> AlphaBeta<'a> {
                     beta: -window.alpha,
                 };
                 self.stats.reduced += u64::from(r > 0);
-                let mut line = self.search(&next, depth - 1 - r, ply + 1, zero, false, passed)?;
+                let mut line =
+                    self.search(&next, depth - 1 - r, ply + 1, zero, false, passed, follow)?;
                 if r > 0 && -line.score > window.alpha {
                     self.stats.reduced_researched += 1;
-                    line = self.search(&next, depth - 1, ply + 1, zero, false, passed)?;
+                    line = self.search(&next, depth - 1, ply + 1, zero, false, passed, follow)?;
                 }
                 if pv && -line.score > window.alpha && -line.score < window.beta {
                     self.stats.pv_researches += 1;
-                    line =
-                        self.search(&next, depth - 1, ply + 1, window.reversed(), true, passed)?;
+                    line = self.search(
+                        &next,
+                        depth - 1,
+                        ply + 1,
+                        window.reversed(),
+                        true,
+                        passed,
+                        follow,
+                    )?;
                 }
                 line
             };
@@ -413,7 +487,7 @@ impl<'a> AlphaBeta<'a> {
                 self.stats.cutoffs_first += u64::from(index == 0);
                 self.stats.cutoff_index_sum += index as u64;
                 if quiet {
-                    self.reward(position, ply, depth, mv, &tried);
+                    self.reward(position, ply, depth, mv, &tried, prev);
                 }
                 break;
             }
@@ -462,17 +536,18 @@ impl<'a> AlphaBeta<'a> {
             next.play_unchecked(mv);
             self.path.clear();
             self.path.push(Some(key(position)));
+            let follow = Some(piece_to(position, mv));
             let line = if index == 0 {
-                self.search(&next, depth - 1, 1, window.reversed(), true, false)?
+                self.search(&next, depth - 1, 1, window.reversed(), true, false, follow)?
             } else {
                 let zero = Window {
                     alpha: -window.alpha - 1,
                     beta: -window.alpha,
                 };
-                let line = self.search(&next, depth - 1, 1, zero, false, false)?;
+                let line = self.search(&next, depth - 1, 1, zero, false, false, follow)?;
                 if -line.score > window.alpha {
                     self.stats.pv_researches += 1;
-                    self.search(&next, depth - 1, 1, window.reversed(), true, false)?
+                    self.search(&next, depth - 1, 1, window.reversed(), true, false, follow)?
                 } else {
                     line
                 }
@@ -519,7 +594,8 @@ impl<'a> AlphaBeta<'a> {
                 alpha: -INF,
                 beta: INF,
             };
-            match self.search(&after, d - 1, 2, window, true, false) {
+            let follow = Some(piece_to(&next, threat));
+            match self.search(&after, d - 1, 2, window, true, false, follow) {
                 Ok(line) => result = Some(line.score),
                 Err(Cancelled) if self.out_of_nodes => break,
                 Err(cancelled) => return Err(cancelled),
@@ -549,7 +625,8 @@ impl<'a> AlphaBeta<'a> {
                 alpha: -INF,
                 beta: INF,
             };
-            match self.search(&next, d - 1, 1, window, true, false) {
+            let follow = Some(piece_to(position, mv));
+            match self.search(&next, d - 1, 1, window, true, false, follow) {
                 Ok(line) => result = Some(line.with_parent(Ply::Move(mv))),
                 Err(Cancelled) if self.out_of_nodes => break,
                 Err(cancelled) => return Err(cancelled),
@@ -666,6 +743,7 @@ pub(super) fn analyze(
     stats.quiescence_entries = search.searcher.qentries;
     stats.escape_moves = search.searcher.escape_moves;
     stats.mate_probes = search.searcher.mate_probes;
+    stats.delta_pruned = search.searcher.delta_pruned;
     stats.evaluations = search.searcher.evaluations.get();
     let mut ranked = Vec::new();
     if let Some(line) = decision {

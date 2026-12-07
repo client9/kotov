@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use shakmaty::{Chess, Color, Move, Position, Role, Square};
+use shakmaty::{Bitboard, Chess, Color, Move, Piece, Position, Role, Square, attacks};
 
 use crate::game::{for_side, ordered_moves};
 
@@ -115,6 +115,54 @@ pub(crate) fn trapped(position: &Chess, victim: Color) -> Vec<AttackedPiece> {
                 })
         })
         .collect()
+}
+
+/// Whether `mv` (legal in `position`) gives check, without playing it: the moved piece
+/// attacks the enemy king from its new square, or one of our sliders does through the
+/// squares the move vacates. Castling is played out.
+pub fn gives_check(position: &Chess, mv: Move) -> bool {
+    let board = position.board();
+    let us = position.turn();
+    let Some(king) = board.king_of(us.other()) else {
+        return false;
+    };
+    let (role, from, to, vacated) = match mv {
+        Move::Normal {
+            role,
+            from,
+            to,
+            promotion,
+            ..
+        } => (
+            promotion.unwrap_or(role),
+            from,
+            to,
+            Bitboard::from_square(from),
+        ),
+        Move::EnPassant { from, to } => {
+            let captured = Square::from_coords(to.file(), from.rank());
+            (
+                Role::Pawn,
+                from,
+                to,
+                Bitboard::from_square(from) | Bitboard::from_square(captured),
+            )
+        }
+        Move::Castle { .. } | Move::Put { .. } => {
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            return next.is_check();
+        }
+    };
+    let occupied = (board.occupied() & !vacated) | Bitboard::from_square(to);
+    let piece = Piece { color: us, role };
+    if attacks::attacks(to, piece, occupied).contains(king) {
+        return true;
+    }
+    let sliders = board.by_color(us) & !Bitboard::from_square(from);
+    let discovered = (attacks::rook_attacks(king, occupied) & board.rooks_and_queens())
+        | (attacks::bishop_attacks(king, occupied) & board.bishops_and_queens());
+    (sliders & discovered).any()
 }
 
 /// A promotion to anything but a queen.

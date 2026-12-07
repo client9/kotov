@@ -22,7 +22,8 @@ use crate::{
     notation::san,
     positional::{TERM_COUNT, Term, Weights, material},
     tactics::{
-        MATE, captures_or_queens, material_value, recapture_gain, static_exchange_legal, trapped,
+        MATE, captures_or_queens, gives_check, material_value, recapture_gain,
+        static_exchange_legal, trapped,
     },
 };
 
@@ -32,6 +33,9 @@ pub const DEFAULT_DEPTH: u8 = 4;
 pub const EXTENSIONS: u8 = 4;
 const INF: i32 = 10 * MATE;
 const MATE_PROOF_NODES: u32 = 4096;
+/// Delta pruning: a capture is skipped when the stand-pat plus the captured piece plus
+/// this can't reach alpha.
+const DELTA_MARGIN: i32 = 200;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -125,6 +129,14 @@ pub struct Options {
     /// Alpha-beta: a factor on the (reverse) futility margins (our centipawns are about
     /// twice Stockfish's: EVAL_SCALE 0.5).
     pub ab_margin_scale: f64,
+    /// Quiescence: skip a capture that can't reach alpha even if the captured piece is
+    /// won (delta pruning); a piece en prise escapes only to squares where it isn't lost
+    /// by static exchange.
+    pub qs_delta: bool,
+    /// Alpha-beta: order quiet moves also by a counter-move table and a continuation
+    /// history (the previous move's piece and destination).
+    pub ab_counter: bool,
+    pub qs_safe_escapes: bool,
     /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
     pub ab_gen_plies: u8,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
@@ -169,6 +181,9 @@ impl Default for Options {
             ab_lmp: false,
             ab_see: false,
             ab_margin_scale: 1.0,
+            qs_delta: false,
+            ab_counter: false,
+            qs_safe_escapes: false,
             ab_gen_plies: 0,
             term_scales: [1.0; TERM_COUNT],
         }
@@ -251,6 +266,9 @@ switches! {
     "AB_LMP" => ab_lmp: flag,
     "AB_SEE" => ab_see: flag,
     "AB_MARGIN_SCALE" => ab_margin_scale: number,
+    "QS_DELTA" => qs_delta: flag,
+    "AB_COUNTER" => ab_counter: flag,
+    "QS_SAFE_ESCAPES" => qs_safe_escapes: flag,
     "AB_GEN_PLIES" => ab_gen_plies: small,
 }
 
@@ -427,8 +445,10 @@ pub struct SearchStats {
     pub quiescence_entries: u64,
     /// Quiet moves searched for a piece en prise at a line's end (stand-pat escapes).
     pub escape_moves: u64,
-    /// Moves played to look for a quiet mate at a line's end (not counted as nodes).
+    /// Checking moves played to look for a quiet mate at a line's end (not nodes).
     pub mate_probes: u64,
+    /// Captures skipped in quiescence by delta pruning.
+    pub delta_pruned: u64,
     pub evaluations: u64,
     pub table_probes: u64,
     pub table_hits: u64,
@@ -1134,6 +1154,7 @@ struct Searcher<'a> {
     qentries: u64,
     escape_moves: u64,
     mate_probes: u64,
+    delta_pruned: u64,
     evaluations: std::cell::Cell<u64>,
     /// The threat found at the root, searched first right after each root move.
     threat: Option<UciMove>,
@@ -1157,6 +1178,7 @@ impl<'a> Searcher<'a> {
             qentries: 0,
             escape_moves: 0,
             mate_probes: 0,
+            delta_pruned: 0,
             evaluations: std::cell::Cell::new(0),
             threat: None,
             cache: HashMap::new(),
@@ -1511,7 +1533,8 @@ impl<'a> Searcher<'a> {
             if self.options.leaf_mate
                 && (depth == 0 || (self.options.leaf_mate_escapes && !escapes))
             {
-                for mv in &moves {
+                // Only a check can mate: the others aren't played.
+                for mv in moves.iter().filter(|&&mv| gives_check(position, mv)) {
                     self.mate_probes += 1;
                     let mut next = position.clone();
                     next.play_unchecked(*mv);
@@ -1562,6 +1585,17 @@ impl<'a> Searcher<'a> {
             {
                 continue;
             }
+            if self.options.qs_delta
+                && !search_all
+                && !in_check
+                && !mv.is_promotion()
+                && mv.capture().is_some_and(|captured| {
+                    best.score + material_value(captured) + DELTA_MARGIN <= window.alpha
+                })
+            {
+                self.delta_pruned += 1;
+                continue;
+            }
             let mut next = position.clone();
             next.play_unchecked(mv);
             let child = QNode {
@@ -1609,6 +1643,9 @@ impl<'a> Searcher<'a> {
                 .copied()
                 .filter(|mv| mv.from() == Some(square) && !mv.is_capture())
             {
+                if self.options.qs_safe_escapes && static_exchange_legal(position, mv) < 0 {
+                    continue;
+                }
                 self.escape_moves += 1;
                 let mut next = position.clone();
                 next.play_unchecked(mv);

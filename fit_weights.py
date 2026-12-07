@@ -115,9 +115,9 @@ def _row(line, max_cp=None, mate_max_phase=None):
     if not quiet:
         return None
     phase = game_ph / MAX_PHASE
-    x = [mat]
-    for t, (_, mg, eg) in textbook().items():
-        x.append(v[t] * (mg * phase + eg * (1 - phase)))   # textbook cp for this term
+    # Textbook cp for each term, middlegame part then endgame part (summed unless --split).
+    x = ([mat] + [v[t] * mg * phase for t, (_, mg, eg) in textbook().items()]
+         + [v[t] * eg * (1 - phase) for t, (_, mg, eg) in textbook().items()])
     return x, cp, structured, game_ph
 
 
@@ -131,6 +131,12 @@ def load(path, limit, jobs, max_cp=MAX_CP, mate_max_phase=None):
     structured = np.array([r[2] for r in rows], dtype=bool)
     phase = np.array([r[3] for r in rows], dtype=int)
     return X, y, structured, phase, len(lines)
+
+
+def collapse(X):
+    """One column per term (its middlegame and endgame parts summed)."""
+    n = (X.shape[1] - 1) // 2
+    return np.hstack([X[:, :1], X[:, 1:n + 1] + X[:, n + 1:]])
 
 
 def win(cp):
@@ -186,8 +192,11 @@ def fit(X, y, steps=3000, lr=0.02, k0=None, free=None, scale=None):
 
 
 def weights_for(k):
-    return {t: (textbook()[t][0], round(k[i] * textbook()[t][1], 1),
-                round(k[i] * textbook()[t][2], 1)) for i, t in enumerate(textbook())}
+    """k: one multiplier per term, or (--split) the middlegame ones then the endgame ones."""
+    n = len(textbook())
+    k_mg, k_eg = (k[:n], k[n:]) if len(k) == 2 * n else (k, k)
+    return {t: (textbook()[t][0], round(k_mg[i] * textbook()[t][1], 1),
+                round(k_eg[i] * textbook()[t][2], 1)) for i, t in enumerate(textbook())}
 
 
 def main(argv=None):
@@ -211,6 +220,9 @@ def main(argv=None):
     ap.add_argument("--scale", type=float,
                     help="hold the scale a at this value (1.0: our cp on Stockfish's own win%% curve, "
                          "so material keeps its full worth) and fit only the multipliers")
+    ap.add_argument("--split", action="store_true",
+                    help="fit a middlegame and an endgame multiplier per term (each keeps its "
+                         "textbook weight's sign; a term with no endgame weight still has none)")
     ap.add_argument("--out", default=OUT,
                     help="write here (default %(default)s); another path is written whatever rule 5 "
                          "decides, for an A/B build")
@@ -223,11 +235,17 @@ def main(argv=None):
         raise SystemExit("--mates needs --max-phase")
     X, y, structured, phase, n_read = load(args.path, args.limit, args.jobs, args.max_cp,
                                            args.max_phase if args.mates else None)
+    if not args.split:
+        X = collapse(X)
+    n_terms = len(textbook())
+    prev_split = None
     try:
         with open(OUT) as f:
             previous_fit = json.load(f)
             prev = (previous_fit["multipliers"] if previous_fit.get("use", True)
                     else dict.fromkeys(textbook(), 1.0))
+            if previous_fit.get("use", True):
+                prev_split = previous_fit.get("multipliers_split")
     except (OSError, KeyError):
         prev = None
     if args.only:
@@ -243,11 +261,23 @@ def main(argv=None):
           f"train {len(ytr)}, held out {len(yte)} ({int(ste.sum())} with a named structure).\n")
 
     k0, free = fit_parameters(prev, args.only)
-    k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=free, scale=args.scale)
-    models = {"material only": np.zeros(len(textbook())), "textbook": np.ones(len(textbook())), "fitted": k_fit}
+    previous = None
     if prev is not None:
-        models["previous"] = np.array([1.0 if term["fixed"] else prev.get(name, 0.0)
-                                       for name, term in term_specs().items()])
+        previous = [1.0 if term["fixed"] else prev.get(name, 0.0) for name, term in term_specs().items()]
+    if args.split:
+        if prev_split:
+            k0 = [1.0 if term["fixed"] else prev_split.get(name, (k0[i], k0[i]))[j]
+                  for j in (0, 1) for i, (name, term) in enumerate(term_specs().items())]
+            previous = k0 if not args.only else previous + previous
+        else:
+            k0 = k0 + k0
+            previous = previous + previous if previous else None
+        free = free + free
+    width = X.shape[1] - 1
+    k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=free, scale=args.scale)
+    models = {"material only": np.zeros(width), "textbook": np.ones(width), "fitted": k_fit}
+    if previous is not None:
+        models["previous"] = np.array(previous)
     scores = {}
     # The scale converts our cp to Stockfish's for win%; fit it on cp-scored positions only
     # (with --mates the mate-scored ones would shift it and the win% labels with it).
@@ -262,11 +292,12 @@ def main(argv=None):
             scores[name]["win_rmse_subset"] = float(np.sqrt(win_error(Xte[sub_te], yte[sub_te], k, a)))
 
     fitted = weights_for(k_fit)
-    print(f"  {'term':<24} {'textbook mg/eg':>14}  {'k':>5}  {'fitted mg/eg':>14}")
+    k_mg, k_eg = (k_fit[:n_terms], k_fit[n_terms:]) if args.split else (k_fit, k_fit)
+    print(f"  {'term':<24} {'textbook mg/eg':>14}  {'k mg/eg':>11}  {'fitted mg/eg':>14}")
     for i, t in enumerate(textbook()):
         tb, ft = textbook()[t], fitted[t]
-        mark = "  dropped (k = 0)" if k_fit[i] == 0 else ""
-        print(f"  {t:<24} {tb[1]:>6} {tb[2]:>6}  {k_fit[i]:5.2f}  {ft[1]:>6} {ft[2]:>6}{mark}")
+        mark = "  dropped (k = 0)" if k_mg[i] == 0 and k_eg[i] == 0 else ""
+        print(f"  {t:<24} {tb[1]:>6} {tb[2]:>6}  {k_mg[i]:5.2f} {k_eg[i]:5.2f}  {ft[1]:>6} {ft[2]:>6}{mark}")
     print("\nHeld-out error (each model gets its best scale a):")
     sub_head = f" {f'(phase<={args.max_phase})':>12}" if args.max_phase is not None else ""
     print(f"  {'model':<14} {'win% RMSE':>9} {'(structured)':>12}{sub_head} {'cp MAE':>7} {'scale':>6}")
@@ -295,8 +326,11 @@ def main(argv=None):
     with open(args.out, "w") as f:
         json.dump({"use": use,
                    "weights": {t: list(fitted[t]) for t in textbook()},
-                   "multipliers": {t: round(float(k_fit[i]), 3) for i, t in enumerate(textbook())},
-                   "dropped": [t for i, t in enumerate(textbook()) if k_fit[i] == 0],
+                   "multipliers": {t: round(float((k_mg[i] + k_eg[i]) / 2), 3)
+                                   for i, t in enumerate(textbook())},
+                   **({"multipliers_split": {t: [round(float(k_mg[i]), 3), round(float(k_eg[i]), 3)]
+                                             for i, t in enumerate(textbook())}} if args.split else {}),
+                   "dropped": [t for i, t in enumerate(textbook()) if k_mg[i] == 0 and k_eg[i] == 0],
                    "heldout": scores, "quiet_positions": int(len(y))}, f, indent=1)
     print(f"Wrote {args.out}.")
 

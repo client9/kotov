@@ -92,3 +92,54 @@ fn best_reply_counts_a_queen_promotion() {
     );
     assert_eq!(reply("r7/P7/7k/8/8/8/8/K7 w - - 0 1").0, None);
 }
+
+#[test]
+fn gives_check_matches_playing_the_move() {
+    use human_chess::tactics::gives_check;
+    use shakmaty::{CastlingMode, Chess, Position, fen::Fen};
+    let check = |position: &Chess| {
+        for mv in position.legal_moves() {
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            assert_eq!(
+                gives_check(position, mv),
+                next.is_check(),
+                "{mv:?} in {}",
+                Fen::from_position(position, shakmaty::EnPassantMode::Legal)
+            );
+        }
+    };
+    // Castling with check, en passant discovering a check, promotions with check,
+    // a king move discovering a check.
+    for fen in [
+        "5k2/8/8/8/8/8/8/4K2R w K - 0 1",
+        "8/8/8/K2pP2q/8/8/8/7k w - d6 0 1",
+        "8/8/8/1k1pP2R/8/8/8/K7 w - d6 0 1",
+        "3k4/1P6/8/8/8/8/8/K7 w - - 0 1",
+        "8/8/8/8/8/8/8/R1K4k w - - 0 1",
+        "4k3/8/8/8/4K3/8/8/4R3 w - - 0 1",
+    ] {
+        let position: Chess = fen
+            .parse::<Fen>()
+            .unwrap()
+            .into_position(CastlingMode::Standard)
+            .unwrap();
+        check(&position);
+    }
+    // Every legal move along pseudo-random games.
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    for _ in 0..200 {
+        let mut position = Chess::default();
+        for _ in 0..120 {
+            let moves = position.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            check(&position);
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            position.play_unchecked(moves[(seed % moves.len() as u64) as usize]);
+        }
+    }
+}
