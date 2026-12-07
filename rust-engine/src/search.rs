@@ -25,6 +25,8 @@ use crate::{
     },
 };
 
+mod alphabeta;
+
 pub const DEFAULT_DEPTH: u8 = 4;
 pub const EXTENSIONS: u8 = 4;
 const INF: i32 = 10 * MATE;
@@ -98,6 +100,22 @@ pub struct Options {
     /// The generator judges a quiet move's safety relative to what already hangs
     /// ([`Settings::relative_safety`]).
     pub relative_safety: bool,
+    /// Choose the move with a conventional alpha-beta search over every legal move
+    /// ([`alphabeta`]) instead of the candidate tree; explanations come from a second pass
+    /// that re-searches the generator's top alternatives with full windows.
+    pub alphabeta: bool,
+    /// Alpha-beta: node budget of the decision search (0 = none; then `ab_depth` stops it).
+    pub ab_nodes: usize,
+    /// Alpha-beta: deepest iteration.
+    pub ab_depth: u8,
+    /// Alpha-beta: alternatives re-searched for the explanation (the generator's first ones).
+    pub ab_explain: usize,
+    /// Alpha-beta: null-move pruning, late-move reductions, reverse futility pruning.
+    pub ab_null: bool,
+    pub ab_lmr: bool,
+    pub ab_rfp: bool,
+    /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
+    pub ab_gen_plies: u8,
 }
 
 impl Default for Options {
@@ -126,6 +144,14 @@ impl Default for Options {
             only_move_gap: 20.0,
             book_max_loss: 10.0,
             relative_safety: true,
+            alphabeta: false,
+            ab_nodes: 20_000,
+            ab_depth: 64,
+            ab_explain: 4,
+            ab_null: true,
+            ab_lmr: true,
+            ab_rfp: true,
+            ab_gen_plies: 0,
         }
     }
 }
@@ -188,6 +214,14 @@ switches! {
     "ONLY_MOVE_GAP" => only_move_gap: number,
     "BOOK_MAX_LOSS" => book_max_loss: number,
     "RELATIVE_SAFETY" => relative_safety: flag,
+    "ALPHABETA" => alphabeta: flag,
+    "AB_NODES" => ab_nodes: width,
+    "AB_DEPTH" => ab_depth: small,
+    "AB_EXPLAIN" => ab_explain: width,
+    "AB_NULL" => ab_null: flag,
+    "AB_LMR" => ab_lmr: flag,
+    "AB_RFP" => ab_rfp: flag,
+    "AB_GEN_PLIES" => ab_gen_plies: small,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -249,7 +283,7 @@ pub enum Ending {
     Draw(Draw),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Line {
     score: i32,
     reversed_pv: Vec<Ply>,
@@ -550,6 +584,9 @@ pub fn analyze_with(
     options: Options,
     extras: Extras<'_>,
 ) -> Result<Analysis, Cancelled> {
+    if options.alphabeta {
+        return alphabeta::analyze(game, weights, options, extras);
+    }
     let Extras {
         book,
         root_moves,
@@ -571,13 +608,7 @@ pub fn analyze_with(
         .as_ref()
         .map(|threat| threat.mv.to_uci(CastlingMode::Standard));
     let scale = options.evaluation.scale(weights);
-    let book_position = book.as_ref().filter(|_| !game_over).and_then(|book| {
-        let mut entry = book.book.lookup(position)?;
-        entry
-            .moves
-            .retain(|candidate| permitted(root_moves, candidate.mv));
-        (!entry.moves.is_empty()).then_some(entry)
-    });
+    let book_position = book_entry(book.as_ref(), position, root_moves, game_over);
     let roots = if game_over {
         Vec::new()
     } else {
@@ -647,35 +678,15 @@ pub fn analyze_with(
     {
         describe_threat(threat, &mut ranked, options.threat_min);
     }
-    let stable = best_by_depth.len() < 2
-        || best_by_depth[best_by_depth.len() - 2].1 == best_by_depth[best_by_depth.len() - 1].1;
-    let classification = classify(&ranked, &options);
-    let gap = classification.gap.unwrap_or_default();
-    let claim_draw = !game_over
-        && position.halfmoves() >= FIFTY_MOVE_PLIES - 1
-        && ranked.first().is_none_or(|row| row.score <= 0)
-        && can_claim_fifty_moves(position, &position.legal_moves());
-    let mut verdict = match ranked.as_slice() {
-        _ if claim_draw => "claim a draw by the 50-move rule".to_owned(),
-        [_, _, ..] if gap < options.equal_gap || (!stable && gap < FINE_GAP) => {
-            "roughly equal".to_owned()
-        }
-        [best, ..] => format!("prefer {}", best.san),
-        [] if position.halfmoves() >= SEVENTY_FIVE_MOVE_PLIES && !position.is_checkmate() => {
-            "draw by the 75-move rule".to_owned()
-        }
-        [] => "no candidates".to_owned(),
-    };
-    let book_result = book_position.filter(|_| !claim_draw).map(|position| {
-        let draw = book.and_then(|book| book.draw);
-        apply_book(position, &mut ranked, draw, options.book_max_loss)
-    });
-    if book_result
-        .as_ref()
-        .is_some_and(|result| result.chosen.is_some())
-    {
-        verdict = format!("book move {}", ranked[0].san);
-    }
+    let (stable, classification, verdict, book_result) = conclude(
+        position,
+        game_over,
+        &options,
+        &mut ranked,
+        &best_by_depth,
+        book_position,
+        book,
+    );
     Ok(Analysis {
         depth,
         evaluation: options.evaluation,
@@ -688,6 +699,65 @@ pub fn analyze_with(
         threat,
         book: book_result,
     })
+}
+
+/// The book's entry for the position, restricted to the permitted root moves.
+fn book_entry(
+    book: Option<&BookOptions<'_>>,
+    position: &Chess,
+    root_moves: Option<&[Move]>,
+    game_over: bool,
+) -> Option<BookPosition> {
+    book.filter(|_| !game_over).and_then(|book| {
+        let mut entry = book.book.lookup(position)?;
+        entry
+            .moves
+            .retain(|candidate| permitted(root_moves, candidate.mv));
+        (!entry.moves.is_empty()).then_some(entry)
+    })
+}
+
+/// The end of an analysis, shared by both searches: stability across depths, the
+/// classification, the verdict and the book's choice (which may reorder `ranked`).
+fn conclude(
+    position: &Chess,
+    game_over: bool,
+    options: &Options,
+    ranked: &mut [RankedMove],
+    best_by_depth: &[(u8, Option<Move>)],
+    book_position: Option<BookPosition>,
+    book: Option<BookOptions<'_>>,
+) -> (bool, Classification, String, Option<BookResult>) {
+    let stable = best_by_depth.len() < 2
+        || best_by_depth[best_by_depth.len() - 2].1 == best_by_depth[best_by_depth.len() - 1].1;
+    let classification = classify(ranked, options);
+    let gap = classification.gap.unwrap_or_default();
+    let claim_draw = !game_over
+        && position.halfmoves() >= FIFTY_MOVE_PLIES - 1
+        && ranked.first().is_none_or(|row| row.score <= 0)
+        && can_claim_fifty_moves(position, &position.legal_moves());
+    let mut verdict = match &*ranked {
+        _ if claim_draw => "claim a draw by the 50-move rule".to_owned(),
+        [_, _, ..] if gap < options.equal_gap || (!stable && gap < FINE_GAP) => {
+            "roughly equal".to_owned()
+        }
+        [best, ..] => format!("prefer {}", best.san),
+        [] if position.halfmoves() >= SEVENTY_FIVE_MOVE_PLIES && !position.is_checkmate() => {
+            "draw by the 75-move rule".to_owned()
+        }
+        [] => "no candidates".to_owned(),
+    };
+    let book_result = book_position.filter(|_| !claim_draw).map(|position| {
+        let draw = book.and_then(|book| book.draw);
+        apply_book(position, ranked, draw, options.book_max_loss)
+    });
+    if book_result
+        .as_ref()
+        .is_some_and(|result| result.chosen.is_some())
+    {
+        verdict = format!("book move {}", ranked[0].san);
+    }
+    (stable, classification, verdict, book_result)
 }
 
 /// A root move to search, with the reasons it was chosen.

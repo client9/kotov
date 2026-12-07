@@ -214,3 +214,62 @@ fn four_extensions_see_the_rook_check() {
     two.set("RELATIVE_SAFETY", &json!(false)).unwrap();
     assert_eq!(best(two), "cxd4");
 }
+
+fn alphabeta(nodes: usize) -> Options {
+    let mut options = Options::default();
+    options.set("ALPHABETA", &json!(true)).unwrap();
+    options.set("AB_NODES", &json!(nodes)).unwrap();
+    options
+}
+
+#[test]
+fn alphabeta_finds_the_rook_check() {
+    // Lichess 00Upm (see four_extensions_see_the_rook_check): the full search finds Rh1+.
+    let weights = Weights::fitted();
+    let game =
+        Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
+    let analysis = analyze(&game, &weights, alphabeta(13_000));
+    assert_eq!(analysis.ranked[0].san, "Rh1+");
+    assert!(analysis.depth >= 4);
+}
+
+#[test]
+fn alphabeta_keeps_to_its_node_budget() {
+    // Without the explanation pass, only quiescence at the last node can overshoot.
+    let weights = Weights::fitted();
+    let game = Game::from_san_moves("e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O").unwrap();
+    let mut options = alphabeta(5_000);
+    options.set("AB_EXPLAIN", &json!(0)).unwrap();
+    let analysis = analyze(&game, &weights, options);
+    assert_eq!(analysis.ranked.len(), 1);
+    assert!(analysis.nodes < 5_500, "{} nodes", analysis.nodes);
+}
+
+#[test]
+fn alphabeta_lines_explain_every_searched_move() {
+    // The decision and each re-searched alternative: a main line that replays legally and
+    // ends in a position whose named terms add up to its score.
+    let weights = Weights::fitted();
+    for moves in [
+        "e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O",
+        "d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O",
+        "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3 Be7 Qd2 O-O O-O-O Nbd7 g4 b5",
+    ] {
+        let game = Game::from_san_moves(moves).unwrap();
+        let analysis = analyze(&game, &weights, alphabeta(13_000));
+        assert!(
+            analysis.ranked.len() >= 3,
+            "{moves}: alternatives explained"
+        );
+        let explanation = explain(&game, &analysis, &weights).expect("lines replay legally");
+        for (row, line) in analysis.ranked.iter().zip(&explanation.lines) {
+            assert_eq!(
+                line.features.total(),
+                row.score,
+                "{moves}: {} {:?}",
+                row.san,
+                line.pv
+            );
+        }
+    }
+}

@@ -1,0 +1,596 @@
+//! A conventional alpha-beta search (switch `ALPHABETA`), as an alternative to the candidate
+//! tree: every legal move is searched, and selectivity comes from move ordering and from
+//! searching unlikely moves less deeply, not from leaving them out.
+//!
+//! Why: measured against Stockfish 11 on the game positions (2026-12-07,
+//! `docs/experiments.md`), the candidate tree plays like Stockfish 11 at a quarter of our
+//! node budget, and doesn't improve with depth; Stockfish 11 at our budget loses 36-45% less.
+//!
+//! Two passes:
+//! 1. The decision: iterative deepening within a node budget (`AB_NODES`), principal
+//!    variation search with a transposition table, killer and history move ordering,
+//!    null-move pruning, late-move reductions, reverse futility pruning and a check
+//!    extension. Line ends use the candidate tree's quiescence (captures, stand-pat escapes,
+//!    a quiet mate at the end), so the evaluation and its named terms are the same.
+//! 2. The explanation: the generator's first `AB_EXPLAIN` alternatives (and any book moves)
+//!    are searched again with full windows, so each rejected move gets an exact score and a
+//!    complete main line, which `explain` compares with the chosen move's.
+//!
+//! Main lines are complete: principal-variation nodes take no transposition-table cutoffs
+//! and no pruning, so a line ends in the position whose evaluation is its score.
+
+use std::{cmp::Reverse, collections::HashMap};
+
+use shakmaty::{Chess, EnPassantMode, Move, Position, zobrist::Zobrist64};
+
+use super::{
+    Analysis, Cancelled, Draw, Ending, Extras, INF, Line, Options, Ply, QNode, RankedMove, Root,
+    Searcher, Window, book_entry, conclude, displayed_win, is_mate_score, never, permitted,
+    root_candidates,
+};
+use crate::{
+    candidates::Reason,
+    game::{Game, pass, sort_moves},
+    positional::Weights,
+    tactics::{captures_or_queens, material_value, static_exchange_legal},
+};
+
+/// No check extensions past this ply (keeps perpetual-check lines finite).
+const MAX_EXTENSION_PLY: i32 = 40;
+/// Reverse futility margin per ply of depth, in centipawns.
+const FUTILITY_MARGIN: i32 = 120;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Exact,
+    Lower,
+    Upper,
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    depth: i32,
+    score: i32,
+    bound: Bound,
+    mv: Option<Move>,
+}
+
+struct AlphaBeta<'a> {
+    searcher: Searcher<'a>,
+    options: Options,
+    table: HashMap<Zobrist64, Entry>,
+    killers: Vec<[Option<Move>; 2]>,
+    /// Quiet-move history by side to move, from-square and to-square.
+    history: Vec<i32>,
+    /// The positions on the current line from the root (`None` after a null move: a
+    /// repetition can't reach across it).
+    path: Vec<Option<Zobrist64>>,
+    /// The search stops once `searcher.nodes` reaches this.
+    limit: u64,
+    out_of_nodes: bool,
+    /// The best root line of an iteration so far (kept when the budget runs out mid-way).
+    partial: Option<Line>,
+}
+
+fn key(position: &Chess) -> Zobrist64 {
+    position.zobrist_hash(EnPassantMode::Legal)
+}
+
+/// Mate scores are stored relative to the node, not the root.
+fn to_table(score: i32, ply: i32) -> i32 {
+    match score {
+        s if is_mate_score(s) && s > 0 => s + ply,
+        s if is_mate_score(s) => s - ply,
+        s => s,
+    }
+}
+
+fn from_table(score: i32, ply: i32) -> i32 {
+    match score {
+        s if is_mate_score(s) && s > 0 => s - ply,
+        s if is_mate_score(s) => s + ply,
+        s => s,
+    }
+}
+
+/// Plies a late quiet move is reduced by.
+fn reduction(depth: i32, index: usize) -> i32 {
+    (0.75 + f64::from(depth).ln() * (index as f64).ln() / 2.25) as i32
+}
+
+fn has_pieces(position: &Chess) -> bool {
+    let board = position.board();
+    (position.us() & !board.pawns() & !board.kings()).any()
+}
+
+impl<'a> AlphaBeta<'a> {
+    fn new(searcher: Searcher<'a>, options: Options) -> Self {
+        Self {
+            searcher,
+            options,
+            table: HashMap::new(),
+            killers: vec![[None; 2]; 256],
+            history: vec![0; 2 * 64 * 64],
+            path: Vec::new(),
+            limit: u64::MAX,
+            out_of_nodes: false,
+            partial: None,
+        }
+    }
+
+    fn history_index(position: &Chess, mv: Move) -> usize {
+        let from = mv.from().expect("standard chess move").to_usize();
+        (position.turn() as usize * 64 + from) * 64 + mv.to().to_usize()
+    }
+
+    fn is_killer(&self, ply: i32, mv: Move) -> bool {
+        self.killers[ply as usize].contains(&Some(mv))
+    }
+
+    fn repeats(&self, key: Zobrist64, halfmoves: u32) -> bool {
+        self.path
+            .iter()
+            .rev()
+            .take(halfmoves as usize)
+            .map_while(|entry| *entry)
+            .any(|earlier| earlier == key)
+    }
+
+    fn order_key(
+        &self,
+        position: &Chess,
+        mv: Move,
+        best: Option<Move>,
+        ply: i32,
+        generated: &[Move],
+    ) -> i32 {
+        if Some(mv) == best {
+            return 3_000_000;
+        }
+        if captures_or_queens(mv) {
+            let gain = if mv.is_capture() {
+                static_exchange_legal(position, mv)
+            } else {
+                0
+            };
+            let victim =
+                mv.capture().map_or(0, material_value) + mv.promotion().map_or(0, material_value);
+            return if gain >= 0 {
+                2_000_000 + 10 * victim - material_value(mv.role()) / 10
+            } else {
+                -2_000_000 + victim
+            };
+        }
+        let killers = &self.killers[ply as usize];
+        if killers[0] == Some(mv) {
+            return 1_500_000;
+        }
+        if killers[1] == Some(mv) {
+            return 1_400_000;
+        }
+        if let Some(index) = generated.iter().position(|&candidate| candidate == mv) {
+            return 1_200_000 - 1_000 * index as i32;
+        }
+        self.history[Self::history_index(position, mv)].clamp(-1_000_000, 1_000_000)
+    }
+
+    fn reward(&mut self, position: &Chess, ply: i32, depth: i32, mv: Move, tried: &[Move]) {
+        let killers = &mut self.killers[ply as usize];
+        if killers[0] != Some(mv) {
+            killers[1] = killers[0];
+            killers[0] = Some(mv);
+        }
+        let bonus = depth * depth;
+        self.history[Self::history_index(position, mv)] += bonus;
+        for &other in tried {
+            self.history[Self::history_index(position, other)] -= bonus;
+        }
+    }
+
+    /// Negamax with alpha-beta from the side to move; `pv`: a principal-variation node
+    /// (full window, no cutoffs from the table, no pruning).
+    fn search(
+        &mut self,
+        position: &Chess,
+        depth: i32,
+        ply: i32,
+        mut window: Window,
+        pv: bool,
+        passed: bool,
+    ) -> Result<Line, Cancelled> {
+        let legal = position.legal_moves();
+        if let Some(terminal) = self.searcher.terminal(position, &legal, ply, passed) {
+            self.searcher.nodes += 1;
+            return Ok(terminal);
+        }
+        let key = key(position);
+        if self.repeats(key, position.halfmoves()) {
+            self.searcher.nodes += 1;
+            return Ok(Line::leaf(0, Ending::Draw(Draw::Repetition)));
+        }
+        let in_check = position.is_check();
+        let depth = if in_check && ply < MAX_EXTENSION_PLY {
+            depth + 1
+        } else {
+            depth
+        };
+        if depth <= 0 {
+            let node = QNode {
+                ply,
+                depth: 0,
+                escapes: true,
+                passed,
+            };
+            return self.searcher.quiescence_with(position, legal, window, node);
+        }
+        self.searcher.check_cancelled()?;
+        self.searcher.nodes += 1;
+        if self.searcher.nodes >= self.limit {
+            self.out_of_nodes = true;
+            return Err(Cancelled);
+        }
+
+        let entry = self.table.get(&key).copied();
+        if let Some(entry) = entry
+            && !pv
+            && entry.depth >= depth
+        {
+            let score = from_table(entry.score, ply);
+            let cutoff = match entry.bound {
+                Bound::Exact => true,
+                Bound::Lower => score >= window.beta,
+                Bound::Upper => score <= window.alpha,
+            };
+            if cutoff {
+                return Ok(Line::leaf(score, Ending::Evaluation));
+            }
+        }
+
+        let quiet_node = !pv && !in_check && !is_mate_score(window.beta);
+        if quiet_node {
+            let stand = self.searcher.evaluate(position).score;
+            if self.options.ab_rfp && depth <= 3 && stand - FUTILITY_MARGIN * depth >= window.beta {
+                return Ok(Line::leaf(stand, Ending::Evaluation));
+            }
+            if self.options.ab_null
+                && depth >= 3
+                && stand >= window.beta
+                && self.path.last().is_some_and(Option::is_some)
+                && has_pieces(position)
+                && let Some(after) = pass(position)
+            {
+                let r = 3 + depth / 4;
+                self.path.push(Some(key));
+                self.path.push(None);
+                let null_window = Window {
+                    alpha: -window.beta,
+                    beta: -window.beta + 1,
+                };
+                let line = self.search(&after, depth - 1 - r, ply + 1, null_window, false, true);
+                self.path.truncate(self.path.len() - 2);
+                let score = -line?.score;
+                if score >= window.beta {
+                    let score = if is_mate_score(score) {
+                        window.beta
+                    } else {
+                        score
+                    };
+                    return Ok(Line::leaf(score, Ending::Evaluation));
+                }
+            }
+        }
+
+        let generated: Vec<Move> = if ply < i32::from(self.options.ab_gen_plies) {
+            self.searcher
+                .candidates(position)
+                .iter()
+                .map(|candidate| candidate.mv)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let best_move = entry.and_then(|entry| entry.mv);
+        let mut moves: Vec<(i32, Move)> = legal
+            .iter()
+            .map(|&mv| (self.order_key(position, mv, best_move, ply, &generated), mv))
+            .collect();
+        moves.sort_by_key(|&(order, _)| Reverse(order));
+
+        self.path.push(Some(key));
+        let (alpha, beta) = (window.alpha, window.beta);
+        let mut best: Option<(Line, Move)> = None;
+        let mut tried = Vec::new();
+        for (index, &(_, mv)) in moves.iter().enumerate() {
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            let quiet = !mv.is_capture() && !mv.is_promotion();
+            let line = if index == 0 {
+                self.search(&next, depth - 1, ply + 1, window.reversed(), pv, passed)?
+            } else {
+                let mut r = 0;
+                if self.options.ab_lmr
+                    && depth >= 3
+                    && index >= 3
+                    && quiet
+                    && !in_check
+                    && !next.is_check()
+                    && !self.is_killer(ply, mv)
+                {
+                    r = (reduction(depth, index) - i32::from(pv)).clamp(0, depth - 2);
+                }
+                let zero = Window {
+                    alpha: -window.alpha - 1,
+                    beta: -window.alpha,
+                };
+                let mut line = self.search(&next, depth - 1 - r, ply + 1, zero, false, passed)?;
+                if r > 0 && -line.score > window.alpha {
+                    line = self.search(&next, depth - 1, ply + 1, zero, false, passed)?;
+                }
+                if pv && -line.score > window.alpha && -line.score < window.beta {
+                    line =
+                        self.search(&next, depth - 1, ply + 1, window.reversed(), true, passed)?;
+                }
+                line
+            };
+            let score = -line.score;
+            if best.as_ref().is_none_or(|(best, _)| score > best.score) {
+                best = Some((line.with_parent(Ply::Move(mv)), mv));
+            }
+            window.alpha = window.alpha.max(score);
+            if window.alpha >= window.beta {
+                if quiet {
+                    self.reward(position, ply, depth, mv, &tried);
+                }
+                break;
+            }
+            if quiet {
+                tried.push(mv);
+            }
+        }
+        self.path.pop();
+        let (line, mv) = best.expect("a position with legal moves");
+        let bound = if line.score >= beta {
+            Bound::Lower
+        } else if line.score > alpha {
+            Bound::Exact
+        } else {
+            Bound::Upper
+        };
+        self.table.insert(
+            key,
+            Entry {
+                depth,
+                score: to_table(line.score, ply),
+                bound,
+                mv: Some(mv),
+            },
+        );
+        Ok(line)
+    }
+
+    /// One iteration over the root moves (best first; the new best moves to the front).
+    fn root(
+        &mut self,
+        position: &Chess,
+        depth: i32,
+        moves: &mut [Move],
+    ) -> Result<Line, Cancelled> {
+        self.path.clear();
+        let mut window = Window {
+            alpha: -INF,
+            beta: INF,
+        };
+        let mut best: Option<(Line, usize)> = None;
+        for index in 0..moves.len() {
+            let mv = moves[index];
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            self.path.clear();
+            self.path.push(Some(key(position)));
+            let line = if index == 0 {
+                self.search(&next, depth - 1, 1, window.reversed(), true, false)?
+            } else {
+                let zero = Window {
+                    alpha: -window.alpha - 1,
+                    beta: -window.alpha,
+                };
+                let line = self.search(&next, depth - 1, 1, zero, false, false)?;
+                if -line.score > window.alpha {
+                    self.search(&next, depth - 1, 1, window.reversed(), true, false)?
+                } else {
+                    line
+                }
+            };
+            let score = -line.score;
+            if best.as_ref().is_none_or(|(best, _)| score > best.score) {
+                let line = line.with_parent(Ply::Move(mv));
+                self.partial = Some(line.clone());
+                best = Some((line, index));
+                window.alpha = score;
+            }
+        }
+        let (line, index) = best.expect("root moves");
+        moves[..=index].rotate_right(1);
+        Ok(line)
+    }
+
+    /// One root move searched alone with a full window, iterating up to `depth`; the
+    /// deepest completed line (the explanation pass).
+    fn single(
+        &mut self,
+        position: &Chess,
+        mv: Move,
+        depth: i32,
+        budget: u64,
+    ) -> Result<Option<Line>, Cancelled> {
+        let mut next = position.clone();
+        next.play_unchecked(mv);
+        self.limit = self.searcher.nodes.saturating_add(budget);
+        self.out_of_nodes = false;
+        let mut result = None;
+        for d in 1..=depth {
+            self.path.clear();
+            self.path.push(Some(key(position)));
+            let window = Window {
+                alpha: -INF,
+                beta: INF,
+            };
+            match self.search(&next, d - 1, 1, window, true, false) {
+                Ok(line) => result = Some(line.with_parent(Ply::Move(mv))),
+                Err(Cancelled) if self.out_of_nodes => break,
+                Err(cancelled) => return Err(cancelled),
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn row(position: &Chess, roots: &[Root], mv: Move, mut line: Line, scale: f64) -> RankedMove {
+    line.reversed_pv.reverse();
+    let index = roots.iter().position(|root| root.mv == mv);
+    RankedMove {
+        mv,
+        san: crate::notation::san(position, mv),
+        reasons: index.map_or_else(|| vec![Reason::Searched], |i| roots[i].reasons.clone()),
+        candidate_index: index.unwrap_or(roots.len()),
+        score: line.score,
+        win: displayed_win(line.score, scale),
+        pv: line.reversed_pv,
+        ending: line.ending,
+        vs_threat: None,
+    }
+}
+
+pub(super) fn analyze(
+    game: &Game,
+    weights: &Weights,
+    options: Options,
+    extras: Extras<'_>,
+) -> Result<Analysis, Cancelled> {
+    let Extras {
+        book,
+        root_moves,
+        cancelled,
+        mut on_depth,
+    } = extras;
+    let cancelled = cancelled.unwrap_or(&never);
+    let position = game.position();
+    let game_over = game.is_game_over();
+    let scale = options.evaluation.scale(weights);
+    let book_position = book_entry(book.as_ref(), position, root_moves, game_over);
+    let roots = if game_over {
+        Vec::new()
+    } else {
+        root_candidates(
+            position,
+            weights,
+            &options,
+            root_moves,
+            book_position.as_ref(),
+        )
+    };
+    let mut moves: Vec<Move> = roots.iter().map(|root| root.mv).collect();
+    if !game_over {
+        for mv in sort_moves(position, position.legal_moves()) {
+            if permitted(root_moves, mv) && !moves.contains(&mv) {
+                moves.push(mv);
+            }
+        }
+    }
+
+    let mut search = AlphaBeta::new(Searcher::new(game, weights, options, cancelled), options);
+    search.searcher.check_cancelled()?;
+    let budget = if options.ab_nodes == 0 {
+        u64::MAX
+    } else {
+        options.ab_nodes as u64
+    };
+    search.limit = budget;
+    let mut best_by_depth = Vec::new();
+    let mut completed = 0u8;
+    let mut decision: Option<Line> = None;
+    if !moves.is_empty() {
+        for depth in 1..=options.ab_depth.max(1) {
+            search.partial = None;
+            match search.root(position, i32::from(depth), &mut moves) {
+                Ok(line) => {
+                    completed = depth;
+                    best_by_depth.push((depth, Some(moves[0])));
+                    if let Some(on_depth) = &mut on_depth {
+                        on_depth(
+                            depth,
+                            &[row(position, &roots, moves[0], line.clone(), scale)],
+                        );
+                    }
+                    let decided = is_mate_score(line.score);
+                    decision = Some(line);
+                    if decided || moves.len() == 1 {
+                        break;
+                    }
+                }
+                Err(Cancelled) if search.out_of_nodes => {
+                    // The budget ran out mid-iteration: a fully searched better move counts.
+                    if let Some(line) = search.partial.take() {
+                        decision = Some(line);
+                    }
+                    break;
+                }
+                Err(cancelled) => return Err(cancelled),
+            }
+        }
+    }
+
+    let mut ranked = Vec::new();
+    if let Some(line) = decision {
+        let best = match line.reversed_pv.last() {
+            Some(Ply::Move(mv)) => *mv,
+            _ => moves[0],
+        };
+        ranked.push(row(position, &roots, best, line, scale));
+        let explain_depth = i32::from(completed.max(1));
+        let mut alternatives: Vec<Move> = roots
+            .iter()
+            .map(|root| root.mv)
+            .filter(|&mv| mv != best)
+            .take(options.ab_explain)
+            .collect();
+        for root in &roots {
+            let book_move = root
+                .reasons
+                .iter()
+                .any(|reason| matches!(reason, Reason::Book { .. }));
+            if book_move && root.mv != best && !alternatives.contains(&root.mv) {
+                alternatives.push(root.mv);
+            }
+        }
+        for mv in alternatives {
+            if let Some(line) = search.single(position, mv, explain_depth, budget)? {
+                ranked.push(row(position, &roots, mv, line, scale));
+            }
+        }
+        // Stable: the decision stays first on a tie.
+        ranked.sort_by_key(|row| Reverse(row.score));
+    }
+
+    let (stable, classification, verdict, book_result) = conclude(
+        position,
+        game_over,
+        &options,
+        &mut ranked,
+        &best_by_depth,
+        book_position,
+        book,
+    );
+    Ok(Analysis {
+        depth: completed,
+        evaluation: options.evaluation,
+        nodes: search.searcher.nodes,
+        ranked,
+        best_by_depth,
+        stable,
+        classification,
+        verdict,
+        threat: None,
+        book: book_result,
+    })
+}

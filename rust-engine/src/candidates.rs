@@ -42,6 +42,8 @@ pub enum Reason {
     Plan(String),
     Traps(Role, Square),
     LegalFallback,
+    /// Not proposed by the generator; found by the full search (alpha-beta).
+    Searched,
     AllowsThreat(String),
     StopsThreat(String),
     Book {
@@ -80,6 +82,7 @@ impl Reason {
             Self::Plan(plan) => plan.clone(),
             Self::Traps(role, square) => format!("traps {} {square}", piece_name(*role)),
             Self::LegalFallback => "no candidate; legal move".into(),
+            Self::Searched => "found by the full search (no feature suggested it)".into(),
             Self::AllowsThreat(san) => format!("allows {san}"),
             Self::StopsThreat(san) => format!("stops threat {san}"),
             Self::Book {

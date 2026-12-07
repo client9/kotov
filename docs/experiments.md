@@ -266,6 +266,60 @@ move on the game positions, judged as ours).
   move reductions instead of width cuts, null move, quiescence) at 13,000 and 50,000 nodes.
   Near SF11's 2.0 / 1.3: the search is the lever. Near our 3.1: the evaluation is.
 
+**Alpha-beta search with our evaluation (2026-12-07, switch `ALPHABETA`, off by default):
+both the search and the evaluation matter; the full search is far better on every
+benchmark.** The experiment named above. `rust-engine/src/search/alphabeta.rs`: every
+legal move searched, iterative deepening within a node budget (`AB_NODES`), principal
+variation search with a transposition table, killers and history, null move, late-move
+reductions, reverse futility, a check extension; line ends use the candidate tree's
+quiescence (same evaluation, stand-pat escapes, quiet mate at the end). The root list
+starts with the generator's candidates. Explanations come after the fact: the
+generator's first `AB_EXPLAIN` (4) alternatives and any book moves are searched again
+with full windows, so each rejected move has an exact score and a complete main line
+(principal-variation nodes take no table cutoffs and no pruning, so lines end where
+their score comes from). Decided with the user: the move and the rejected moves must be
+explainable, the whole tree need not be the explanation. Not yet in this mode: the
+opponent's threat at the root (`find_threat`), the 50-move draw handling at the root.
+- Game positions (vs `*_relsafe`, the current tree at ~13,000 nodes, 34 ms per move):
+
+  | search | set A loss | z | set B loss | z | depth (median) | ms per move |
+  |---|---|---|---|---|---|---|
+  | alpha-beta 13,000 nodes | 2.97 | +1.4 | 3.02 | +1.7 | 4 | 13 (+ explanation) |
+  | alpha-beta 50,000 nodes | 2.60 | **+3.3** | 2.47 | **+3.6** | 6 | 34 decision, 58 with explanations |
+  | alpha-beta 200,000 nodes | 2.27 | +2.2 vs 50k | | | 8 | 225 |
+  | SF11 13,000 / 50,000 nodes (above) | 2.01 / 1.33 | | 1.76 / - | | 9.5 at 13k | |
+
+  At equal time per move (34 ms) alpha-beta at 50,000 nodes passes the keep rule on both
+  sets; unlike the tree it keeps improving with nodes (3.14 tree; 2.97 -> 2.60 -> 2.27).
+- Ablations on set A at 50,000 nodes (vs 2.60): material-only evaluation 3.28 (**z -3.9**:
+  our named terms are worth a lot inside a real search; alpha-beta on material alone is
+  about our old tree); stand-pat escapes off 2.61 (z -0.6), quiet mate at the line's end
+  off 2.68 (z -1.0), generator order for quiet moves in the first 2 plies
+  (`AB_GEN_PLIES=2`) 2.55 (z +0.4): all neutral.
+- Puzzles at 50,000 nodes, paired vs `*_relsafe` (dev sets, then held-out after
+  acceptance): 1-2,000 top-1 89.7% -> 94.2% (118 solved / 28 lost, z +7.4; top-5 z +2.0);
+  hard 625 -> 698 / 800 (z +6.7); endgame 83.2% -> 91.2% (z +9.9; top-5 z +5.3).
+  Held-out: 2,001-4,000 90.1% -> 95.0% (138 / 40, z +7.3); hard 635 -> 713 (z +6.5);
+  endgame 82.5% -> 92.5% (243 / 43, z +11.8). Endgames, the weakest area, gain most: the
+  depth the tree couldn't reach.
+- Explanations (`bench_explain.py --set ALPHABETA=True --set AB_NODES=50000`, 1,000
+  puzzles): 4,824 / 4,824 main lines faithful (100%); theme agreement mate 100%,
+  material 96%.
+- "Several equal moves" is unchanged on game positions (set A 742 / 1,000 vs 758; puzzles
+  171 / 2,000 vs 359): the better search picks better moves, but the compressed win%
+  scale (EVAL_SCALE 0.5) and the 5-win% gap still call most game positions ties. That is
+  the evaluation's scale, a separate problem.
+- Reading: our engine is at SF11's level per node only at ~3,000 nodes with the tree, and
+  needs ~15x SF11's nodes with alpha-beta (200k: 2.27 vs SF11 13k: 2.01). The rest of the
+  gap: search efficiency (depth 6 at 50k vs SF11's ~9.5 at 13k: no aspiration windows,
+  futility or move-count pruning, a costly quiescence) and the evaluation (SF11's endgame
+  knowledge; material-only costs us z -3.9, so terms matter).
+- Saved: `data/cache/{pos,posb}_ab_n{13000,50000}.json`, `pos_ab_{n200k,n50k_*}.json`,
+  `{search,heldout,hard,hard_heldout,endgame,endgame_heldout}_ab_n50k.json`.
+- Next (user to decide): make alpha-beta the default (UCI time control by node budget or
+  clock, `find_threat` in this mode, new baselines, masters run per rule 3); then the
+  win% scale, so the classification separates moves Stockfish separates.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -327,3 +381,4 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Relative safety in the generator (2026-12-06, switch `RELATIVE_SAFETY`): a quiet move is unsafe only if the best reply wins more than the opponent could already win before it. Before, anything already en prise ruled out every quiet move that left it there (A-0304: Kh8, because e6 hangs); 9 of the 45 never-generated refuting replies in the miss reports were rejected this way, 5 of them are now proposed | consistent but below z 2: puzzles top-1 +1.7 (15 / 7), top-5 +2.1; hard +1.4 / +1.9; endgame +0.9 / +2.3; set A +1.7 (26 / 15, mean loss 3.18 -> 3.14, 30+ 19 -> 17), set B +1.1 (25 / 18, 3.32 -> 3.18, 30+ 15 -> 11); sets A+B pooled 51 / 33, z 1.96. No set against. Held-out: puzzles +1.4 (12 / 6), hard +1.3 (10 / 5), endgame +1.6 (25 / 15; top-5 +3.5) | **kept** (on by default; bug fix, every set the same way); baselines `*_relsafe.json` |
 | Material at full scale (2026-12-06; from A-0304, where every candidate read 56-62% while Stockfish's spread 20-87%). (a) Switch `MATERIAL_SCALE=1.0`: material on the win% curve at scale 1, each positional term keeping its fitted win% effect (positional cp x 0.5). (b) Refit with the scale held at 1.0 (`fit_weights.py --scale 1.0 --max-cp 100000`). (c) The same with mate-scored positions (`--mates` on all phases, a local change, reverted; held-out win% RMSE 14.71 vs the current fit's 14.69, cp MAE 560 vs 616; the endgame terms come back: unstoppable passers x1.12, was 0) | not kept for play: (a) puzzles z +0.8 (top-5 -2.4), endgame -2.3, hard +0.8, set A +0.1, set B +0.7; (b) +0.3 / -0.4 / +1.3 / -0.3 / +0.9; (c) +1.4 / +1.5 / +1.3 / -1.0 / +0.5 (top-5 not hurt), explanations 100% faithful. Calibration on set A (our win% vs Stockfish's for our top 3 moves): current slope 0.58, MAE 16.9 (22.0 in decided positions), top-3 spread 8.3 vs Stockfish's 12.3, "several equal moves" 728 of 1,000; (c) slope 0.74, MAE 13.9 (16.0), spread 10.7, 656 (only move 52 -> 72). (c) is saved as `data/cache/fitted_weights_scale1_mates.json`. Found on the way: the fit's +-1000 cp cut drops 54-99.6% of quiet positions with a material lead >= 3.5 pawns and keeps the compensated ones, so material alone fits at scale 0.64 (all quiet positions, mates as +-3000: 1.08); lifting the cut but fitting the scale goes the other way (scale 0.30, terms x1.5). A first run of (b) and (c) measured the textbook weights by mistake (`--out` writes `use: false` when rule 5 rejects the fit: set `use` to true by hand in an A/B file). The switch, `--mates` on all phases and the refit were reverted (2026-12-06): the scale is wrong, but not the lever now | not now; the cut and the scale need a principled fit later |
 | Stockfish 11 as a yardstick (2026-12-07; `compare_eval.py`, `bench_positions.py --uci`) | measurement: SF11's static evaluation only slightly better than ours on quiet middlegames (correlation 0.51 vs 0.44, close pairs 65% vs 64%; endgames 73.5% vs 63.7%); on set A SF11 at depth 4 (~420 nodes) is worse than us (4.12 vs 3.14, z -3.6), at our ~13k nodes much better (2.01, z +4.5; set B 1.76, z +6.8), equal to us at ~3k nodes. The search shape is the bigger lever (section 2) | next: our evaluation in an alpha-beta search with reductions |
+| Alpha-beta search with our evaluation (2026-12-07, switch `ALPHABETA`, `AB_NODES`; `src/search/alphabeta.rs`) | at equal time (50k nodes, 34 ms): game positions A 3.14 -> 2.60 (z +3.3), B 3.18 -> 2.47 (z +3.6); puzzles 89.7 -> 94.2% (z +7.4), held-out 90.1 -> 95.0% (z +7.3), endgame 83.2 -> 91.2% (z +9.9), held-out 82.5 -> 92.5% (z +11.8); explanations 100% faithful. Material-only inside it z -3.9. Section 2 | **passes the keep rule; default not switched yet** (user to decide) |

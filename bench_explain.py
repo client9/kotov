@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import ast
 import time
 from collections import Counter, defaultdict
 from multiprocessing import Pool
@@ -76,11 +77,11 @@ def achievement(best, start):
     return "nothing"
 
 
-def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL):
+def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, switches=None):
     board, solution = puzzle_position(row)
     first = solution[0]
     m1 = gives_mate(board, first)
-    a = rust_client.analyze_board(board, depth=depth, eval=eval, explain=True)
+    a = rust_client.analyze_board(board, depth=depth, eval=eval, explain=True, set=switches or {})
     x = a["explanation"]
     ranked, lines = a["ranked"], [line["features"] for line in x["lines"]]
 
@@ -178,8 +179,8 @@ def format_summary(s):
 
 
 def _score(args):
-    row, depth, eval = args
-    return score_puzzle(row, depth, eval)
+    row, depth, eval, switches = args
+    return score_puzzle(row, depth, eval, switches)
 
 
 def main(argv=None):
@@ -191,12 +192,15 @@ def main(argv=None):
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--eval", choices=EVALS, default=DEFAULT_EVAL)
     ap.add_argument("--save", help="write the per-puzzle results as JSON")
+    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                    help="switch a search setting by name (a Python literal), e.g. ALPHABETA=True")
     args = ap.parse_args(argv)
     rust_client.check_binary()
     t0 = time.time()
     with open_puzzles(args.path) as f:
         rows = list(iter_puzzles(f, args.theme, args.limit))
-    work = [(row, args.depth, args.eval) for row in rows]
+    switches = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in args.set)}
+    work = [(row, args.depth, args.eval, switches) for row in rows]
     if args.jobs > 1:
         with Pool(args.jobs) as pool:
             results = pool.map(_score, work, chunksize=8)
