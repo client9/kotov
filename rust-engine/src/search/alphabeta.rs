@@ -28,8 +28,8 @@ use shakmaty::{CastlingMode, Chess, EnPassantMode, Move, Position, zobrist::Zobr
 
 use super::{
     Analysis, Cancelled, Draw, Ending, Extras, INF, Line, Options, Ply, QNode, RankedMove, Root,
-    Searcher, Window, book_entry, conclude, describe_threat, displayed_win, find_threat,
-    is_mate_score, never, permitted, root_candidates,
+    SearchStats, Searcher, Window, book_entry, conclude, describe_threat, displayed_win,
+    find_threat, is_mate_score, never, permitted, root_candidates,
 };
 use crate::{
     candidates::Reason,
@@ -42,6 +42,22 @@ use crate::{
 const MAX_EXTENSION_PLY: i32 = 40;
 /// Reverse futility margin per ply of depth, in centipawns.
 const FUTILITY_MARGIN: i32 = 120;
+
+/// Futility pruning: a quiet move at `depth` (1-2) is skipped when the static evaluation
+/// plus this can't reach alpha.
+fn futility_margin(depth: i32) -> i32 {
+    100 + 150 * depth
+}
+
+/// Move-count pruning: quiet moves after this many at `depth` (1-3) are skipped.
+fn move_count_limit(depth: i32) -> usize {
+    (5 + depth * depth) as usize
+}
+
+/// Losing captures (by static exchange) worse than this at `depth` (1-3) are skipped.
+fn see_limit(depth: i32) -> i32 {
+    -100 * depth
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
@@ -73,6 +89,7 @@ struct AlphaBeta<'a> {
     out_of_nodes: bool,
     /// The best root line of an iteration so far (kept when the budget runs out mid-way).
     partial: Option<Line>,
+    stats: SearchStats,
 }
 
 fn key(position: &Chess) -> Zobrist64 {
@@ -118,6 +135,7 @@ impl<'a> AlphaBeta<'a> {
             limit: u64::MAX,
             out_of_nodes: false,
             partial: None,
+            stats: SearchStats::default(),
         }
     }
 
@@ -232,8 +250,11 @@ impl<'a> AlphaBeta<'a> {
             self.out_of_nodes = true;
             return Err(Cancelled);
         }
+        self.stats.interior += 1;
 
         let entry = self.table.get(&key).copied();
+        self.stats.table_probes += 1;
+        self.stats.table_hits += u64::from(entry.is_some());
         if let Some(entry) = entry
             && !pv
             && entry.depth >= depth
@@ -245,14 +266,19 @@ impl<'a> AlphaBeta<'a> {
                 Bound::Upper => score <= window.alpha,
             };
             if cutoff {
+                self.stats.table_cutoffs += 1;
                 return Ok(Line::leaf(score, Ending::Evaluation));
             }
         }
 
         let quiet_node = !pv && !in_check && !is_mate_score(window.beta);
+        let mut static_eval = None;
         if quiet_node {
             let stand = self.searcher.evaluate(position).score;
-            if self.options.ab_rfp && depth <= 3 && stand - FUTILITY_MARGIN * depth >= window.beta {
+            static_eval = Some(stand);
+            let margin = (f64::from(FUTILITY_MARGIN * depth) * self.options.ab_margin_scale) as i32;
+            if self.options.ab_rfp && depth <= 3 && stand - margin >= window.beta {
+                self.stats.futility_cutoffs += 1;
                 return Ok(Line::leaf(stand, Ending::Evaluation));
             }
             if self.options.ab_null
@@ -263,6 +289,7 @@ impl<'a> AlphaBeta<'a> {
                 && let Some(after) = pass(position)
             {
                 let r = 3 + depth / 4;
+                self.stats.null_tries += 1;
                 self.path.push(Some(key));
                 self.path.push(None);
                 let null_window = Window {
@@ -273,6 +300,7 @@ impl<'a> AlphaBeta<'a> {
                 self.path.truncate(self.path.len() - 2);
                 let score = -line?.score;
                 if score >= window.beta {
+                    self.stats.null_cutoffs += 1;
                     let score = if is_mate_score(score) {
                         window.beta
                     } else {
@@ -304,9 +332,46 @@ impl<'a> AlphaBeta<'a> {
         let mut best: Option<(Line, Move)> = None;
         let mut tried = Vec::new();
         for (index, &(_, mv)) in moves.iter().enumerate() {
+            let quiet = !mv.is_capture() && !mv.is_promotion();
+            // Near the leaves, off the main line, once a move has a score that isn't a
+            // mate against us: skip moves that can't matter.
+            let prunable = index > 0
+                && depth <= 3
+                && best
+                    .as_ref()
+                    .is_some_and(|(line, _)| !(is_mate_score(line.score) && line.score < 0));
+            if let Some(stand) = static_eval.filter(|_| prunable) {
+                if self.options.ab_see
+                    && mv.is_capture()
+                    && !mv.is_promotion()
+                    && static_exchange_legal(position, mv) < see_limit(depth)
+                {
+                    self.stats.see_pruned += 1;
+                    continue;
+                }
+                if quiet && !self.is_killer(ply, mv) {
+                    let mut next = position.clone();
+                    next.play_unchecked(mv);
+                    if !next.is_check() {
+                        if self.options.ab_lmp && index >= move_count_limit(depth) {
+                            self.stats.move_count_pruned += 1;
+                            continue;
+                        }
+                        if self.options.ab_futility
+                            && depth <= 2
+                            && stand
+                                + (f64::from(futility_margin(depth)) * self.options.ab_margin_scale)
+                                    as i32
+                                <= window.alpha
+                        {
+                            self.stats.futility_pruned += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
             let mut next = position.clone();
             next.play_unchecked(mv);
-            let quiet = !mv.is_capture() && !mv.is_promotion();
             let line = if index == 0 {
                 self.search(&next, depth - 1, ply + 1, window.reversed(), pv, passed)?
             } else {
@@ -325,11 +390,14 @@ impl<'a> AlphaBeta<'a> {
                     alpha: -window.alpha - 1,
                     beta: -window.alpha,
                 };
+                self.stats.reduced += u64::from(r > 0);
                 let mut line = self.search(&next, depth - 1 - r, ply + 1, zero, false, passed)?;
                 if r > 0 && -line.score > window.alpha {
+                    self.stats.reduced_researched += 1;
                     line = self.search(&next, depth - 1, ply + 1, zero, false, passed)?;
                 }
                 if pv && -line.score > window.alpha && -line.score < window.beta {
+                    self.stats.pv_researches += 1;
                     line =
                         self.search(&next, depth - 1, ply + 1, window.reversed(), true, passed)?;
                 }
@@ -341,6 +409,9 @@ impl<'a> AlphaBeta<'a> {
             }
             window.alpha = window.alpha.max(score);
             if window.alpha >= window.beta {
+                self.stats.cutoffs += 1;
+                self.stats.cutoffs_first += u64::from(index == 0);
+                self.stats.cutoff_index_sum += index as u64;
                 if quiet {
                     self.reward(position, ply, depth, mv, &tried);
                 }
@@ -352,6 +423,7 @@ impl<'a> AlphaBeta<'a> {
         }
         self.path.pop();
         let (line, mv) = best.expect("a position with legal moves");
+        self.stats.all_nodes += u64::from(line.score <= alpha);
         let bound = if line.score >= beta {
             Bound::Lower
         } else if line.score > alpha {
@@ -399,6 +471,7 @@ impl<'a> AlphaBeta<'a> {
                 };
                 let line = self.search(&next, depth - 1, 1, zero, false, false)?;
                 if -line.score > window.alpha {
+                    self.stats.pv_researches += 1;
                     self.search(&next, depth - 1, 1, window.reversed(), true, false)?
                 } else {
                     line
@@ -561,6 +634,7 @@ pub(super) fn analyze(
             match search.root(position, i32::from(depth), &mut moves) {
                 Ok(line) => {
                     completed = depth;
+                    search.stats.iteration_nodes.push(search.searcher.nodes);
                     best_by_depth.push((depth, Some(moves[0])));
                     if let Some(on_depth) = &mut on_depth {
                         on_depth(
@@ -586,6 +660,13 @@ pub(super) fn analyze(
         }
     }
 
+    let mut stats = std::mem::take(&mut search.stats);
+    stats.decision_nodes = search.searcher.nodes;
+    stats.quiescence = search.searcher.qnodes;
+    stats.quiescence_entries = search.searcher.qentries;
+    stats.escape_moves = search.searcher.escape_moves;
+    stats.mate_probes = search.searcher.mate_probes;
+    stats.evaluations = search.searcher.evaluations.get();
     let mut ranked = Vec::new();
     if let Some(line) = decision {
         let best = match line.reversed_pv.last() {
@@ -651,5 +732,6 @@ pub(super) fn analyze(
         verdict,
         threat,
         book: book_result,
+        stats,
     })
 }

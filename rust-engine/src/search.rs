@@ -116,6 +116,15 @@ pub struct Options {
     pub ab_null: bool,
     pub ab_lmr: bool,
     pub ab_rfp: bool,
+    /// Alpha-beta, near the leaves (off the main line): skip quiet non-checking moves that
+    /// can't reach alpha (futility), late quiet moves (move count), captures that lose
+    /// material by static exchange.
+    pub ab_futility: bool,
+    pub ab_lmp: bool,
+    pub ab_see: bool,
+    /// Alpha-beta: a factor on the (reverse) futility margins (our centipawns are about
+    /// twice Stockfish's: EVAL_SCALE 0.5).
+    pub ab_margin_scale: f64,
     /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
     pub ab_gen_plies: u8,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
@@ -156,6 +165,10 @@ impl Default for Options {
             ab_null: true,
             ab_lmr: true,
             ab_rfp: true,
+            ab_futility: false,
+            ab_lmp: false,
+            ab_see: false,
+            ab_margin_scale: 1.0,
             ab_gen_plies: 0,
             term_scales: [1.0; TERM_COUNT],
         }
@@ -234,6 +247,10 @@ switches! {
     "AB_NULL" => ab_null: flag,
     "AB_LMR" => ab_lmr: flag,
     "AB_RFP" => ab_rfp: flag,
+    "AB_FUTILITY" => ab_futility: flag,
+    "AB_LMP" => ab_lmp: flag,
+    "AB_SEE" => ab_see: flag,
+    "AB_MARGIN_SCALE" => ab_margin_scale: number,
     "AB_GEN_PLIES" => ab_gen_plies: small,
 }
 
@@ -392,6 +409,47 @@ pub struct Analysis {
     pub verdict: String,
     pub threat: Option<Threat>,
     pub book: Option<BookResult>,
+    /// Where the decision search's nodes went (alpha-beta only; zero for the tree).
+    pub stats: SearchStats,
+}
+
+/// Counters for the alpha-beta decision search (not the explanation pass), to study its
+/// efficiency: interior vs quiescence nodes, cutoff quality, pruning.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct SearchStats {
+    /// Nodes when each completed iteration ended (cumulative).
+    pub iteration_nodes: Vec<u64>,
+    pub decision_nodes: u64,
+    /// Interior alpha-beta nodes (past the table and the budget check).
+    pub interior: u64,
+    /// Quiescence nodes, and of those the line ends entered from the main search.
+    pub quiescence: u64,
+    pub quiescence_entries: u64,
+    /// Quiet moves searched for a piece en prise at a line's end (stand-pat escapes).
+    pub escape_moves: u64,
+    /// Moves played to look for a quiet mate at a line's end (not counted as nodes).
+    pub mate_probes: u64,
+    pub evaluations: u64,
+    pub table_probes: u64,
+    pub table_hits: u64,
+    pub table_cutoffs: u64,
+    pub futility_cutoffs: u64,
+    /// Moves skipped near the leaves: futility, move count, losing captures.
+    pub futility_pruned: u64,
+    pub move_count_pruned: u64,
+    pub see_pruned: u64,
+    pub null_tries: u64,
+    pub null_cutoffs: u64,
+    pub reduced: u64,
+    pub reduced_researched: u64,
+    /// Zero-window searches that failed high and were searched again with a full window.
+    pub pv_researches: u64,
+    /// Beta cutoffs, those on the first move tried, and the sum of the cutoff moves' indexes.
+    pub cutoffs: u64,
+    pub cutoffs_first: u64,
+    pub cutoff_index_sum: u64,
+    /// Interior nodes that searched every move without a cutoff (all-nodes).
+    pub all_nodes: u64,
 }
 
 #[derive(Debug)]
@@ -721,6 +779,7 @@ pub fn analyze_with(
         verdict,
         threat,
         book: book_result,
+        stats: SearchStats::default(),
     })
 }
 
@@ -1070,6 +1129,12 @@ struct Searcher<'a> {
     options: Options,
     cancelled: &'a dyn Fn() -> bool,
     nodes: u64,
+    /// Efficiency counters (alpha-beta's [`SearchStats`]).
+    qnodes: u64,
+    qentries: u64,
+    escape_moves: u64,
+    mate_probes: u64,
+    evaluations: std::cell::Cell<u64>,
     /// The threat found at the root, searched first right after each root move.
     threat: Option<UciMove>,
     cache: HashMap<Chess, Rc<[SearchMove]>>,
@@ -1088,6 +1153,11 @@ impl<'a> Searcher<'a> {
             options,
             cancelled,
             nodes: 0,
+            qnodes: 0,
+            qentries: 0,
+            escape_moves: 0,
+            mate_probes: 0,
+            evaluations: std::cell::Cell::new(0),
             threat: None,
             cache: HashMap::new(),
         }
@@ -1102,6 +1172,7 @@ impl<'a> Searcher<'a> {
     }
 
     fn evaluate(&self, position: &Chess) -> Line {
+        self.evaluations.set(self.evaluations.get() + 1);
         Line::leaf(
             self.options.evaluation.score(position, self.weights),
             Ending::Evaluation,
@@ -1417,6 +1488,10 @@ impl<'a> Searcher<'a> {
     ) -> Result<Line, Cancelled> {
         self.check_cancelled()?;
         self.nodes += 1;
+        self.qnodes += 1;
+        if node.depth == 0 {
+            self.qentries += 1;
+        }
         let QNode {
             ply,
             depth,
@@ -1437,6 +1512,7 @@ impl<'a> Searcher<'a> {
                 && (depth == 0 || (self.options.leaf_mate_escapes && !escapes))
             {
                 for mv in &moves {
+                    self.mate_probes += 1;
                     let mut next = position.clone();
                     next.play_unchecked(*mv);
                     if next.is_checkmate() {
@@ -1533,6 +1609,7 @@ impl<'a> Searcher<'a> {
                 .copied()
                 .filter(|mv| mv.from() == Some(square) && !mv.is_capture())
             {
+                self.escape_moves += 1;
                 let mut next = position.clone();
                 next.play_unchecked(mv);
                 let child = QNode {

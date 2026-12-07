@@ -28,6 +28,8 @@ struct Request {
     threat: bool,
     fallback_all: bool,
     explain: bool,
+    /// Include the decision search's efficiency counters (`stats`).
+    stats: bool,
     /// No search: the position's raw term values, for the weight fit (evaluate_json).
     evaluate: bool,
     /// No search: the position summary (features::analyze).
@@ -56,6 +58,7 @@ impl Default for Request {
             threat: true,
             fallback_all: false,
             explain: true,
+            stats: false,
             evaluate: false,
             features: false,
             candidates: None,
@@ -329,6 +332,9 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
     let mut response = analysis_json(&game, &analysis, weights, explanation.as_ref())?;
     if let Some(explanation) = explanation {
         response["explanation"] = explanation_json(&game, &explanation, Openings::bundled());
+    }
+    if request.stats {
+        response["stats"] = json!(analysis.stats);
     }
     Ok(response)
 }

@@ -28,6 +28,11 @@ static WEIGHTS: LazyLock<Weights> = LazyLock::new(Weights::fitted);
 /// Alpha-beta nodes per millisecond the move should take: at 50,000 nodes the decision
 /// takes ~34 ms and the whole move (threat, decision, 9 explained alternatives) ~95-110 ms.
 const NODES_PER_MS: usize = 450;
+/// The same with `Explain` off: no threat search and no explanation pass, so the whole
+/// time goes to the decision (~1.5M nodes per second). At equal time this plays better:
+/// game positions A / B mean loss 2.59 -> 2.28 / 2.44 -> 2.02 (z +2.4 / +3.9), puzzles
+/// top-1 z +2.8 (2026-12-07, `docs/experiments.md`).
+const NODES_PER_MS_PLAY: usize = 1_450;
 const MIN_NODES: usize = 5_000;
 const MAX_NODES: usize = 5_000_000;
 
@@ -323,7 +328,12 @@ impl Engine {
     /// the time the move should take, else the default; `go depth` caps the depth, and
     /// without a clock or a node count it searches to that depth; `go infinite` runs until
     /// stopped.
-    fn alphabeta_limits(go: &Go, budget_ms: Option<u64>, options: &mut Options) {
+    fn alphabeta_limits(
+        go: &Go,
+        budget_ms: Option<u64>,
+        nodes_per_ms: usize,
+        options: &mut Options,
+    ) {
         if let Some(depth) = go.depth {
             options.ab_depth = depth.max(1);
         }
@@ -333,7 +343,7 @@ impl Engine {
             0
         } else if let Some(ms) = budget_ms {
             (ms as usize)
-                .saturating_mul(NODES_PER_MS)
+                .saturating_mul(nodes_per_ms)
                 .clamp(MIN_NODES, MAX_NODES)
         } else {
             options.ab_nodes
@@ -348,7 +358,16 @@ impl Engine {
             ..Options::default()
         };
         if options.alphabeta {
-            Self::alphabeta_limits(&go, budget_ms, &mut options);
+            // Without explanations the move needs neither the threat nor the explained
+            // alternatives: the whole time goes to the decision.
+            let nodes_per_ms = if self.explain {
+                NODES_PER_MS
+            } else {
+                options.threat = false;
+                options.ab_explain = 0;
+                NODES_PER_MS_PLAY
+            };
+            Self::alphabeta_limits(&go, budget_ms, nodes_per_ms, &mut options);
         }
         let started = Instant::now();
         let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
@@ -573,7 +592,7 @@ mod tests {
     fn alphabeta_limits_follow_the_go_command() {
         let limits = |words: &[&str], budget_ms| {
             let mut options = Options::default();
-            Engine::alphabeta_limits(&Go::parse(words), budget_ms, &mut options);
+            Engine::alphabeta_limits(&Go::parse(words), budget_ms, NODES_PER_MS, &mut options);
             (options.ab_nodes, options.ab_depth)
         };
         let default = Options::default();
@@ -592,5 +611,10 @@ mod tests {
             limits(&["movetime", "1"], Some(1)),
             (MIN_NODES, default.ab_depth)
         );
+        // Explain off: the whole time goes to the decision.
+        let mut options = Options::default();
+        let go = Go::parse(&["movetime", "100"]);
+        Engine::alphabeta_limits(&go, Some(100), NODES_PER_MS_PLAY, &mut options);
+        assert_eq!(options.ab_nodes, 100 * NODES_PER_MS_PLAY);
     }
 }

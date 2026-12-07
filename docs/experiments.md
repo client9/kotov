@@ -412,6 +412,49 @@ move (a search with its best move excluded):
   ad hoc script (depth per position from `analyze`'s `depth`, then SF11 `go depth N`,
   judged as in `bench_positions.py`).
 
+**Search efficiency (2026-12-07; `search_stats.py`, the decision search's counters).**
+Where the 50k nodes go (300 positions of set A): quiescence 79% of nodes (2.3 per line
+end: 0.5 escape moves per line end, each with its own quiescence), interior 21%. Move
+ordering is fine (91% of cutoffs on the first move, mean cutoff index 0.38); reverse
+futility cuts 50% of interior nodes, the table 10%, null move is tried at 2% (succeeds
+67%). The nodes to complete each depth (median) show where SF11 gains:
+
+| depth | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| ours | 78 | 516 | 3,020 | 8,029 | 16,775 | 24,174 | 27,076 |
+| SF11 | 54 | 114 | 206 | 424 | 820 | 1,626 | 3,552 |
+
+From depth 4 on we grow like SF11 (x2 per iteration); the 15x gap is built at depths 2-3
+(x6 per iteration vs SF11's x2): nodes 1-2 plies from the leaves search every move into
+quiescence.
+- Pruning near the leaves (switches `AB_FUTILITY`: quiet moves at depth 1-2 whose static
+  evaluation + 100 + 150 x depth can't reach alpha; `AB_LMP`: quiet moves after 5 + d^2 at
+  depth 1-3; `AB_SEE`: captures losing more than 100 x depth at depth 1-3; all off the
+  main line, never checks, killers or once a mate against us is on the board). Together:
+  depth 6.04 -> 7.13 at 50k nodes (depth 5 at 8.1k nodes instead of 16.8k), but set A
+  2.59 -> 2.53 (z -0.1). Alone: futility 2.60 (z +0.4), move count 2.57 (+0.5), SEE 2.68
+  (+0.0). With margins x2 (`AB_MARGIN_SCALE=2`, SF11's margins in our centipawns, which are
+  about twice Stockfish's): 2.56 (z -0.2); reverse futility at x2 alone 2.60 (+0.2).
+  The existing pruning, each turned off: reverse futility 2.71 (z -1.4), null move 2.71
+  (+0.1), reductions 2.72 (-0.7): each worth ~0.1, below what 1,000 positions resolve. A ply
+  from pruning is worth much less than a ply from nodes (50k -> 200k: 2.60 -> 2.27), and a
+  ply's whole value (~0.15) is near the benchmark's noise. Kept as switches, off (neutral;
+  to re-test after move ordering or evaluation changes).
+- Time, not nodes, is the lever in games. The decision search runs at 1.5M nodes per
+  second (33 ms for 50k); the quiet-mate probes at line ends (47 moves played per line end)
+  cost 20% of that time, escape moves 0.7 ply. The whole move takes 109 ms: decision 33,
+  threat search 9, explanation pass 66 (61%). The explanation pass doesn't change the move
+  for the better (off at 50k: 2.52, z -0.2), and the threat doesn't affect it. **Play mode**
+  (no threat search, no explanation pass, the time spent on the decision: 165k nodes in
+  109 ms, depth 7.7): set A 2.59 -> 2.28 (**z +2.4**, middlegame 3.59 -> 2.95), set B 2.44
+  -> 2.02 (**z +3.9**), puzzles 1-2,000 top-1 94.5 -> 95.6% (**z +2.8**; top-5 drops: one
+  move is ranked). Kept for UCI: `Explain=false` turns off the threat search and the
+  explanation pass and gives the decision 1,450 nodes per ms (450 with explanations);
+  `Explain` stays on by default (user to decide). Games through `play.py` are limited by
+  nodes, not time, and keep their explanations.
+- Next: the quiescence (79% of nodes; escape moves and quiet-mate probes), and an
+  explanation pass at a fraction of the decision's cost, so explained play loses less.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -481,3 +524,5 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Alpha-beta search with our evaluation (2026-12-07, switch `ALPHABETA`, `AB_NODES`; `src/search/alphabeta.rs`) | at equal time (50k nodes, 34 ms): game positions A 3.14 -> 2.60 (z +3.3), B 3.18 -> 2.47 (z +3.6); puzzles 89.7 -> 94.2% (z +7.4), held-out 90.1 -> 95.0% (z +7.3), endgame 83.2 -> 91.2% (z +9.9), held-out 82.5 -> 92.5% (z +11.8); explanations 100% faithful. Material-only inside it z -3.9. Section 2 | **kept: the default since 2026-12-07** (with the threat search and 9 explained alternatives: A / B z +3.4 / +3.7, masters z +2.1 / +2.7) |
 | Win% scale for the classification (2026-12-07, `gap_study.py`): is "several equal moves" (76% of set A) wrong? | no: Stockfish's own top two are within 5 win% in 79% of the same positions; our label agrees with Stockfish's in 74%, and rescaling (0.75-2.0) lowers agreement (72-69%). The weakness is the evaluation's resolution: our cp gap predicts Stockfish's gap with Spearman 0.53, gaps under 50 cp carry almost no information; 60 of 69 moves losing 10+ were called equal (53 middlegame). Section 2 | no; next: fit weights on move pairs |
 | Evaluation or search? (2026-12-07): SF11 at our per-position depth on set A; causes of our 150 losses of 5+ (`loss_causes.py`) | measurement: SF11 at our depth is worse than us (3.53 vs 2.59, z -3.5, on ~1.5k nodes vs our 50k): its edge is search efficiency. Our losses: half search errors (line refuted 39, best's line too pessimistic 26, both 10), half misjudged line ends (75), of which SF11's static evaluation orders only 56% right; its biggest differences from ours: threats, king safety, mobility. Section 2 | next: search efficiency (node use), then static threat terms |
+| Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
+| Play mode: the time of the threat search and the explanation pass spent on the decision (2026-12-07; UCI `Explain=false`) | **kept for UCI**: at equal time (109 ms, 165k nodes) set A 2.59 -> 2.28 (z +2.4), set B 2.44 -> 2.02 (z +3.9), puzzles top-1 z +2.8. Section 2 | `Explain` still on by default |
