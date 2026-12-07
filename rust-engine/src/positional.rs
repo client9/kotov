@@ -60,7 +60,7 @@ define_terms! {
     PromotionNext, "promotion_next", "pawn about to queen", 700.0, 700.0;
 }
 
-const TERM_COUNT: usize = TERMS.len();
+pub const TERM_COUNT: usize = TERMS.len();
 
 impl Term {
     pub fn name(self) -> &'static str {
@@ -75,6 +75,14 @@ impl Term {
     /// Every term, in the evaluation's order.
     pub fn all() -> impl Iterator<Item = Term> {
         TERMS.iter().map(|meta| meta.term)
+    }
+
+    /// The term with this key (e.g. "mobility_knight").
+    pub fn from_key(key: &str) -> Option<Term> {
+        TERMS
+            .iter()
+            .find(|meta| meta.key == key)
+            .map(|meta| meta.term)
     }
 }
 
@@ -165,6 +173,16 @@ impl Weights {
     pub fn weight(&self, term: Term) -> (f64, f64) {
         let weight = &self.terms[term as usize];
         (weight.mg, weight.eg)
+    }
+
+    /// The same weights with every term's weight multiplied by its factor in `scales`.
+    pub fn scaled(&self, scales: &[f64; TERM_COUNT]) -> Self {
+        let mut weights = self.clone();
+        for (weight, scale) in weights.terms.iter_mut().zip(scales) {
+            weight.mg *= scale;
+            weight.eg *= scale;
+        }
+        weights
     }
 
     pub fn evaluate(&self, position: &Chess) -> i32 {

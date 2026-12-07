@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import ast
 import hashlib
 import json
 import math
@@ -45,6 +46,7 @@ _nodes = None
 _db = None
 _engine_id = None
 _use_book = True
+_CONSTS = {}      # --set switches, sent to the Rust engine with each request
 
 
 def win(cp):
@@ -55,8 +57,9 @@ def _win_of(info, turn):
     return win(info["score"].pov(turn).score(mate_score=100_000))
 
 
-def _init(path, nodes, use_book=True):
+def _init(path, nodes, use_book=True, consts=()):
     global _engine, _nodes, _db, _engine_id, _use_book
+    _CONSTS.update(consts)
     _use_book = use_book
     _engine = chess.engine.SimpleEngine.popen_uci(path)
     _engine.configure({"Threads": 1, "Hash": 64})
@@ -94,7 +97,7 @@ def one(p):
     best_win, best_uci = _analyse(board)
     best = chess.Move.from_uci(best_uci)
     # The FEN alone, no game history.
-    a = rust_client.analyze(fen=p["fen"], book=_use_book)
+    a = rust_client.analyze(fen=p["fen"], book=_use_book, set=_CONSTS)
     ranked = [m["uci"] for m in a["ranked"]]
     ours = chess.Move.from_uci(ranked[0]) if ranked else None
     rnd = random.Random(hashlib.sha1(p["fen"].encode()).hexdigest())
@@ -189,13 +192,16 @@ def main(argv=None):
     ap.add_argument("--stockfish", default=shutil.which("stockfish") or "stockfish")
     ap.add_argument("--save", help="write per-position rows as JSON")
     ap.add_argument("--no-book", action="store_true", help="search without the opening book")
+    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                    help="switch a search setting by name (a Python literal), for A/B runs")
     args = ap.parse_args(argv)
     rust_client.check_binary()
     pos = positions_from_pgn(args.path, args.positions, args.min_elo or DEFAULT_MIN_ELO[args.source],
                              source=args.source, plies=parse_plies(args.plies))
     print(f"{len(pos)} positions from {len({p['game'] for p in pos})} games ({args.source}, "
           f"mean Elo {sum(p['elo'] for p in pos) / len(pos):.0f})")
-    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book)) as pool:
+    with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, not args.no_book,
+                                                                  [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)])) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:

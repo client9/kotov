@@ -320,6 +320,7 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
     if !(1..=6).contains(&options.depth) {
         return Err("depth must be between 1 and 6".into());
     }
+    let weights = &*options.weights(weights);
     let analysis = search(&game, weights, options, book);
     let explanation = request
         .explain

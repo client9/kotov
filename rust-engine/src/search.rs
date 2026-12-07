@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{HashMap, HashSet},
     fmt,
@@ -19,7 +20,7 @@ use crate::{
         pass, sort_moves,
     },
     notation::san,
-    positional::{Weights, material},
+    positional::{TERM_COUNT, Term, Weights, material},
     tactics::{
         MATE, captures_or_queens, material_value, recapture_gain, static_exchange_legal, trapped,
     },
@@ -117,6 +118,9 @@ pub struct Options {
     pub ab_rfp: bool,
     /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
     pub ab_gen_plies: u8,
+    /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
+    /// search results); 1 = as fitted.
+    pub term_scales: [f64; TERM_COUNT],
 }
 
 impl Default for Options {
@@ -153,6 +157,7 @@ impl Default for Options {
             ab_lmr: true,
             ab_rfp: true,
             ab_gen_plies: 0,
+            term_scales: [1.0; TERM_COUNT],
         }
     }
 }
@@ -166,8 +171,15 @@ macro_rules! switches {
         pub const SWITCHES: &[&str] = &[$($name),*];
 
         impl Options {
-            /// Sets the switch `name` (e.g. "LEAF_MATE") to `value`.
+            /// Sets the switch `name` (e.g. "LEAF_MATE") to `value`; `TERM_<key>` scales
+            /// one evaluation term's weight.
             pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String> {
+                if let Some(key) = name.strip_prefix("TERM_") {
+                    let term = Term::from_key(key).ok_or_else(|| format!("{name}: no term {key}"))?;
+                    self.term_scales[term as usize] = read::number(value)
+                        .ok_or_else(|| format!("{name}: unsupported value {value}"))?;
+                    return Ok(());
+                }
                 match name {
                     $($name => {
                         self.$field = read::$read(value)
@@ -566,6 +578,16 @@ fn never() -> bool {
 }
 
 impl Options {
+    /// `base` with the term factors applied. The caller applies them once per request (the
+    /// factors multiply) and passes the result to the search and the explanation alike.
+    pub fn weights<'a>(&self, base: &'a Weights) -> Cow<'a, Weights> {
+        if self.term_scales.iter().all(|&scale| scale == 1.0) {
+            Cow::Borrowed(base)
+        } else {
+            Cow::Owned(base.scaled(&self.term_scales))
+        }
+    }
+
     /// The candidate generator's settings.
     pub fn generation(&self) -> Settings {
         Settings {
