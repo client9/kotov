@@ -102,6 +102,6 @@ The working backlog (ordered, open items only) is `docs/todo.md`. Which named ch
 
 1. **Play games**: plan in `docs/plan-games.md` (game driver + UCI interface done; games against Stockfish at set Elo levels for a rating and a per-phase loss profile; export to Lichess / chess.com / a web page; optional Lichess bot).
 2. Endgame judgement at the end of lines (the near-tie gap), tested on endgame puzzles with the keep rule above.
-3. Choosing among quiet moves in the middlegame: the evaluation's resolution between sibling moves (`docs/experiments.md`, "Is 'several equal moves' wrong?"; candidate: fit weights on move pairs).
+3. Choosing among quiet moves in the middlegame: the evaluation's resolution between sibling moves (`docs/experiments.md`, "Is 'several equal moves' wrong?"; candidate: fit weights on move pairs). Of our losses of 5+, half are search errors and half misjudged line ends, of which an SF11-style evaluation would fix about half ("Evaluation or search?"): search efficiency first (SF11 reaches our depth on ~1/30 of the nodes), then static threat terms, nonlinear king safety and mobility.
 
 Longer-term directions (Rust port, minimal rule set, constrained engines, human perception model) and references (Schut et al. PNAS 2025, Flores Rios, ...): `docs/background.md`.

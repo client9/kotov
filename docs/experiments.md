@@ -381,6 +381,37 @@ move (a search with its best move excluded):
 - Rows: `gap_study.py run --save data/cache/gap_a.json` (~25 min cold, minutes with the
   Stockfish cache; the second-best searches are cached under `"not:<move>"`).
 
+**Evaluation or search? Two checks before adding Stockfish 11 terms (2026-12-07).**
+1. *SF11 at our own depth.* Our search (50k nodes) reaches depth 1-12, median 6
+   (middlegame 5.5, late middlegame 6.4, endgame 7.5). SF11 searching each set A position
+   to exactly our depth there (median 1,470 nodes, mean 2,900) is *worse* than us: mean loss
+   3.53 vs 2.59 (z -3.5; middlegame 4.74 vs 3.59). Depth units differ (SF11 reduces more),
+   so this is indicative, but with the static comparison (middlegame correlation 0.51 vs
+   0.44) it says SF11's edge at equal nodes (1.33 vs 2.59 at 50k) is mostly search
+   efficiency (depth 6 in ~1.5k nodes, ours in 50k), not a better evaluation per ply.
+2. *Causes of our losses* (`loss_causes.py`; the 150 set A positions where our move loses
+   5+, 69 of them 10+). Stockfish evaluated the end of our main line for our move (A) and for
+   its best move (B). Half are search errors: our line for A is refuted (Stockfish values its
+   end 10+ above A itself; median +16) in 39, our line for B is too pessimistic in 26, both
+   in 10. The other 75 (31 losing 10+, 62 middlegame) are evaluation errors: the two line
+   ends are misjudged. Ours prefers A's end in 95% of them (median +53 cp), Stockfish B's in
+   85% (mean 22 win%); SF11's static evaluation prefers B's in only 56% (by 30+ cp in 45%):
+   many of these ends have dynamics no static evaluation sees (SF11 +468 cp where Stockfish
+   deep says lost). By category (A's end minus B's), where SF11 disagrees with us: threats
+   (SF11 favours B by 30+ in 41%; we have no static threat terms), king safety (ours +10 cp
+   for A on average, SF11 -10), mobility (ours +17, SF11 0) and piece placement (ours +10,
+   SF11 -3); material is the same in both (+21-24: lines that win material and are bad
+   anyway).
+- Conclusion: an SF11-style evaluation could fix at most about a quarter of the 5+ losses
+  (half of the evaluation half); search errors are the other half. The largest evaluation
+  gap is static threats, then king safety and mobility, which overrate our move (linear
+  terms). The bigger lever for play is search efficiency: why our search needs ~30x SF11's
+  nodes for the same depth (quiescence share, move ordering, aspiration windows, pruning).
+- Run: `loss_causes.py run data/cache/gap_a.json --sf11 <stockfish11> --save
+  data/cache/loss_causes_a.json` (~1 min with the Stockfish cache). SF11 at our depth: an
+  ad hoc script (depth per position from `analyze`'s `depth`, then SF11 `go depth N`,
+  judged as in `bench_positions.py`).
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -449,3 +480,4 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Stockfish 11 as a yardstick (2026-12-07; `compare_eval.py`, `bench_positions.py --uci`) | measurement: SF11's static evaluation only slightly better than ours on quiet middlegames (correlation 0.51 vs 0.44, close pairs 65% vs 64%; endgames 73.5% vs 63.7%); on set A SF11 at depth 4 (~420 nodes) is worse than us (4.12 vs 3.14, z -3.6), at our ~13k nodes much better (2.01, z +4.5; set B 1.76, z +6.8), equal to us at ~3k nodes. The search shape is the bigger lever (section 2) | next: our evaluation in an alpha-beta search with reductions |
 | Alpha-beta search with our evaluation (2026-12-07, switch `ALPHABETA`, `AB_NODES`; `src/search/alphabeta.rs`) | at equal time (50k nodes, 34 ms): game positions A 3.14 -> 2.60 (z +3.3), B 3.18 -> 2.47 (z +3.6); puzzles 89.7 -> 94.2% (z +7.4), held-out 90.1 -> 95.0% (z +7.3), endgame 83.2 -> 91.2% (z +9.9), held-out 82.5 -> 92.5% (z +11.8); explanations 100% faithful. Material-only inside it z -3.9. Section 2 | **kept: the default since 2026-12-07** (with the threat search and 9 explained alternatives: A / B z +3.4 / +3.7, masters z +2.1 / +2.7) |
 | Win% scale for the classification (2026-12-07, `gap_study.py`): is "several equal moves" (76% of set A) wrong? | no: Stockfish's own top two are within 5 win% in 79% of the same positions; our label agrees with Stockfish's in 74%, and rescaling (0.75-2.0) lowers agreement (72-69%). The weakness is the evaluation's resolution: our cp gap predicts Stockfish's gap with Spearman 0.53, gaps under 50 cp carry almost no information; 60 of 69 moves losing 10+ were called equal (53 middlegame). Section 2 | no; next: fit weights on move pairs |
+| Evaluation or search? (2026-12-07): SF11 at our per-position depth on set A; causes of our 150 losses of 5+ (`loss_causes.py`) | measurement: SF11 at our depth is worse than us (3.53 vs 2.59, z -3.5, on ~1.5k nodes vs our 50k): its edge is search efficiency. Our losses: half search errors (line refuted 39, best's line too pessimistic 26, both 10), half misjudged line ends (75), of which SF11's static evaluation orders only 56% right; its biggest differences from ours: threats, king safety, mobility. Section 2 | next: search efficiency (node use), then static threat terms |
