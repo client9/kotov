@@ -124,7 +124,8 @@ impl Default for Engine {
             game: Game::default(),
             use_book: true,
             weighted: false,
-            explain: true,
+            // Play mode by default (2026-12-07): the time goes to the decision.
+            explain: false,
             depth: DEFAULT_DEPTH,
             full_depth_times: VecDeque::new(),
             next_id: 0,
@@ -222,7 +223,7 @@ impl Engine {
                     "option name Depth type spin default 4 min 1 max 6",
                     "option name Book type check default true",
                     "option name BookChoice type combo default popular var popular var weighted",
-                    "option name Explain type check default true",
+                    "option name Explain type check default false",
                     "uciok",
                 ] {
                     send(out, message)?;

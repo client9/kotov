@@ -84,6 +84,7 @@ fn handshake_replay_and_mate_score() {
     engine.send("isready");
     assert_eq!(engine.until("readyok"), ["readyok"]);
     engine.send("setoption name Book value false");
+    engine.send("setoption name Explain value true");
     engine.send("position startpos moves f2f3 e7e5 g2g4");
     engine.send("go depth 2");
     let lines = engine.until("bestmove");

@@ -450,7 +450,7 @@ quiescence.
   -> 2.02 (**z +3.9**), puzzles 1-2,000 top-1 94.5 -> 95.6% (**z +2.8**; top-5 drops: one
   move is ranked). Kept for UCI: `Explain=false` turns off the threat search and the
   explanation pass and gives the decision 1,450 nodes per ms (450 with explanations);
-  `Explain` stays on by default (user to decide). Games through `play.py` are limited by
+  `Explain=false` is the default (decided by the user, 2026-12-07). Games through `play.py` are limited by
   nodes, not time, and keep their explanations.
 - Next: the quiescence (79% of nodes; escape moves and quiet-mate probes), and an
   explanation pass at a fraction of the decision's cost, so explained play loses less.
@@ -525,4 +525,4 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Win% scale for the classification (2026-12-07, `gap_study.py`): is "several equal moves" (76% of set A) wrong? | no: Stockfish's own top two are within 5 win% in 79% of the same positions; our label agrees with Stockfish's in 74%, and rescaling (0.75-2.0) lowers agreement (72-69%). The weakness is the evaluation's resolution: our cp gap predicts Stockfish's gap with Spearman 0.53, gaps under 50 cp carry almost no information; 60 of 69 moves losing 10+ were called equal (53 middlegame). Section 2 | no; next: fit weights on move pairs |
 | Evaluation or search? (2026-12-07): SF11 at our per-position depth on set A; causes of our 150 losses of 5+ (`loss_causes.py`) | measurement: SF11 at our depth is worse than us (3.53 vs 2.59, z -3.5, on ~1.5k nodes vs our 50k): its edge is search efficiency. Our losses: half search errors (line refuted 39, best's line too pessimistic 26, both 10), half misjudged line ends (75), of which SF11's static evaluation orders only 56% right; its biggest differences from ours: threats, king safety, mobility. Section 2 | next: search efficiency (node use), then static threat terms |
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
-| Play mode: the time of the threat search and the explanation pass spent on the decision (2026-12-07; UCI `Explain=false`) | **kept for UCI**: at equal time (109 ms, 165k nodes) set A 2.59 -> 2.28 (z +2.4), set B 2.44 -> 2.02 (z +3.9), puzzles top-1 z +2.8. Section 2 | `Explain` still on by default |
+| Play mode: the time of the threat search and the explanation pass spent on the decision (2026-12-07; UCI `Explain=false`) | **kept for UCI, the default** (2026-12-07, decided by the user): at equal time (109 ms, 165k nodes) set A 2.59 -> 2.28 (z +2.4), set B 2.44 -> 2.02 (z +3.9), puzzles top-1 z +2.8. Section 2 | `Explain=true` for explained moves |
