@@ -28,7 +28,7 @@ def test_errors_are_raised():
 
 def test_switches_by_name():
     assert rust_client.analyze(fen=UPM)["ranked"][0]["move"] == "Rh1+"
-    assert rust_client.analyze(fen=UPM, set={"EXTENSIONS": 2})["ranked"][0]["move"] == "cxd4"
+    assert rust_client.analyze(fen=UPM, set={"EXTENSIONS": 2, "RELATIVE_SAFETY": False})["ranked"][0]["move"] == "cxd4"
     with pytest.raises(ValueError, match="not a switch"):
         rust_client.analyze(fen=UPM, set={"DEEPEN": True})
     s = rust_client.switches()

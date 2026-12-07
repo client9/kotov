@@ -134,9 +134,36 @@ impl Candidate {
     }
 }
 
+/// Generator settings that the search can switch (A/B runs).
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    /// A quiet move is unsafe only if the best reply wins more than the opponent could
+    /// already win before it (something already en prise doesn't rule out every quiet
+    /// move that leaves it there).
+    pub relative_safety: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            relative_safety: true,
+        }
+    }
+}
+
 /// Generates all candidates that survive the per-idea limits, in search order.
 /// Passing weights enables positional suggestions.
 pub fn generate(position: &Chess, weights: Option<&Weights>, plans: bool) -> Vec<Candidate> {
+    generate_with(position, weights, plans, Settings::default())
+}
+
+/// [`generate`] with explicit [`Settings`].
+pub fn generate_with(
+    position: &Chess,
+    weights: Option<&Weights>,
+    plans: bool,
+    settings: Settings,
+) -> Vec<Candidate> {
     let moves = ordered_moves(position);
     if moves.is_empty() {
         return Vec::new();
@@ -157,6 +184,7 @@ pub fn generate(position: &Chess, weights: Option<&Weights>, plans: bool) -> Vec
             .map(|enemy| Threats::find(&enemy)),
         already: best_reply(position).level(),
         in_check: position.is_check(),
+        settings,
     };
     let mut offers: Vec<_> = moves
         .into_iter()
@@ -179,6 +207,7 @@ struct Generator<'a> {
     threats: Option<Threats>,
     already: i32,
     in_check: bool,
+    settings: Settings,
 }
 
 enum Admission {
@@ -242,9 +271,15 @@ impl Generator<'_> {
         }
 
         let quiet_positional = positional_reason.filter(|_| positional > 0);
+        // What the opponent could already win before the move (not a mate threat: then
+        // every move must still be safe on its own).
+        let exposed = match &self.threats {
+            Some(threats) if self.settings.relative_safety && threats.level < MATE => threats.level,
+            _ => 0,
+        };
         let admission = admit(
             &mut reasons,
-            !reply.mates && gain >= reply.loss,
+            !reply.mates && gain + exposed >= reply.loss,
             quiet_positional,
             plan,
         )?;

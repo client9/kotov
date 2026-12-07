@@ -308,3 +308,23 @@ fn discovered_and_double_checks_are_named() {
     let rows = material_rows(&fen("5k2/8/8/8/8/8/8/4K2R w K - 0 1"));
     assert_eq!(find(&rows, "O-O+").reasons, ["check", "castles"]);
 }
+
+#[test]
+fn relative_safety_admits_a_quiet_move_that_leaves_an_already_hanging_pawn() {
+    // A-0304: Black's e6 pawn already hangs to Qxe6. Kh8 leaves it hanging, as every move
+    // but Nc7 does, so it loses nothing the position didn't already lose.
+    let game = fen("r2q2k1/pp2br1p/n3p2Q/1p1pP3/3P4/2PB1N2/P2K1PP1/1R6 b - - 2 19");
+    let weights = Weights::fitted();
+    let proposed = |relative_safety| {
+        human_chess::candidates::generate_with(
+            game.position(),
+            Some(&weights),
+            false,
+            human_chess::candidates::Settings { relative_safety },
+        )
+        .iter()
+        .any(|candidate| uci(candidate.mv) == "g8h8")
+    };
+    assert!(!proposed(false));
+    assert!(proposed(true));
+}

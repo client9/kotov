@@ -13,7 +13,7 @@ use shakmaty::{
 
 use crate::{
     book::{BookOptions, BookPosition},
-    candidates::{Reason, generate},
+    candidates::{Reason, Settings, generate_with},
     game::{
         FIFTY_MOVE_PLIES, Game, SEVENTY_FIVE_MOVE_PLIES, can_claim_fifty_moves, ordered_moves,
         pass, sort_moves,
@@ -95,6 +95,9 @@ pub struct Options {
     pub only_move_gap: f64,
     /// Book moves within this many win% of the search's best are played.
     pub book_max_loss: f64,
+    /// The generator judges a quiet move's safety relative to what already hangs
+    /// ([`Settings::relative_safety`]).
+    pub relative_safety: bool,
 }
 
 impl Default for Options {
@@ -122,6 +125,7 @@ impl Default for Options {
             equal_gap: 5.0,
             only_move_gap: 20.0,
             book_max_loss: 10.0,
+            relative_safety: true,
         }
     }
 }
@@ -183,6 +187,7 @@ switches! {
     "EQUAL_GAP" => equal_gap: number,
     "ONLY_MOVE_GAP" => only_move_gap: number,
     "BOOK_MAX_LOSS" => book_max_loss: number,
+    "RELATIVE_SAFETY" => relative_safety: flag,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -525,6 +530,15 @@ fn never() -> bool {
     false
 }
 
+impl Options {
+    /// The candidate generator's settings.
+    pub fn generation(&self) -> Settings {
+        Settings {
+            relative_safety: self.relative_safety,
+        }
+    }
+}
+
 pub fn analyze(game: &Game, weights: &Weights, options: Options) -> Analysis {
     analyze_with(game, weights, options, Extras::default())
         .expect("a search without a cancellation check finishes")
@@ -698,10 +712,11 @@ fn root_candidates(
     root_moves: Option<&[Move]>,
     book: Option<&BookPosition>,
 ) -> Vec<Root> {
-    let mut roots: Vec<_> = generate(
+    let mut roots: Vec<_> = generate_with(
         position,
         options.evaluation.positional_weights(weights),
         options.evaluation == Evaluation::Plans,
+        options.generation(),
     )
     .into_iter()
     .enumerate()
@@ -1149,18 +1164,19 @@ impl<'a> Searcher<'a> {
             return Rc::clone(moves);
         }
         let weights = self.options.evaluation.positional_weights(self.weights);
-        let moves: Rc<[SearchMove]> = generate(position, weights, false)
-            .into_iter()
-            .enumerate()
-            .filter(|(index, candidate)| {
-                *index < self.options.reply_width
-                    || (self.options.all_checks_full && is_check_reason(&candidate.reasons))
-            })
-            .map(|(_, candidate)| SearchMove {
-                mv: candidate.mv,
-                mate_threat: has_mate_threat(&candidate.reasons),
-            })
-            .collect();
+        let moves: Rc<[SearchMove]> =
+            generate_with(position, weights, false, self.options.generation())
+                .into_iter()
+                .enumerate()
+                .filter(|(index, candidate)| {
+                    *index < self.options.reply_width
+                        || (self.options.all_checks_full && is_check_reason(&candidate.reasons))
+                })
+                .map(|(_, candidate)| SearchMove {
+                    mv: candidate.mv,
+                    mate_threat: has_mate_threat(&candidate.reasons),
+                })
+                .collect();
         self.cache.insert(position.clone(), Rc::clone(&moves));
         moves
     }

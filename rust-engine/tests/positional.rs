@@ -317,12 +317,21 @@ fn the_start_position_gets_positional_candidates() {
 
 #[test]
 fn positional_suggestions_are_safe() {
-    // A quiet move that hangs a piece is never suggested on positional grounds.
+    // A quiet move is never suggested on positional grounds if it loses more than the
+    // position already does: here Nxe4 already wins White's e-pawn, so moves that leave it
+    // are allowed, moves that hang more are not.
     let weights = Weights::fitted();
     let game = moves("e4 e5 Nf3 Nc6 Bc4 Nf6");
+    let exposed = game
+        .position()
+        .clone()
+        .swap_turn()
+        .map(|enemy| human_chess::tactics::best_reply(&enemy).loss)
+        .unwrap();
+    assert_eq!(exposed, 100);
     for row in generate(game.position(), Some(&weights), false) {
         if row.reasons[0].text(&weights).starts_with("positional: ") {
-            assert!(row.gain - row.reply.loss >= 0, "{}", row.san);
+            assert!(row.gain + exposed - row.reply.loss >= 0, "{}", row.san);
         }
     }
 }

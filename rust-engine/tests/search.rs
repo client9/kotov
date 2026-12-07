@@ -209,5 +209,8 @@ fn four_extensions_see_the_rook_check() {
     assert_eq!(best(Options::default()), "Rh1+");
     let mut two = Options::default();
     two.set("EXTENSIONS", &json!(2)).unwrap();
+    // The generator's relative safety (2026-12-06) also finds Rh1+ with 2 extensions:
+    // isolate the extensions.
+    two.set("RELATIVE_SAFETY", &json!(false)).unwrap();
     assert_eq!(best(two), "cxd4");
 }
