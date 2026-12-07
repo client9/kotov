@@ -20,6 +20,7 @@ against bots (unlike master games): mostly middlegames, out of book.
 Usage:
     python bench_positions.py build data/played/sweep-* [--n 1000] [--seed 1]
     python bench_positions.py run [--save out.json] [--compare old.json] [--jobs 10]
+    python bench_positions.py run --uci path/to/stockfish11 --go depth=4   (another engine moves)
 """
 
 import argparse
@@ -32,6 +33,7 @@ import shutil
 from multiprocessing import Pool
 
 import chess
+import chess.engine
 import chess.pgn
 
 import bench_stockfish as bs
@@ -40,6 +42,7 @@ import rust_client
 DEFAULT_SET = os.path.join("data", "positions", "game_positions.json")
 _SEARCH = {}      # extra analyze arguments (--depth, --eval), set in each worker
 _CONSTS = {}      # --set switches, sent to the Rust engine with each request
+_UCI = {}         # --uci: another engine picks the move instead of ours ("engine", "limit")
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
 
 
@@ -78,18 +81,34 @@ def build(runs, n, seed, out, exclude=()):
 def one(p):
     board = chess.Board(p["fen"])
     best_win, best_uci = bs._analyse(board)
-    # As in games (play.py); positions are FENs, no history.
-    a = rust_client.analyze(fen=p["fen"], fallback_all=True, set=_CONSTS, **_SEARCH)
-    ours = a["ranked"][0]["uci"] if a["ranked"] else None
+    if _UCI:
+        ours, kind = _uci_move(board), "uci"
+    else:
+        # As in games (play.py); positions are FENs, no history.
+        a = rust_client.analyze(fen=p["fen"], fallback_all=True, set=_CONSTS, **_SEARCH)
+        ours = a["ranked"][0]["uci"] if a["ranked"] else None
+        kind = a["classification"]["kind"]
     w = best_win if ours == best_uci else bs._score_move(board, chess.Move.from_uci(ours))
     return {"fen": p["fen"], "phase": p["phase"], "best": best_uci, "ours": ours,
-            "loss": max(0.0, best_win - w), "kind": a["classification"]["kind"]}
+            "loss": max(0.0, best_win - w), "kind": kind}
 
 
-def _init(stockfish, nodes, search_args, consts=()):
+def _uci_move(board):
+    """The --uci engine's move: a fresh search (hash cleared), one thread."""
+    engine = _UCI["engine"]
+    engine.configure({"Clear Hash": None})
+    return engine.play(board, _UCI["limit"]).move.uci()
+
+
+def _init(stockfish, nodes, search_args, consts=(), uci=None):
     bs._init(stockfish, nodes, True)
     _SEARCH.update(search_args)
     _CONSTS.update(consts)
+    if uci:
+        path, go = uci
+        _UCI["engine"] = chess.engine.SimpleEngine.popen_uci(path)
+        _UCI["engine"].configure({"Threads": 1, "Hash": 16})
+        _UCI["limit"] = chess.engine.Limit(**{k: int(v) for k, v in (x.split("=") for x in go.split(","))})
 
 
 def phase_name(ph):
@@ -152,22 +171,30 @@ def main(argv=None):
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                    help="switch a search setting by name (search::Options::set; a Python literal), "
                         "for A/B runs, e.g. LEAF_MATE=False")
+    r.add_argument("--uci", metavar="PATH",
+                   help="another UCI engine picks the move instead of ours (e.g. Stockfish 11, to "
+                        "compare a classical evaluation at the same depth)")
+    r.add_argument("--go", default="depth=4", metavar="LIMIT",
+                   help="the --uci engine's search limit: depth=N or nodes=N (default depth=4)")
     r.add_argument("--save")
     r.add_argument("--compare")
     args = ap.parse_args(argv)
     if args.cmd == "build":
         return build(args.runs, args.n, args.seed, args.out, args.exclude)
-    rust_client.check_binary()
+    if not args.uci:
+        rust_client.check_binary()
     pos = json.load(open(args.positions))["positions"][:args.limit]
     search_args = {k: v for k, v in (("depth", args.depth), ("eval", args.eval)) if v is not None}
     with Pool(args.jobs, initializer=_init, initargs=(args.stockfish, args.nodes, search_args,
-                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)])) as pool:
+                                                                     [(k, ast.literal_eval(v)) for k, v in (x.split("=", 1) for x in args.set)],
+                                                                     (args.uci, args.go) if args.uci else None)) as pool:
         rows = pool.map(one, pos, chunksize=2)
     if args.save:
         with open(args.save, "w") as f:
             json.dump(rows, f)
+    mover = f"{args.uci} ({args.go})" if args.uci else "our top move"
     print(f"{len(rows)} game positions ({args.positions}), Stockfish {args.nodes:,} nodes per move. "
-          f"Loss = Stockfish's win% for its best move minus win% for our top move.\n")
+          f"Loss = Stockfish's win% for its best move minus win% for {mover}.\n")
     print(summary(rows))
     if args.compare:
         print("\n" + compare(json.load(open(args.compare)), rows))
