@@ -100,7 +100,10 @@ def _row(line, max_cp=None, mate_max_phase=None):
     ev = max(d["evals"], key=lambda e: e.get("depth", 0))
     pv = ev["pvs"][0]
     board = chess.Board(d["fen"] + " 0 1")
-    game_ph, mat, v, quiet, structured = features(board)
+    try:
+        game_ph, mat, v, quiet, structured = features(board)
+    except ValueError:      # impossible positions in the database (e.g. three bishops and 8 pawns)
+        return None
     if "cp" in pv:
         if abs(pv["cp"]) > max_cp:
             return None
@@ -148,16 +151,17 @@ def fit_scale(X, y, k, grid=np.linspace(0.3, 2.0, 171)):
     return float(min(grid, key=lambda a: win_error(X, y, k, a)))
 
 
-def fit(X, y, steps=3000, lr=0.02, k0=None, free=None):
+def fit(X, y, steps=3000, lr=0.02, k0=None, free=None, scale=None):
     """Projected Adam on (log a, k >= 0) minimising win-% squared error.
 
     k0 / free: start from multipliers k0 and update only the terms where free is True
-    (--only: add terms without rescaling the others).
+    (--only: add terms without rescaling the others). scale: hold `a` at this value
+    (--scale) instead of fitting it.
     """
     n_terms = X.shape[1] - 1
     k = np.ones(n_terms) if k0 is None else np.array(k0, dtype=float)
     free = np.ones(n_terms, dtype=bool) if free is None else np.asarray(free)
-    la = np.log(fit_scale(X, y, k))
+    la = np.log(scale if scale is not None else fit_scale(X, y, k))
     params = np.concatenate([[la], k])
     m = np.zeros_like(params)
     v = np.zeros_like(params)
@@ -170,7 +174,7 @@ def fit(X, y, steps=3000, lr=0.02, k0=None, free=None):
         s = 1 / (1 + np.exp(-WIN_K * a * z))
         dwin = 100 * WIN_K * s * (1 - s)
         r = 2 * (p - target) * dwin / len(y)
-        g_la = float(r @ (a * z))
+        g_la = 0.0 if scale is not None else float(r @ (a * z))
         g_k = a * (X[:, 1:].T @ r) * free
         g = np.concatenate([[g_la], g_k])
         m = 0.9 * m + 0.1 * g
@@ -204,6 +208,12 @@ def main(argv=None):
                     help="fit (with --only) on positions with game phase <= N only, e.g. 4 = "
                          "at most a rook each; the scale is still fitted on all positions, and "
                          "rule 5 is checked on both the subset and all positions")
+    ap.add_argument("--scale", type=float,
+                    help="hold the scale a at this value (1.0: our cp on Stockfish's own win%% curve, "
+                         "so material keeps its full worth) and fit only the multipliers")
+    ap.add_argument("--out", default=OUT,
+                    help="write here (default %(default)s); another path is written whatever rule 5 "
+                         "decides, for an A/B build")
     args = ap.parse_args(argv)
     rust_client.check_binary()
     if args.max_phase is not None and not args.only:
@@ -233,7 +243,7 @@ def main(argv=None):
           f"train {len(ytr)}, held out {len(yte)} ({int(ste.sum())} with a named structure).\n")
 
     k0, free = fit_parameters(prev, args.only)
-    k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=free)
+    k_fit, _ = fit(Xtr[sub_tr], ytr[sub_tr], k0=k0, free=free, scale=args.scale)
     models = {"material only": np.zeros(len(textbook())), "textbook": np.ones(len(textbook())), "fitted": k_fit}
     if prev is not None:
         models["previous"] = np.array([1.0 if term["fixed"] else prev.get(name, 0.0)
@@ -243,7 +253,7 @@ def main(argv=None):
     # (with --mates the mate-scored ones would shift it and the win% labels with it).
     cp_tr = np.abs(ytr) < MATE_CP
     for name, k in models.items():
-        a = fit_scale(Xtr[cp_tr], ytr[cp_tr], k)
+        a = args.scale if name == "fitted" and args.scale else fit_scale(Xtr[cp_tr], ytr[cp_tr], k)
         pred = a * our_cp(Xte, k)
         scores[name] = {"win_rmse": float(np.sqrt(win_error(Xte, yte, k, a))),
                         "win_rmse_structured": float(np.sqrt(win_error(Xte[ste], yte[ste], k, a))),
@@ -279,16 +289,16 @@ def main(argv=None):
         rule = (f"must beat {' and '.join(rivals)} on held-out positions with phase <= "
                 f"{args.max_phase}, and not be worse than previous on all positions")
     print(f"\nDecision: {'use the new fit' if use else 'keep the existing weights'} (rule 5: {rule}).")
-    if not use:
+    if not use and args.out == OUT:
         print("Not writing fitted_weights.json.")
         return
-    with open(OUT, "w") as f:
+    with open(args.out, "w") as f:
         json.dump({"use": use,
                    "weights": {t: list(fitted[t]) for t in textbook()},
                    "multipliers": {t: round(float(k_fit[i]), 3) for i, t in enumerate(textbook())},
                    "dropped": [t for i, t in enumerate(textbook()) if k_fit[i] == 0],
                    "heldout": scores, "quiet_positions": int(len(y))}, f, indent=1)
-    print(f"Wrote {OUT}.")
+    print(f"Wrote {args.out}.")
 
 
 if __name__ == "__main__":
