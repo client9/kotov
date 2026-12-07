@@ -108,7 +108,8 @@ pub struct Options {
     pub ab_nodes: usize,
     /// Alpha-beta: deepest iteration.
     pub ab_depth: u8,
-    /// Alpha-beta: alternatives re-searched for the explanation (the generator's first ones).
+    /// Alpha-beta: alternatives re-searched for the explanation (the generator's first ones;
+    /// 9 = the tree's root width less the chosen move).
     pub ab_explain: usize,
     /// Alpha-beta: null-move pruning, late-move reductions, reverse futility pruning.
     pub ab_null: bool,
@@ -144,10 +145,10 @@ impl Default for Options {
             only_move_gap: 20.0,
             book_max_loss: 10.0,
             relative_safety: true,
-            alphabeta: false,
-            ab_nodes: 20_000,
+            alphabeta: true,
+            ab_nodes: 50_000,
             ab_depth: 64,
-            ab_explain: 4,
+            ab_explain: 9,
             ab_null: true,
             ab_lmr: true,
             ab_rfp: true,
@@ -922,6 +923,14 @@ fn find_threat(
         iterative: false,
         threat: false,
         fallback_all: defaults.fallback_all,
+        // Alpha-beta: a quarter of the budget (of the default one when the parent has none,
+        // as in an infinite search), no explanation pass.
+        ab_nodes: if parent.ab_nodes == 0 {
+            defaults.ab_nodes
+        } else {
+            parent.ab_nodes
+        } / 4,
+        ab_explain: 0,
         ..parent
     };
     let extras = Extras {

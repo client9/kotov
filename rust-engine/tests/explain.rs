@@ -22,10 +22,21 @@ fn run(game: &Game, options: Options) -> (Analysis, Explanation) {
     (analysis, explanation)
 }
 
+/// The candidate tree at `depth` with material only.
 fn material_eval(depth: u8) -> Options {
     Options {
         depth,
         evaluation: Evaluation::Material,
+        alphabeta: false,
+        ..Options::default()
+    }
+}
+
+/// The candidate tree with the default settings (tests that need the tree's ~10 explained
+/// candidates, e.g. a particular move's line).
+fn tree() -> Options {
+    Options {
+        alphabeta: false,
         ..Options::default()
     }
 }
@@ -119,7 +130,7 @@ fn a_repetition_draw_is_named() {
     // scored 0 (Qd5+ wins at depth 4).
     let mut game = Game::from_fen("5k2/1p4pp/p5n1/5Q2/3BpP2/1P2PP1K/P1q4P/7r b - - 1 33").unwrap();
     game.play_uci("f8g8").unwrap();
-    let (analysis, explanation) = run(&game, Options::default());
+    let (analysis, explanation) = run(&game, tree());
     let draws: Vec<_> = explanation
         .lines
         .iter()
@@ -164,7 +175,7 @@ fn a_piece_given_up_at_the_line_end_is_named() {
     let game =
         Game::from_fen("r2qr1k1/b1p2ppp/p5n1/P1p1p3/4P1n1/B2P2Pb/3NBP1P/RN1QR1K1 w - - 0 17")
             .unwrap();
-    let (analysis, explanation) = run(&game, Options::default());
+    let (analysis, explanation) = run(&game, tree());
     let given_up: Vec<_> = explanation
         .lines
         .iter()

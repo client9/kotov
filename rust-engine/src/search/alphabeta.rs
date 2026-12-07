@@ -12,21 +12,24 @@
 //!    null-move pruning, late-move reductions, reverse futility pruning and a check
 //!    extension. Line ends use the candidate tree's quiescence (captures, stand-pat escapes,
 //!    a quiet mate at the end), so the evaluation and its named terms are the same.
-//! 2. The explanation: the generator's first `AB_EXPLAIN` alternatives (and any book moves)
+//! 2. The explanation: the generator's first `AB_EXPLAIN` (9) alternatives (and any book moves)
 //!    are searched again with full windows, so each rejected move gets an exact score and a
 //!    complete main line, which `explain` compares with the chosen move's.
+//!
+//! The opponent's threat (its best move after a pass) is found by this search too, with a
+//! quarter of the budget; each explained move gets its score against that threat.
 //!
 //! Main lines are complete: principal-variation nodes take no transposition-table cutoffs
 //! and no pruning, so a line ends in the position whose evaluation is its score.
 
 use std::{cmp::Reverse, collections::HashMap};
 
-use shakmaty::{Chess, EnPassantMode, Move, Position, zobrist::Zobrist64};
+use shakmaty::{CastlingMode, Chess, EnPassantMode, Move, Position, zobrist::Zobrist64};
 
 use super::{
     Analysis, Cancelled, Draw, Ending, Extras, INF, Line, Options, Ply, QNode, RankedMove, Root,
-    Searcher, Window, book_entry, conclude, displayed_win, is_mate_score, never, permitted,
-    root_candidates,
+    Searcher, Window, book_entry, conclude, describe_threat, displayed_win, find_threat,
+    is_mate_score, never, permitted, root_candidates,
 };
 use crate::{
     candidates::Reason,
@@ -414,6 +417,44 @@ impl<'a> AlphaBeta<'a> {
         Ok(line)
     }
 
+    /// The score for the side to move at the root after `mv` and then the opponent's
+    /// threat `threat` (a move found after a pass at the root), searched to `depth`; `None`
+    /// when the threat is no longer legal after `mv`.
+    fn versus_threat(
+        &mut self,
+        position: &Chess,
+        mv: Move,
+        threat: Move,
+        depth: i32,
+        budget: u64,
+    ) -> Result<Option<i32>, Cancelled> {
+        let mut next = position.clone();
+        next.play_unchecked(mv);
+        let Ok(threat) = threat.to_uci(CastlingMode::Standard).to_move(&next) else {
+            return Ok(None);
+        };
+        let mut after = next.clone();
+        after.play_unchecked(threat);
+        self.limit = self.searcher.nodes.saturating_add(budget);
+        self.out_of_nodes = false;
+        let mut result = None;
+        for d in 1..=depth {
+            self.path.clear();
+            self.path.push(Some(key(position)));
+            self.path.push(Some(key(&next)));
+            let window = Window {
+                alpha: -INF,
+                beta: INF,
+            };
+            match self.search(&after, d - 1, 2, window, true, false) {
+                Ok(line) => result = Some(line.score),
+                Err(Cancelled) if self.out_of_nodes => break,
+                Err(cancelled) => return Err(cancelled),
+            }
+        }
+        Ok(result)
+    }
+
     /// One root move searched alone with a full window, iterating up to `depth`; the
     /// deepest completed line (the explanation pass).
     fn single(
@@ -500,6 +541,11 @@ pub(super) fn analyze(
 
     let mut search = AlphaBeta::new(Searcher::new(game, weights, options, cancelled), options);
     search.searcher.check_cancelled()?;
+    let mut threat = if options.threat && !game_over {
+        find_threat(game, weights, options, cancelled)?
+    } else {
+        None
+    };
     let budget = if options.ab_nodes == 0 {
         u64::MAX
     } else {
@@ -570,6 +616,19 @@ pub(super) fn analyze(
         }
         // Stable: the decision stays first on a tie.
         ranked.sort_by_key(|row| Reverse(row.score));
+        if let Some(threat) = &threat {
+            let depth = (explain_depth - 1).max(1);
+            for row in &mut ranked {
+                row.vs_threat = search
+                    .versus_threat(position, row.mv, threat.mv, depth, budget / 4)?
+                    .map(|score| displayed_win(score, scale));
+            }
+        }
+    }
+    if let Some(threat) = &mut threat
+        && !ranked.is_empty()
+    {
+        describe_threat(threat, &mut ranked, options.threat_min);
     }
 
     let (stable, classification, verdict, book_result) = conclude(
@@ -590,7 +649,7 @@ pub(super) fn analyze(
         stable,
         classification,
         verdict,
-        threat: None,
+        threat,
         book: book_result,
     })
 }

@@ -25,6 +25,12 @@ use shakmaty::{Color, Move, Position, uci::UciMove};
 /// The fitted weights, shared by every search thread.
 static WEIGHTS: LazyLock<Weights> = LazyLock::new(Weights::fitted);
 
+/// Alpha-beta nodes per millisecond the move should take: at 50,000 nodes the decision
+/// takes ~34 ms and the whole move (threat, decision, 9 explained alternatives) ~95-110 ms.
+const NODES_PER_MS: usize = 450;
+const MIN_NODES: usize = 5_000;
+const MAX_NODES: usize = 5_000_000;
+
 enum Event {
     Command(String),
     Eof,
@@ -54,6 +60,7 @@ struct Job {
 #[derive(Default)]
 struct Go {
     depth: Option<u8>,
+    nodes: Option<usize>,
     movetime: Option<u64>,
     wtime: Option<u64>,
     btime: Option<u64>,
@@ -73,6 +80,7 @@ impl Go {
         while let Some(word) = words.next() {
             match *word {
                 "depth" => go.depth = number(words.next()),
+                "nodes" => go.nodes = number(words.next()),
                 "movetime" => go.movetime = number(words.next()),
                 "wtime" => go.wtime = number(words.next()),
                 "btime" => go.btime = number(words.next()),
@@ -272,12 +280,13 @@ impl Engine {
         }
     }
 
-    fn plan(&self, go: &Go) -> (u8, Option<Duration>) {
+    /// The tree's depth, the hard time limit, and the time the move should take (ms).
+    fn plan(&self, go: &Go) -> (u8, Option<Duration>, Option<u64>) {
         let depth = go
             .depth
             .map_or(self.depth, |depth| depth.clamp(1, self.depth));
         if go.infinite {
-            return (depth, None);
+            return (depth, None, None);
         }
         let (left, inc) = if self.game.position().turn() == Color::White {
             (go.wtime, go.winc)
@@ -295,7 +304,7 @@ impl Engine {
                 (left / 10).saturating_add(increment).min(available),
             )
         } else {
-            return (depth, None);
+            return (depth, None, None);
         };
         let avg = if self.full_depth_times.is_empty() {
             Duration::from_secs(6)
@@ -307,11 +316,40 @@ impl Engine {
         } else {
             depth
         };
-        (depth, Some(Duration::from_millis(hard)))
+        (depth, Some(Duration::from_millis(hard)), Some(budget))
+    }
+
+    /// The alpha-beta search's limits for this `go`: `go nodes`, else a node budget from
+    /// the time the move should take, else the default; `go depth` caps the depth, and
+    /// without a clock or a node count it searches to that depth; `go infinite` runs until
+    /// stopped.
+    fn alphabeta_limits(go: &Go, budget_ms: Option<u64>, options: &mut Options) {
+        if let Some(depth) = go.depth {
+            options.ab_depth = depth.max(1);
+        }
+        options.ab_nodes = if let Some(nodes) = go.nodes {
+            nodes.max(1)
+        } else if go.infinite || (go.depth.is_some() && budget_ms.is_none()) {
+            0
+        } else if let Some(ms) = budget_ms {
+            (ms as usize)
+                .saturating_mul(NODES_PER_MS)
+                .clamp(MIN_NODES, MAX_NODES)
+        } else {
+            options.ab_nodes
+        };
     }
 
     fn go(&mut self, go: Go, sender: &Sender<Event>) {
-        let (depth, timeout) = self.plan(&go);
+        let (depth, timeout, budget_ms) = self.plan(&go);
+        let mut options = Options {
+            depth,
+            fallback_all: true,
+            ..Options::default()
+        };
+        if options.alphabeta {
+            Self::alphabeta_limits(&go, budget_ms, &mut options);
+        }
         let started = Instant::now();
         let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
         let id = self.next_id;
@@ -350,11 +388,6 @@ impl Engine {
                 || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
             let weights = &*WEIGHTS;
             let random = |total| rand::random_range(0..total);
-            let options = Options {
-                depth,
-                fallback_all: true,
-                ..Options::default()
-            };
             let mut on_depth = |d, rows: &[RankedMove]| {
                 if let Some(best) = rows.first() {
                     let _ = sender.send(Event::Depth {
@@ -534,5 +567,30 @@ mod tests {
         assert_eq!(engine.plan(&go).1, Some(Duration::from_millis(1300)));
         let go = Go::parse(&["movetime", "500", "btime", "20"]);
         assert_eq!(engine.plan(&go).1, Some(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn alphabeta_limits_follow_the_go_command() {
+        let limits = |words: &[&str], budget_ms| {
+            let mut options = Options::default();
+            Engine::alphabeta_limits(&Go::parse(words), budget_ms, &mut options);
+            (options.ab_nodes, options.ab_depth)
+        };
+        let default = Options::default();
+        assert_eq!(limits(&[], None), (default.ab_nodes, default.ab_depth));
+        assert_eq!(
+            limits(&["nodes", "1000"], Some(500)),
+            (1000, default.ab_depth)
+        );
+        assert_eq!(limits(&["depth", "7"], None), (0, 7));
+        assert_eq!(limits(&["infinite"], None), (0, default.ab_depth));
+        assert_eq!(
+            limits(&["movetime", "100"], Some(100)),
+            (100 * NODES_PER_MS, default.ab_depth)
+        );
+        assert_eq!(
+            limits(&["movetime", "1"], Some(1)),
+            (MIN_NODES, default.ab_depth)
+        );
     }
 }

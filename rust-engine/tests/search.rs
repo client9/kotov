@@ -1,4 +1,5 @@
 use human_chess::notation::{san, uci};
+use human_chess::tactics::MATE;
 use human_chess::{
     explain::{explain, explain_top_move},
     game::Game,
@@ -43,6 +44,8 @@ fn search_scores_and_lines_match_the_golden_fixture() {
             threat: case.use_threat,
             fallback_all: case.fallback,
             extensions: case.extensions,
+            // The fixtures pin the candidate tree (exported from the Python reference).
+            alphabeta: false,
             ..Options::default()
         };
         let actual = analyze(&game, &weights, options);
@@ -112,34 +115,41 @@ fn search_scores_and_lines_match_the_golden_fixture() {
 
 #[test]
 fn cancellation_keeps_the_last_completed_depth() {
+    // The tree iterates over depths 2, 4; alpha-beta over 1, 2, ...: cancelled after the
+    // first, each reports it and returns no analysis.
     let game = Game::default();
     let weights = Weights::fitted();
-    let completed = std::cell::Cell::new(0);
-    let options = Options {
-        threat: false,
-        ..Options::default()
-    };
-    let cancelled = || completed.get() != 0;
-    let mut on_depth = |depth, rows: &[_]| {
-        assert!(!rows.is_empty());
-        completed.set(depth);
-    };
-    let extras = Extras {
-        cancelled: Some(&cancelled),
-        on_depth: Some(&mut on_depth),
-        ..Extras::default()
-    };
-    let result = analyze_with(&game, &weights, options, extras);
-    assert!(result.is_err());
-    assert_eq!(completed.get(), 2);
+    for (alphabeta, first) in [(false, 2), (true, 1)] {
+        let completed = std::cell::Cell::new(0);
+        let options = Options {
+            threat: false,
+            alphabeta,
+            ..Options::default()
+        };
+        let cancelled = || completed.get() != 0;
+        let mut on_depth = |depth, rows: &[_]| {
+            assert!(!rows.is_empty());
+            completed.set(depth);
+        };
+        let extras = Extras {
+            cancelled: Some(&cancelled),
+            on_depth: Some(&mut on_depth),
+            ..Extras::default()
+        };
+        let result = analyze_with(&game, &weights, options, extras);
+        assert!(result.is_err());
+        assert_eq!(completed.get(), first);
+    }
 }
 
 #[test]
 fn search_prefers_a_win_over_a_stalemating_promotion_at_the_horizon() {
+    // The candidate tree at depth 1 (alpha-beta, below, sees both moves mate).
     let game = Game::from_fen("5K2/1PQ2r2/8/8/8/8/k7/8 w - - 0 1").unwrap();
     let options = Options {
         depth: 1,
         threat: false,
+        alphabeta: false,
         ..Options::default()
     };
     let analysis = analyze(&game, &Weights::fitted(), options);
@@ -154,6 +164,12 @@ fn search_prefers_a_win_over_a_stalemating_promotion_at_the_horizon() {
         queen_capture.pv_san(game.position()).unwrap(),
         ["Qxf7+", "Ka1"]
     );
+    // Alpha-beta sees both win by mate; Kxf7 mates sooner.
+    let deep = analyze(&game, &Weights::fitted(), Options::default());
+    assert_eq!(deep.ranked[0].san, "Kxf7");
+    assert!(deep.ranked[0].score >= MATE - 20);
+    let deep_queen = deep.ranked.iter().find(|row| row.san == "Qxf7+").unwrap();
+    assert!(deep_queen.score >= MATE - 20);
 }
 
 #[test]
@@ -206,8 +222,12 @@ fn four_extensions_see_the_rook_check() {
     let game =
         Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
     let best = |options| analyze(&game, &weights, options).ranked[0].san.clone();
-    assert_eq!(best(Options::default()), "Rh1+");
-    let mut two = Options::default();
+    let tree = Options {
+        alphabeta: false,
+        ..Options::default()
+    };
+    assert_eq!(best(tree), "Rh1+");
+    let mut two = tree;
     two.set("EXTENSIONS", &json!(2)).unwrap();
     // The generator's relative safety (2026-12-06) also finds Rh1+ with 2 extensions:
     // isolate the extensions.

@@ -15,10 +15,21 @@ use shakmaty::Position;
 mod support;
 use support::{fen, moves};
 
+/// The candidate tree at `depth` (its mechanics are what these tests pin; the default
+/// alpha-beta search has its own tests in search.rs).
 fn options(depth: u8, evaluation: Evaluation) -> Options {
     Options {
         depth,
         evaluation,
+        alphabeta: false,
+        ..Options::default()
+    }
+}
+
+/// The candidate tree with the default settings.
+fn tree() -> Options {
+    Options {
+        alphabeta: false,
         ..Options::default()
     }
 }
@@ -120,8 +131,12 @@ fn mate_in_two_is_found() {
 #[test]
 fn a_mate_score_requires_every_legal_defense_to_lose() {
     // After Bc7, ...Kb4 escapes mate in three and the candidate generator omits it.
+    // The candidate tree's mate proof (alpha-beta searches every defense anyway).
     let game = fen("8/8/p7/1k1K4/8/5QB1/8/8 w - - 0 1");
-    let result = run(&game, Options::default());
+    let deep = run(&game, Options::default());
+    assert_eq!(deep.ranked[0].san, "Qb3+");
+    assert!(is_mate_score(deep.ranked[0].score));
+    let result = run(&game, tree());
     let rejected = row(&result, "Bc7").unwrap();
     assert!(!is_mate_score(rejected.score));
     assert_eq!(rejected.ending, Ending::UnprovenMate);
@@ -139,7 +154,9 @@ fn an_unproven_mate_stays_decisive() {
     // Puzzle 01273: Kh6 wins (Stockfish +9.95; after Kh6 Bd6, Qf1+ Kg3 Qg2# mates), but White's
     // best defense Qxe3 avoids mate. Scoring the line by static evaluation made it 43%.
     let game = fen("8/p1B4p/1p3pk1/6p1/3PQ1P1/2P1nP1K/P3q2P/8 b - - 10 36");
-    let result = run(&game, Options::default());
+    // Alpha-beta finds Kh6 too, scored by evaluation (Qxe3 avoids mate).
+    assert_eq!(run(&game, Options::default()).ranked[0].san, "Kh6");
+    let result = run(&game, tree());
     let best = &result.ranked[0];
     assert_eq!(best.san, "Kh6");
     assert!(!is_mate_score(best.score));
@@ -245,11 +262,12 @@ fn a_sacrificial_check_reaches_the_root() {
     // top 10 candidates. The search finds Qe8+ Rxe8 Rxe8#.
     let game = fen("3r2k1/pp3ppp/2p3b1/2n3P1/2B2q1P/5N2/PPP1QP2/4R1K1 w - - 0 24");
     assert_eq!(best(&game, Options::default()), "Qe8+");
+    assert_eq!(best(&game, tree()), "Qe8+");
     let without = run(
         &game,
         Options {
             root_all_checks: false,
-            ..Options::default()
+            ..tree()
         },
     );
     assert!(row(&without, "Qe8+").is_none());
@@ -280,14 +298,16 @@ fn a_follow_up_check_is_searched_after_the_root() {
     // was outside the top reply_width at ply 2 and the line was never seen. (At depth 3 that
     // cost the puzzle; at depth 4 Ne2+ ranks first either way, but only for another line.)
     let game = fen("5r1k/pQR3pp/5rp1/3B4/q2n4/7P/P4PP1/5RK1 b - - 4 30");
-    let analysis = run(&game, Options::default());
-    assert_eq!(analysis.ranked[0].san, "Ne2+");
-    assert_eq!(pv(&analysis, &game, "Ne2+")[2], "Qf4+");
+    for options in [Options::default(), tree()] {
+        let analysis = run(&game, options);
+        assert_eq!(analysis.ranked[0].san, "Ne2+");
+        assert_eq!(pv(&analysis, &game, "Ne2+")[2], "Qf4+");
+    }
     let without = run(
         &game,
         Options {
             all_checks_full: false,
-            ..Options::default()
+            ..tree()
         },
     );
     assert!(!pv(&without, &game, "Ne2+").contains(&"Qf4+".to_owned()));
