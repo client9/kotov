@@ -214,6 +214,58 @@ measured mostly through which tied move it happens to pick. The sign test stays 
 a slight tilt in a coin-flip process. Script: scratchpad `flips.py` (`kind` field of
 `pos_*.json`).
 
+**Stockfish 11 as a yardstick (2026-12-07): the search, not the static evaluation, is
+where we fall behind.** Question: our engine seems stuck (most changes are noise, 73% of
+positions "several equal moves"); is the evaluation or the search the lever? Stockfish 11
+(the last hand-written Stockfish evaluation; built from the `sf_11` tag, bench 5,156,767)
+as a reference, on our benchmarks. Tools: `compare_eval.py` (static evaluation vs the deep
+Lichess evaluation on quiet positions, with `--uci` a classical engine's `eval` alongside)
+and `bench_positions.py run --uci PATH --go depth=N|nodes=N` (another engine picks the
+move on the game positions, judged as ours).
+- Static evaluation, 5,503 quiet positions (every 20th line of `data/evals`; our weights
+  were fitted on this file, so ours is in-sample). Close pairs = position pairs 30-100 cp
+  apart by the reference, share ordered the same way (50% = coin flip):
+
+  | | ours | SF11 |
+  |---|---|---|
+  | all: correlation / close pairs / mean error | 0.59 / 63.0% / 8.9 win% | 0.59 / 66.0% / 8.3 |
+  | middlegame (4,091) | 0.44 / 63.6% / 7.3 | 0.51 / 65.2% / 7.4 |
+  | late middlegame (607) | 0.72 / 66.0% / 10.8 | 0.78 / 69.3% / 8.4 |
+  | endgame (805) | 0.57 / 63.7% / 15.7 | 0.57 / 73.5% / 12.7 |
+
+  SF11's evaluation is only a little better on quiet middlegames; clearly better in
+  endgames (scaling, endgame code). Quiet positions only: threats and king danger, which
+  matter in sharp positions, are mostly outside this test.
+- Game positions, set A (ours 3.14 at a median of ~13,000 nodes per move, mean ~20,000):
+
+  | mover | nodes (median) | mean loss | 10+ / 20+ / 30+ | vs ours |
+  |---|---|---|---|---|
+  | SF11 depth 4 | ~420 | 4.12 | 119 / 58 / 36 | 121 / 184, z -3.6 |
+  | SF11 | 1,000 | 3.76 | 105 / 48 / 32 | z -2.1 |
+  | SF11 | 3,000 | 3.07 | 90 / 38 / 24 | z +1.2 |
+  | SF11 (depth ~9.5, seldepth 13) | 13,000 | 2.01 | 52 / 16 / 9 | 179 / 104, z +4.5 |
+  | SF11 | 50,000 | 1.33 | 29 / 7 / 3 | 205 / 73, z +7.9 |
+  | SF19 (NNUE) depth 4 | ~300 | 2.28 | 49 / 16 / 9 | 185 / 159, z +1.4 |
+  | SF19 (NNUE) | 13,000 | 0.69 | 10 / 0 / 0 | z +11.5 (same engine as the judge: an upper bound) |
+
+  Set B: SF11 depth 4 3.95 vs 3.18 (z -2.1); SF11 13,000 nodes 1.76 (z +6.8).
+  Saved: `data/cache/{pos,posb}_sf11_{depth,nodes}.json`, `pos_sf11_n{1000,3000,50000}.json`,
+  `pos_sf19_{d4,n13k}.json`, `eval_sf11.json`.
+- Reading: (1) our engine plays like SF11 at ~3,000 nodes, a quarter of our budget; at
+  equal nodes SF11 loses 36-45% less. (2) SF11 turns nodes into quality steadily (3.76 ->
+  3.07 -> 2.01 -> 1.33 per 3-4x); ours didn't (depth 3 -> 4, 4x the time: game positions
+  neutral). The narrow tree (top 10 / 5 candidates, cut, not reduced) is what doesn't
+  scale; SF11 searches every move, ordered and reduced, and reaches depth ~9.5 on our
+  budget. (3) A classical evaluation like SF11's is a modest step over ours on quiet
+  positions; a far better evaluation (NNUE) is worth a lot even at 300 nodes. So adopting
+  SF11's evaluation terms alone would likely move us a little; the search shape is the
+  bigger lever.
+- Open: the static test can't separate SF11's evaluation in sharp positions from its
+  search. Decisive next experiment: our evaluation inside a conventional alpha-beta search
+  (iterative deepening, transposition table, our candidate order as move ordering, late
+  move reductions instead of width cuts, null move, quiescence) at 13,000 and 50,000 nodes.
+  Near SF11's 2.0 / 1.3: the search is the lever. Near our 3.1: the evaluation is.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -274,3 +326,4 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | King danger (2026-12-06; from A-0304, where 19...Qa5 20.Rh1 leads to mate in 11 that we scored as Black +5 pawns): term `king_danger` = (units of the enemy pieces reaching the king zone: N/B 2, R 3, Q 5)^2 when 2+ pieces, switch `KING_DANGER=cp` (0 = off, the default; weight chosen in advance: -3). A variant netting our own pieces reaching the zone against the attackers was 0 almost everywhere (pieces covering the zone from afar outnumber the attackers) and was dropped | not kept: puzzles z +2.1, hard +2.0 (overlapping sets), endgame -0.3, set A **-2.2** (mean loss 3.18 -> 3.52, 10+ 84 -> 99), set B -0.2. A-0304 fixed by luck (Bf8 trades queens, loss 65 -> 13.5); set A big losses: 2 of 39 fixed, 12 new. The term rewards our own attack as much as it fears theirs: of the 12 new big losses, 5 skip a free recapture and 4 are queen moves toward the enemy king. A static count can't tell a live attack (A-0304) from a neutralised one (the Rg7 line) | yes, with defence and attack asymmetry (only penalise our king; or condition on the attack being forcing) |
 | Relative safety in the generator (2026-12-06, switch `RELATIVE_SAFETY`): a quiet move is unsafe only if the best reply wins more than the opponent could already win before it. Before, anything already en prise ruled out every quiet move that left it there (A-0304: Kh8, because e6 hangs); 9 of the 45 never-generated refuting replies in the miss reports were rejected this way, 5 of them are now proposed | consistent but below z 2: puzzles top-1 +1.7 (15 / 7), top-5 +2.1; hard +1.4 / +1.9; endgame +0.9 / +2.3; set A +1.7 (26 / 15, mean loss 3.18 -> 3.14, 30+ 19 -> 17), set B +1.1 (25 / 18, 3.32 -> 3.18, 30+ 15 -> 11); sets A+B pooled 51 / 33, z 1.96. No set against. Held-out: puzzles +1.4 (12 / 6), hard +1.3 (10 / 5), endgame +1.6 (25 / 15; top-5 +3.5) | **kept** (on by default; bug fix, every set the same way); baselines `*_relsafe.json` |
 | Material at full scale (2026-12-06; from A-0304, where every candidate read 56-62% while Stockfish's spread 20-87%). (a) Switch `MATERIAL_SCALE=1.0`: material on the win% curve at scale 1, each positional term keeping its fitted win% effect (positional cp x 0.5). (b) Refit with the scale held at 1.0 (`fit_weights.py --scale 1.0 --max-cp 100000`). (c) The same with mate-scored positions (`--mates` on all phases, a local change, reverted; held-out win% RMSE 14.71 vs the current fit's 14.69, cp MAE 560 vs 616; the endgame terms come back: unstoppable passers x1.12, was 0) | not kept for play: (a) puzzles z +0.8 (top-5 -2.4), endgame -2.3, hard +0.8, set A +0.1, set B +0.7; (b) +0.3 / -0.4 / +1.3 / -0.3 / +0.9; (c) +1.4 / +1.5 / +1.3 / -1.0 / +0.5 (top-5 not hurt), explanations 100% faithful. Calibration on set A (our win% vs Stockfish's for our top 3 moves): current slope 0.58, MAE 16.9 (22.0 in decided positions), top-3 spread 8.3 vs Stockfish's 12.3, "several equal moves" 728 of 1,000; (c) slope 0.74, MAE 13.9 (16.0), spread 10.7, 656 (only move 52 -> 72). (c) is saved as `data/cache/fitted_weights_scale1_mates.json`. Found on the way: the fit's +-1000 cp cut drops 54-99.6% of quiet positions with a material lead >= 3.5 pawns and keeps the compensated ones, so material alone fits at scale 0.64 (all quiet positions, mates as +-3000: 1.08); lifting the cut but fitting the scale goes the other way (scale 0.30, terms x1.5). A first run of (b) and (c) measured the textbook weights by mistake (`--out` writes `use: false` when rule 5 rejects the fit: set `use` to true by hand in an A/B file). The switch, `--mates` on all phases and the refit were reverted (2026-12-06): the scale is wrong, but not the lever now | not now; the cut and the scale need a principled fit later |
+| Stockfish 11 as a yardstick (2026-12-07; `compare_eval.py`, `bench_positions.py --uci`) | measurement: SF11's static evaluation only slightly better than ours on quiet middlegames (correlation 0.51 vs 0.44, close pairs 65% vs 64%; endgames 73.5% vs 63.7%); on set A SF11 at depth 4 (~420 nodes) is worse than us (4.12 vs 3.14, z -3.6), at our ~13k nodes much better (2.01, z +4.5; set B 1.76, z +6.8), equal to us at ~3k nodes. The search shape is the bigger lever (section 2) | next: our evaluation in an alpha-beta search with reductions |
