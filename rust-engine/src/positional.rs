@@ -165,7 +165,18 @@ impl Weights {
         Ok(weights)
     }
 
+    /// The bundled `fitted_weights.json`, or the file named by `HUMAN_CHESS_WEIGHTS` (for
+    /// an A/B run of a candidate fit without rebuilding).
     pub fn fitted() -> Self {
+        if let Some(path) = std::env::var("HUMAN_CHESS_WEIGHTS")
+            .ok()
+            .filter(|path| !path.is_empty())
+        {
+            let json = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("HUMAN_CHESS_WEIGHTS={path}: {error}"));
+            return Self::from_json(&json)
+                .unwrap_or_else(|error| panic!("HUMAN_CHESS_WEIGHTS={path}: {error}"));
+        }
         Self::from_json(include_str!("../../fitted_weights.json"))
             .expect("the checked-in fitted weights are valid")
     }

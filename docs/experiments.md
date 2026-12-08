@@ -455,6 +455,64 @@ quiescence.
 - Next: the quiescence (79% of nodes; escape moves and quiet-mate probes), and an
   explanation pass at a fraction of the decision's cost, so explained play loses less.
 
+**Game-position set C (2026-12-07): 5,000 positions, the dev set.** A 240-game sweep with
+the current engine (`make bench-play` settings, 80 games per level, depth/nodes as in
+games; `data/played/sweep-20261207-c`): vs Stockfish 1320 97.5% (77-2-1), **1600 88.1%**
+(70-1-9, +348 Elo), **2000 60.6%** (43-11-26, +75 Elo, 95% +5 .. +152). The depth-3 tree
+scored 90 / 52.5 / 15%. Our moves lose 2.2 win% on average (middlegame 2.9, late middlegame
+1.8, endgame 1.0); 51 blunders (30+), 44 of them called "several equal moves". From its
+6,965 distinct out-of-book positions, 5,000 sampled (seed 1, excluding sets A and B):
+`data/positions/game_positions_c.json` (2,797 middlegame, 1,431 late middlegame, 772
+endgame). Baseline `data/cache/posc_ab.json`: mean loss 2.58 (middlegame 3.26), 407 moves
+losing 10+, 126 20+, 50 30+, Stockfish's move 47.0%. Same level as set A (2.59) though
+from a stronger sweep. With 5x the positions, an effect of ~0.1 win% reaches z 2 on C
+(about z 0.9 on A or B). From now on: C chooses, A and B confirm (pooled, 2,000
+positions), then puzzles. A run of C costs 10-15 minutes for the moves that change
+(Stockfish at 1M nodes on each new move; 80 minutes the first time).
+
+**Quiescence, move ordering and evaluation on set C (2026-12-07; switches off unless
+kept).** Each against `posc_ab.json`:
+- `gives_check` (`tactics.rs`): the quiet-mate probe at line ends plays only checking
+  moves (tested without playing the move; exhaustively against playing it on 200 random
+  games). Identical results (golden fixtures, set A unchanged); fewer moves played.
+- `QS_DELTA` (delta pruning: a capture that can't raise the score to alpha even with
+  the captured piece + 200 cp is skipped, not in check, not promotions): 2.58 -> 2.63,
+  285 / 303 (z -0.7). Not kept.
+- `QS_SAFE_ESCAPES` (stand-pat escapes only to squares where the escaping move doesn't
+  lose material by SEE): 2.58 -> 2.45, 235 / 198 (**z +1.8**), 10+ 407 -> 369, 30+ 50 ->
+  46, every phase better. Below the bar.
+- `AB_COUNTER` (counter-move and continuation history for quiet-move ordering; the
+  counter-move is ordered after the killers): 2.58 -> 2.58, 123 / 134 (z -0.7). Ordering
+  already finds the cutoff first in 91% of nodes; not kept.
+- New terms (`positional.rs`, from Stockfish 11's threats and king danger, named):
+  `threat_by_pawn` (enemy pieces attacked by our pawns), `threat_by_lesser` (rooks / queens
+  attacked by minors, queens by rooks), `hanging` (enemy pieces we attack that nothing
+  defends), `king_danger` (nonlinear: attackers' weight x count / 2 + 69 per attacked zone
+  square + 185 per weak zone square + safe-check bonuses, minus 873 without a queen;
+  squared / 4096, in pawns; zero with fewer than two attackers and no queen),
+  `restricted_pieces` (per missing safe square below 3, 4 for the queen). Fitted with
+  `--only` (other terms unchanged; held-out win% RMSE 11.93 -> 11.81): `threat_by_lesser`
+  x2.0, `hanging` x1.3, `threat_by_pawn` x0.7, `king_danger` x0.3, `restricted_pieces`
+  x0.4. Set C 2.58 -> 2.55, 360 / 349 (z +0.4). Not kept as fitted.
+- **mg/eg split refit** (`fit_weights.py --split`: a middlegame and an endgame multiplier
+  per term, all 31 terms including the new ones; RMSE 11.93 -> 11.66, scale 0.50 -> 0.41):
+  the fit moves rook terms (open file x5, 7th rank x6.8) and tempo to the middlegame only,
+  knight outposts (x12.7), bad bishop (x17.8), hanging (x6.3), restricted pieces (x9.5) and
+  passed-pawn advancement (x5.2) to the endgame; isolated pawns x5.4 in the endgame,
+  doubled pawns mostly middlegame. Set C 2.58 -> 2.45, 492 / 430 (**z +2.0**; 10+ 407 ->
+  370, 30+ 50 -> 42). Confirmation: set A 2.59 -> 2.60, 83 / 90 (z -0.5); set B 2.44 ->
+  2.31, 86 / 74 (z +0.9); A + B pooled 169 / 164 (z +0.3); puzzles 1-2,000 top-1 1,890 ->
+  1,913, 43 / 20 (**z +2.9**), top-5 z +1.1. Candidate file:
+  `data/cache/fit_split.json` (the engine reads it with `HUMAN_CHESS_WEIGHTS=path`, no
+  rebuild). With `QS_SAFE_ESCAPES` on top: set C 2.45 -> 2.38, 218 / 199 (z +0.9).
+  Master games (rule 3, the sets disagreeing after an evaluation change; paired with
+  `sf_{jan,feb}_ab.json`): January 3.18 -> 2.85, 72 / 61 (z +1.0), loss 20+ 20 -> 19,
+  master's move = ours 251 -> 243; February 2.81 -> 2.86, 69 / 67 (z +0.2), 20+ 15 -> 20,
+  266 -> 283. Held-out puzzles (allowed after puzzles passed): 1,910 -> 1,908, 19 / 21
+  (z -0.3). **Not kept**: the gains on C and puzzles 1-2,000 don't hold anywhere else. A
+  better fit to Stockfish's evaluations again doesn't change play (as the line-end refit
+  and the tuned weights before it): the weights aren't the lever.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -525,4 +583,8 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Win% scale for the classification (2026-12-07, `gap_study.py`): is "several equal moves" (76% of set A) wrong? | no: Stockfish's own top two are within 5 win% in 79% of the same positions; our label agrees with Stockfish's in 74%, and rescaling (0.75-2.0) lowers agreement (72-69%). The weakness is the evaluation's resolution: our cp gap predicts Stockfish's gap with Spearman 0.53, gaps under 50 cp carry almost no information; 60 of 69 moves losing 10+ were called equal (53 middlegame). Section 2 | no; next: fit weights on move pairs |
 | Evaluation or search? (2026-12-07): SF11 at our per-position depth on set A; causes of our 150 losses of 5+ (`loss_causes.py`) | measurement: SF11 at our depth is worse than us (3.53 vs 2.59, z -3.5, on ~1.5k nodes vs our 50k): its edge is search efficiency. Our losses: half search errors (line refuted 39, best's line too pessimistic 26, both 10), half misjudged line ends (75), of which SF11's static evaluation orders only 56% right; its biggest differences from ours: threats, king safety, mobility. Section 2 | next: search efficiency (node use), then static threat terms |
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
+| Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
+| Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Counter-move and continuation history (`AB_COUNTER`, 2026-12-07, set C) | not kept: z -0.7 (ordering already 91% first-move cutoffs) | no |
+| Threat terms, nonlinear king danger, restricted pieces (SF11-style, named; 2026-12-07) fitted with `--only`; and a full mg/eg split refit (`fit_weights.py --split`) | not kept: new terms set C z +0.4; split refit set C z +2.0 and puzzles z +2.9, but A + B z +0.3, masters z +1.0 / +0.2, held-out puzzles z -0.3. Terms kept at weight 0 for explanations and later use; `--split` and `HUMAN_CHESS_WEIGHTS` kept as tools. Section 2 | the weights aren't the lever |
 | Play mode: the time of the threat search and the explanation pass spent on the decision (2026-12-07; UCI `Explain=false`) | **kept for UCI, the default** (2026-12-07, decided by the user): at equal time (109 ms, 165k nodes) set A 2.59 -> 2.28 (z +2.4), set B 2.44 -> 2.02 (z +3.9), puzzles top-1 z +2.8. Section 2 | `Explain=true` for explained moves |
