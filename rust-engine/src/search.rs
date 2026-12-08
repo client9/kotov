@@ -122,7 +122,8 @@ pub struct Options {
     pub ab_rfp: bool,
     /// Alpha-beta, near the leaves (off the main line): skip quiet non-checking moves that
     /// can't reach alpha (futility), late quiet moves (move count), captures that lose
-    /// material by static exchange.
+    /// material by static exchange. Move count (late-move pruning) is on since 2026-12-07
+    /// (set C z +3.1, A + B z +1.76, decided by the user); the other two are off.
     pub ab_futility: bool,
     pub ab_lmp: bool,
     pub ab_see: bool,
@@ -178,7 +179,7 @@ impl Default for Options {
             ab_lmr: true,
             ab_rfp: true,
             ab_futility: false,
-            ab_lmp: false,
+            ab_lmp: true,
             ab_see: false,
             ab_margin_scale: 1.0,
             qs_delta: false,
