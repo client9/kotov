@@ -15,7 +15,7 @@ use human_chess::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use shakmaty::{Chess, Color, Position};
+use shakmaty::{Chess, Color, Move, Position, uci::UciMove};
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -45,6 +45,8 @@ struct Request {
     book_draw: Option<f64>,
     /// Search switches by name, e.g. {"LEAF_MATE": false} (Options::set).
     set: serde_json::Map<String, Value>,
+    /// Search only these root moves (UCI, as `go searchmoves`); empty: every move.
+    root_moves: Vec<String>,
 }
 
 impl Default for Request {
@@ -66,6 +68,7 @@ impl Default for Request {
             terms: false,
             book_draw: None,
             set: serde_json::Map::new(),
+            root_moves: Vec::new(),
         }
     }
 }
@@ -324,7 +327,18 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
         return Err("depth must be between 1 and 6".into());
     }
     let weights = &*options.weights(weights);
-    let analysis = search(&game, weights, options, book);
+    let root_moves = request
+        .root_moves
+        .iter()
+        .map(|uci| {
+            uci.parse::<UciMove>()
+                .map_err(|error| error.to_string())
+                .and_then(|mv| mv.to_move(game.position()).map_err(|error| error.to_string()))
+                .map_err(|error| format!("root move {uci}: {error}"))
+        })
+        .collect::<Result<Vec<Move>, String>>()?;
+    let root_moves = (!root_moves.is_empty()).then_some(root_moves.as_slice());
+    let analysis = search(&game, weights, options, book, root_moves);
     let explanation = request
         .explain
         .then(|| explain(&game, &analysis, weights).ok_or("invalid principal variation"))
@@ -394,7 +408,7 @@ fn report(args: &[String]) -> Result<String, String> {
         book: Book::bundled(),
         draw: None,
     });
-    let analysis = search(&game, &weights, options, book);
+    let analysis = search(&game, &weights, options, book, None);
     let explanation = explain(&game, &analysis, &weights).ok_or("invalid principal variation")?;
     Ok(human_chess::report::report(
         &game,
@@ -406,10 +420,17 @@ fn report(args: &[String]) -> Result<String, String> {
     ))
 }
 
-/// A search with the book (if any) and no cancellation.
-fn search(game: &Game, weights: &Weights, options: Options, book: Option<BookOptions>) -> Analysis {
+/// A search with the book (if any), restricted to `root_moves` (if any), and no cancellation.
+fn search(
+    game: &Game,
+    weights: &Weights,
+    options: Options,
+    book: Option<BookOptions>,
+    root_moves: Option<&[Move]>,
+) -> Analysis {
     let extras = Extras {
         book,
+        root_moves,
         ..Extras::default()
     };
     analyze_with(game, weights, options, extras)

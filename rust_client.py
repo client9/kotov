@@ -86,18 +86,19 @@ def _get():
 
 
 def analyze(fen=None, moves=(), depth=None, eval=None, book=None, threat=None,
-            fallback_all=None, explain=False, set=None, book_draw=None, stats=None):
+            fallback_all=None, explain=False, set=None, book_draw=None, stats=None, root_moves=None):
     """Analyse the position after `moves` from `fen` (None: the initial position).
     Arguments left None take the engine's defaults.
     `set`: search switches by name (search::Options::set), e.g. {"LEAF_MATE": False}.
     `book_draw`: a number in [0, 1) choosing a book move in proportion to its games;
-    None: the most popular. `stats`: include the alpha-beta search's efficiency counters."""
+    None: the most popular. `stats`: include the alpha-beta search's efficiency counters.
+    `root_moves`: search only these root moves (UCI strings, as `go searchmoves`)."""
     req = {"moves": list(moves), "explain": explain}
     if set:
         req["set"] = dict(set)
     for k, v in (("fen", fen), ("depth", depth), ("eval", eval), ("book", book),
                  ("threat", threat), ("fallback_all", fallback_all), ("book_draw", book_draw),
-                 ("stats", stats)):
+                 ("stats", stats), ("root_moves", list(root_moves) if root_moves else None)):
         if v is not None:
             req[k] = v
     return _get().request(req)

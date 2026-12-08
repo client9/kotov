@@ -614,6 +614,36 @@ middlegame (excluding them, middlegame ~2.8 vs 2.9). Time: median 0.21 s, 90th p
 0.23 s per move; five moves took 2-390 s while the machine slept (07:02, `caffeinate`
 exited), harmless (the node budget comes from the clock, and Stockfish's moves waited too).
 
+**The sweep's 43 blunders: depth, not evaluation (2026-12-08).** `make blunder-report` on
+`sweep-20261208-play`. Its causes are from the tree: with alpha-beta every legal move and
+every reply is searched, so "best move not generated" (17) means Stockfish's move isn't in
+the explained top 10, and "refutation not searched" (9) tests the tree's reply width;
+nearly all 43 are scoring errors. In 32 a move within 10 win% of Stockfish's best is in our
+explained top 6, and the played move is often the worst of those six by Stockfish (12 of
+40). New request field `root_moves` (UCI `searchmoves` in `human-chess-analyze`) scores
+chosen root moves with the full search. Two tests (scripts kept outside the repo):
+- The full search in play mode, by node budget (plays the game's blunder / Stockfish's
+  best / another move, of 43): 50k 28 / 6 / 9, **100k 31 / 2 / 10**, 200k 24 / 8 / 11,
+  380k 19 / 11 / 13, 1M 12 / 14 / 17, **4M 5 / 19 / 19**. At 380k nodes with one pruning
+  off: LMR 19 / 7, LMP 18 / 7, null move 17 / 10, reverse futility 17 / 11 (no pruning is
+  the cause).
+- The played move and Stockfish's alone at the root (exact scores for both), 380k / 2M /
+  10M / 50M nodes: our search already prefers Stockfish's move in ~26 of 43 at 380k, and
+  in all but 4 at 50M (132, 200, 189, 218: the evaluation errors; 189 and 218 within 1
+  win%).
+Conclusions. (1) **The games searched about 100k nodes per move, not 380k**: the
+blunders reproduce best at 100k. The sweep runs 10 games at once on 10 cores (4
+performance, 6 efficiency), each with our engine, the Stockfish opponent and the referee
+on a 0.2 s clock. Stockfish was slowed alike, so the rating stands as a comparison, but
+one game on an idle machine gives ~4x the nodes. (2) **Most blunders are horizon errors**:
+4M nodes (~10x the game's) fixes 38 of 43, and at deep searches our evaluation agrees
+with Stockfish's. The evaluation is wrong in the sense that it doesn't foresee what the
+search finds deeper (the threat a human would see); only ~4 of 43 are wrong at any depth.
+So the levers are the depth per node (search efficiency: SF11 reaches our depth on ~1/30
+of the nodes) and evaluation terms that see deep threats statically (attacked and loose
+pieces, threats by lesser pieces: the SF11-style terms at weight 0), measured by the nodes
+our search needs to find Stockfish's move on these positions, then the usual benchmarks.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -686,6 +716,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Blunder diagnosis, sweep 2026-12-08 (43 moves losing 30+; the full search by node budget; the two moves alone at the root to 50M nodes) | the games searched ~100k nodes (CPU contention); 4M nodes fixes 38 of 43; at 50M our search prefers Stockfish's move in all but 4. Horizon errors, not static misjudgments. Section 2 | diagnosis; adds `root_moves` |
 | Weights tuned by the search's chosen moves (2026-12-08, `tune_eval.py`: Stockfish's value of every legal move in 2,500 set-C positions, coordinate descent over 22 terms) | not kept: one step passed on the tuning positions (knight mobility x0.67, z +1.9 = chance for the best of 44); benchmark z -0.8 on the same positions, -0.3 held out; the same change flips to z -1.2 with explanations on. The weights are on a flat optimum. Section 2 | no: new terms, not weights |
 | Capture search: captures before escapes (`QS_ORDER`); exact speed-ups (sort only the moves used, skip unweighted threat terms, king-step test before the mate test) (2026-12-07) | `QS_ORDER` not kept (z +0.6, +0.26 ply). Speed-ups kept (same moves): decision 1.41 -> 2.01M nodes/s; UCI play mode 1,450 -> 1,900 nodes per ms at equal time. Section 2 | |
 | Futility pruning, safe escapes on top of late-move pruning (2026-12-07, set C) | not kept: z 0.0 / +0.8, both +0.2 (alone, before it: +1.6 / +1.8). Section 2 | no |
