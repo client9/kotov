@@ -130,7 +130,15 @@ class Human:
         pass
 
 
+UCI_ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "human-chess-uci")
+
+
 def make_player(spec, args):
+    if spec == "us" and getattr(args, "play_mode", False):
+        # As a GUI plays it: the UCI engine in play mode (no explanations), --movetime per
+        # move with its clock-based node budget and hard stop, its own book.
+        return UCIPlayer(UCI_ENGINE, movetime=args.movetime,
+                         name=f"human-chess {engine_version()} UCI play mode")
     if spec == "us":
         return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain)
     if spec == "human":
@@ -357,6 +365,9 @@ def main():
     ap.add_argument("--book-choice", choices=["popular", "weighted"], default="popular")
     ap.add_argument("--no-book", action="store_true")
     ap.add_argument("--no-explain", action="store_true", help="leave out the 'vs second move' explanation")
+    ap.add_argument("--play-mode", action="store_true",
+                    help="our engine through the UCI engine in play mode (as a GUI plays it), --movetime "
+                         "per move; no analysis or comments in the PGN")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--movetime", type=float, default=0.2, help="seconds per move for UCI opponents")
     ap.add_argument("--max-moves", type=int, default=150)

@@ -78,7 +78,7 @@ def level_spec(level):
 def play_one(job):
     """Worker: one game. Returns a summary dict (no analysis dicts, to keep results small)."""
     args = Namespace(depth=job["depth"], book_choice="popular", no_book=False, seed=job["seed"],
-                     no_explain=False, movetime=job["movetime"])
+                     no_explain=False, movetime=job["movetime"], play_mode=job.get("play_mode", False))
     us = play.make_player("us", args)
     them = play.make_player(level_spec(job["level"]), args)
     referee = play.Referee(job["referee_nodes"])
@@ -102,16 +102,17 @@ def play_one(job):
     moves, prev_w = [], None
     for r in records:
         w = None if r["referee_cp"] is None else win_white(r["referee_cp"])
-        mine = r["analysis"] is not None
+        mine = r["player"] == us.name
         if mine:
             loss = None
             if w is not None and prev_w is not None:
                 loss = (prev_w - w) if r["side"] == "white" else (w - prev_w)
-            a = r["analysis"]
+            a = r["analysis"] or {}     # None in play mode (the UCI engine reports no analysis)
             moves.append({"ply": r["ply"], "san": r["san"], "seconds": r["seconds"],
                           "phase": rust_client.game_phase(chess.Board(r["fen_before"])),
                           "book": bool(a.get("book") and a["book"]["chosen"]),
-                          "kind": a["classification"]["kind"], "loss": loss})
+                          "kind": a.get("classification", {}).get("kind", "unknown (play mode)"),
+                          "loss": loss})
         if w is not None:
             prev_w = w
     return {"index": job["index"], "level": job["level"], "us_white": job["us_white"], "opening": job["opening"],
@@ -205,6 +206,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
+    ap.add_argument("--play-mode", action="store_true",
+                    help="our engine through the UCI engine in play mode (as a GUI plays it), the same "
+                         "--movetime as Stockfish; book moves aren't marked and moves aren't classified")
     args = ap.parse_args()
     rust_client.check_binary()
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
@@ -217,7 +221,8 @@ def main():
             for us_white in (True, False):
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
                              "depth": args.depth, "movetime": args.movetime, "referee_nodes": args.referee_nodes,
-                             "max_moves": args.max_moves, "seed": args.seed, "out": out})
+                             "max_moves": args.max_moves, "seed": args.seed, "out": out,
+                             "play_mode": args.play_mode})
     results = []
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
         futs = [ex.submit(play_one, j) for j in jobs]
