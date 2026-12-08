@@ -643,6 +643,17 @@ So the levers are the depth per node (search efficiency: SF11 reaches our depth 
 of the nodes) and evaluation terms that see deep threats statically (attacked and loose
 pieces, threats by lesser pieces: the SF11-style terms at weight 0), measured by the nodes
 our search needs to find Stockfish's move on these positions, then the usual benchmarks.
+- Threat terms on the blunder positions (full search, play mode; plays the blunder /
+  Stockfish's move at 100k nodes): bundled weights 31 / 2; the five SF11-style terms as
+  fitted before (`data/cache/fit_new_terms.json`) 15 / 11; the mg/eg split refit
+  (`fit_split.json`) 14 / 11. Controls, changes known to be neutral on set C: knight
+  mobility x0.67 25 / 5, tempo x1.5 23 / 6. Positions chosen because the engine blundered
+  there favour any change (regression to the mean): the controls fix 6-8 of 31. The threat
+  terms fix twice that, at low budgets only (1M nodes: 10 blunders vs tempo's 8), and cost
+  12% of the speed (1.19 -> 1.05M nodes/s here). **Set C with today's engine**
+  (`HUMAN_CHESS_WEIGHTS=data/cache/fit_new_terms.json`; `posc_lmp_newterms.json`): 2.34
+  -> 2.30, 426 / 385 (**z +1.4**), 10+ 348 -> 330, 30+ 38 -> 45. Not kept: the blunder
+  set exaggerates, the benchmark doesn't confirm. Next: search speed and depth per node.
 
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
