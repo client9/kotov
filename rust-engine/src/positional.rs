@@ -205,10 +205,26 @@ impl Weights {
         self.breakdown(position, position.turn()).total()
     }
 
+    /// The evaluation by term. The threat terms are counted only when one of them has a
+    /// weight (they cost a fifth of the evaluation's time); [`Self::breakdown_all`]
+    /// counts every term.
     pub fn breakdown(&self, position: &Chess, us: Color) -> Breakdown {
+        let threats = THREAT_TERMS.iter().any(|&term| {
+            let (mg, eg) = self.weight(term);
+            mg != 0.0 || eg != 0.0
+        });
+        self.breakdown_with(position, us, threats)
+    }
+
+    /// [`Self::breakdown`] with every term counted, weighted or not (the weight fit's input).
+    pub fn breakdown_all(&self, position: &Chess, us: Color) -> Breakdown {
+        self.breakdown_with(position, us, true)
+    }
+
+    fn breakdown_with(&self, position: &Chess, us: Color, threats: bool) -> Breakdown {
         let phase = game_phase(position);
-        let ours = side_counts(position, us);
-        let theirs = side_counts(position, !us);
+        let ours = side_counts(position, us, threats);
+        let theirs = side_counts(position, !us, threats);
         let terms = std::array::from_fn(|index| {
             let term = TERMS[index].term;
             let weight = &self.terms[index];
@@ -272,7 +288,16 @@ pub fn game_phase(position: &Chess) -> i32 {
     (phase as i32).min(MAX_PHASE)
 }
 
-fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
+/// The terms [`threats`] counts.
+const THREAT_TERMS: [Term; 5] = [
+    Term::ThreatByPawn,
+    Term::ThreatByLesser,
+    Term::Hanging,
+    Term::KingDanger,
+    Term::RestrictedPieces,
+];
+
+fn side_counts(position: &Chess, color: Color, threats_counted: bool) -> [f64; TERM_COUNT] {
     use Term::*;
 
     let board = position.board();
@@ -423,7 +448,9 @@ fn side_counts(position: &Chess, color: Color) -> [f64; TERM_COUNT] {
         }
     }
 
-    threats(board, color, &mut counts);
+    if threats_counted {
+        threats(board, color, &mut counts);
+    }
 
     counts[Tempo as usize] = f64::from(position.turn() == color);
     let lead = material(position, color) - material(position, !color);

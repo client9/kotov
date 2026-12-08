@@ -242,7 +242,7 @@ fn explanation_json(game: &Game, explanation: &Explanation, openings: &Openings)
 /// is named.
 fn evaluate_json(game: &Game, weights: &Weights) -> Value {
     let position = game.position();
-    let breakdown = weights.breakdown(position, Color::White);
+    let breakdown = weights.breakdown_all(position, Color::White);
     let terms: serde_json::Map<String, Value> = breakdown
         .terms
         .iter()

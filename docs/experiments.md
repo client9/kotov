@@ -449,7 +449,8 @@ quiescence.
   109 ms, depth 7.7): set A 2.59 -> 2.28 (**z +2.4**, middlegame 3.59 -> 2.95), set B 2.44
   -> 2.02 (**z +3.9**), puzzles 1-2,000 top-1 94.5 -> 95.6% (**z +2.8**; top-5 drops: one
   move is ranked). Kept for UCI: `Explain=false` turns off the threat search and the
-  explanation pass and gives the decision 1,450 nodes per ms (450 with explanations);
+  explanation pass and gives the decision 1,450 nodes per ms (450 with explanations;
+  1,900 since the capture-search speed-up below);
   `Explain=false` is the default (decided by the user, 2026-12-07). Games through `play.py` are limited by
   nodes, not time, and keep their explanations.
 - Next: the quiescence (79% of nodes; escape moves and quiet-mate probes), and an
@@ -534,6 +535,40 @@ kept).** Each against `posc_ab.json`:
   pruning, they scored z +1.6 / +1.8: late-move pruning took what they gained. Both stay
   off. Runs: `posc_lmp_{futility,safeesc,both}.json`.
 
+**Capture search: fewer nodes and faster nodes (2026-12-07, task "trim the capture
+search").** With late-move pruning on (500 positions of set C, `search_stats.py`):
+quiescence 73.6% of nodes, 3.19 nodes per line end (escape moves 0.89, quiet-mate probes
+2.6 checking moves); depth 6.74 at 50k nodes, 35 ms, 1.41M nodes per second. The probe
+costs 11% of the time (LEAF_MATE off: 31 ms), escapes 0.7 ply (off: depth 7.43).
+- `QS_ORDER` (switch, off): at a line's end with a piece en prise, captures before the
+  escape moves, and escapes to SEE-safe squares first. Same scores (unit test on 150
+  positions from random games), depth 6.74 -> 7.00 at 50k nodes, 3% slower per node. Set
+  C 2.34 -> 2.31, 278 / 265 (z +0.6): a quarter ply is below what the benchmark resolves.
+  Not kept.
+- Exact speed-ups (always on; same moves on set A and puzzles 1-2,000, same fixtures
+  except the counts below). A profile (`sample` on 40 long searches) showed sorting moves
+  18% of the time and the evaluation 30%:
+  - the capture search sorted every legal move into the canonical order at every node,
+    then used only the checks, the escapes or the captures: it now sorts only those (the
+    sort keys are unique, so each subset keeps its order); all moves only in check;
+  - the five threat terms added at weight 0 (`threat_by_pawn` ... `restricted_pieces`)
+    were counted at every evaluation: `Weights::breakdown` now counts them only when one
+    has a weight; the weight fit's `evaluate` request uses `breakdown_all` (the positional
+    fixture's counts for these terms under the fitted weights are now 0; scores unchanged);
+  - the quiet-mate probe first checks whether the checked king can step to an
+    unattacked square (exact; unit test against `is_checkmate` on every move of 200
+    random games): 2%.
+  Decision search 35.0 -> 24.5 ms at 50k nodes (1.41 -> 2.01M nodes per second); the
+  explained move (threat, decision, 9 alternatives) is still ~112 ms: the explanation
+  pass is the cost there. UCI play mode: 1,450 -> **1,900 nodes per ms**. At `go movetime
+  100` (100 set-C positions) the old engine took 99 ms on average and was mostly stopped
+  by the clock (median 104), the new one 90 ms (median 95); at 300 ms 275 vs 269 ms. So
+  at equal time play mode searches ~30% more nodes (worth roughly a third of a ply; not
+  re-benchmarked: the moves at a given node count are unchanged, and more nodes were
+  measured to help before: 50k -> 200k, set A 2.60 -> 2.27).
+- What's left (second profile): evaluation ~30% (`side_counts` 20%), position copies 9%,
+  `gives_check` 7% (per-position check squares would cut it), move generation ~13%.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -606,6 +641,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Capture search: captures before escapes (`QS_ORDER`); exact speed-ups (sort only the moves used, skip unweighted threat terms, king-step test before the mate test) (2026-12-07) | `QS_ORDER` not kept (z +0.6, +0.26 ply). Speed-ups kept (same moves): decision 1.41 -> 2.01M nodes/s; UCI play mode 1,450 -> 1,900 nodes per ms at equal time. Section 2 | |
 | Futility pruning, safe escapes on top of late-move pruning (2026-12-07, set C) | not kept: z 0.0 / +0.8, both +0.2 (alone, before it: +1.6 / +1.8). Section 2 | no |
 | Leaf prunings re-tested on set C (2026-12-07) | futility z +1.6, all three z +2.7; **late-move pruning (`AB_LMP`) z +3.1** (2.58 -> 2.34), A + B pooled z +1.76 (A +0.5, B +2.0), puzzles +1.3, masters +2.1 / -0.2 (master's move = ours up in both). **On by default since 2026-12-07 (user's decision)**; after acceptance held-out puzzles +1.9, hard +1.0 / +1.3, endgame +1.3 / +0.7, explanations faithful. Section 2 | |
 | Counter-move and continuation history (`AB_COUNTER`, 2026-12-07, set C) | not kept: z -0.7 (ordering already 91% first-move cutoffs) | no |

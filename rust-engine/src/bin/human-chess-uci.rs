@@ -29,10 +29,11 @@ static WEIGHTS: LazyLock<Weights> = LazyLock::new(Weights::fitted);
 /// takes ~34 ms and the whole move (threat, decision, 9 explained alternatives) ~95-110 ms.
 const NODES_PER_MS: usize = 450;
 /// The same with `Explain` off: no threat search and no explanation pass, so the whole
-/// time goes to the decision (~1.5M nodes per second). At equal time this plays better:
-/// game positions A / B mean loss 2.59 -> 2.28 / 2.44 -> 2.02 (z +2.4 / +3.9), puzzles
-/// top-1 z +2.8 (2026-12-07, `docs/experiments.md`).
-const NODES_PER_MS_PLAY: usize = 1_450;
+/// time goes to the decision. At equal time this plays better: game positions A / B mean
+/// loss 2.59 -> 2.28 / 2.44 -> 2.02 (z +2.4 / +3.9), puzzles top-1 z +2.8 (2026-12-07,
+/// `docs/experiments.md`). 1,450 until the capture search sorted only the moves it uses
+/// and the unweighted threat terms were skipped (same moves, 18% less time per move).
+const NODES_PER_MS_PLAY: usize = 1_900;
 const MIN_NODES: usize = 5_000;
 const MAX_NODES: usize = 5_000_000;
 

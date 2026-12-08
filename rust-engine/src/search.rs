@@ -8,8 +8,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use shakmaty::{
-    CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role, Square,
-    san::SanPlus, uci::UciMove, zobrist::Zobrist64,
+    Bitboard, CastlingMode, Chess, Color, EnPassantMode, Move, MoveList, Position, Role, Square,
+    attacks, san::SanPlus, uci::UciMove, zobrist::Zobrist64,
 };
 
 use crate::{
@@ -131,13 +131,17 @@ pub struct Options {
     /// twice Stockfish's: EVAL_SCALE 0.5).
     pub ab_margin_scale: f64,
     /// Quiescence: skip a capture that can't reach alpha even if the captured piece is
-    /// won (delta pruning); a piece en prise escapes only to squares where it isn't lost
-    /// by static exchange.
+    /// won (delta pruning).
     pub qs_delta: bool,
     /// Alpha-beta: order quiet moves also by a counter-move table and a continuation
     /// history (the previous move's piece and destination).
     pub ab_counter: bool,
+    /// Quiescence: a piece en prise escapes only to squares where it isn't lost by static
+    /// exchange.
     pub qs_safe_escapes: bool,
+    /// Quiescence: at a line's end with a piece en prise, search the captures before the
+    /// escape moves, and the escapes to safe squares first (same values, fewer nodes).
+    pub qs_order: bool,
     /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
     pub ab_gen_plies: u8,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
@@ -185,6 +189,7 @@ impl Default for Options {
             qs_delta: false,
             ab_counter: false,
             qs_safe_escapes: false,
+            qs_order: false,
             ab_gen_plies: 0,
             term_scales: [1.0; TERM_COUNT],
         }
@@ -270,6 +275,7 @@ switches! {
     "QS_DELTA" => qs_delta: flag,
     "AB_COUNTER" => ab_counter: flag,
     "QS_SAFE_ESCAPES" => qs_safe_escapes: flag,
+    "QS_ORDER" => qs_order: flag,
     "AB_GEN_PLIES" => ab_gen_plies: small,
 }
 
@@ -1525,7 +1531,15 @@ impl<'a> Searcher<'a> {
             .then(|| Line::leaf(0, Ending::Draw(Draw::FiftyMoves)));
         let in_check = position.is_check();
         let search_all = position.halfmoves() == SEVENTY_FIVE_MOVE_PLIES - 1;
-        let mut moves = sort_moves(position, legal);
+        // Every move is searched only in check (or at the 75-move limit); otherwise each step
+        // sorts just the moves it uses (checks, escapes, captures). The sort's keys are
+        // unique, so a sorted subset is in the same order as in the sorted whole.
+        let mut moves = if in_check || search_all {
+            sort_moves(position, legal)
+        } else {
+            legal
+        };
+        let mut pending_escapes = None;
         let mut best = if search_all {
             claim.expect("a live position at 149 halfmoves can claim a draw")
         } else if in_check {
@@ -1535,11 +1549,18 @@ impl<'a> Searcher<'a> {
                 && (depth == 0 || (self.options.leaf_mate_escapes && !escapes))
             {
                 // Only a check can mate: the others aren't played.
-                for mv in moves.iter().filter(|&&mv| gives_check(position, mv)) {
+                let mut checks = MoveList::new();
+                checks.extend(
+                    moves
+                        .iter()
+                        .copied()
+                        .filter(|&mv| gives_check(position, mv)),
+                );
+                for mv in &sort_moves(position, checks) {
                     self.mate_probes += 1;
                     let mut next = position.clone();
                     next.play_unchecked(*mv);
-                    if next.is_checkmate() {
+                    if !king_can_step_out(&next) && next.is_checkmate() {
                         return Ok(
                             Line::leaf(-(MATE - ply - 1), Ending::Mate).with_parent(Ply::Move(*mv))
                         );
@@ -1547,7 +1568,24 @@ impl<'a> Searcher<'a> {
                 }
             }
             let evaluation = self.evaluate(position);
-            let stand = if depth == 0 && escapes && self.options.stand_pat_escapes {
+            let escape_node = depth == 0 && escapes && self.options.stand_pat_escapes;
+            let stand = if escape_node && self.options.qs_order && depth < self.options.qsearch_max
+            {
+                // The piece given up is the stand-pat score for now; the escapes come
+                // after the captures (a capture often settles the position first).
+                let losses = en_prise_losses(position);
+                match losses.first() {
+                    Some(&(_, largest)) => {
+                        let given_up = Line::leaf(
+                            evaluation.score - largest,
+                            Ending::SurrenderedPiece(largest),
+                        );
+                        pending_escapes = Some((losses, moves.clone()));
+                        given_up
+                    }
+                    None => evaluation,
+                }
+            } else if escape_node {
                 self.stand_pat(position, &moves, evaluation, window, node)?
             } else {
                 evaluation
@@ -1560,6 +1598,7 @@ impl<'a> Searcher<'a> {
             }
             window.alpha = window.alpha.max(stand.score);
             moves.retain(|mv| captures_or_queens(*mv));
+            moves = sort_moves(position, moves);
             moves.sort_by_key(|mv| {
                 Reverse(
                     10 * mv.capture().map_or(0, material_value) - material_value(mv.role()) / 10,
@@ -1614,6 +1653,11 @@ impl<'a> Searcher<'a> {
                 break;
             }
         }
+        if let Some((losses, all_moves)) = pending_escapes
+            && window.alpha < window.beta
+        {
+            best = self.escapes(position, &all_moves, &losses, best, window, node)?;
+        }
         Ok(best)
     }
 
@@ -1630,7 +1674,7 @@ impl<'a> Searcher<'a> {
         let Some(&(_, largest)) = losses.first() else {
             return Ok(evaluation);
         };
-        let mut best = Line::leaf(
+        let best = Line::leaf(
             evaluation.score - largest,
             Ending::SurrenderedPiece(largest),
         );
@@ -1638,12 +1682,35 @@ impl<'a> Searcher<'a> {
             return Ok(best);
         }
         window.alpha = window.alpha.max(best.score);
-        for (square, _) in losses {
-            for mv in moves
-                .iter()
-                .copied()
-                .filter(|mv| mv.from() == Some(square) && !mv.is_capture())
-            {
+        self.escapes(position, moves, &losses, best, window, node)
+    }
+
+    /// The quiet moves of the pieces en prise (`losses`, largest first), from `best`
+    /// (the score with the piece given up, or better); `window.alpha` is at least
+    /// `best.score`.
+    fn escapes(
+        &mut self,
+        position: &Chess,
+        moves: &[Move],
+        losses: &[(Square, i32)],
+        mut best: Line,
+        mut window: Window,
+        node: QNode,
+    ) -> Result<Line, Cancelled> {
+        for &(square, _) in losses {
+            let mut piece_moves = MoveList::new();
+            piece_moves.extend(
+                moves
+                    .iter()
+                    .copied()
+                    .filter(|mv| mv.from() == Some(square) && !mv.is_capture()),
+            );
+            let mut escapes = sort_moves(position, piece_moves);
+            if self.options.qs_order {
+                // Safe squares first (stable: equal ones keep the move order).
+                escapes.sort_by_cached_key(|&mv| Reverse(static_exchange_legal(position, mv)));
+            }
+            for mv in escapes {
                 if self.options.qs_safe_escapes && static_exchange_legal(position, mv) < 0 {
                     continue;
                 }
@@ -1668,6 +1735,22 @@ impl<'a> Searcher<'a> {
         }
         Ok(best)
     }
+}
+
+/// Whether the side to move's king has a legal step: a neighbouring square without its own
+/// piece that no enemy piece attacks (with the king off its square, so a checking slider
+/// also covers the square behind it). Exact for king steps, so `true` rules out
+/// checkmate without generating the other legal moves.
+fn king_can_step_out(position: &Chess) -> bool {
+    let board = position.board();
+    let us = position.turn();
+    let Some(king) = board.king_of(us) else {
+        return false;
+    };
+    let occupied = board.occupied() ^ Bitboard::from_square(king);
+    (attacks::king_attacks(king) & !board.by_color(us))
+        .into_iter()
+        .any(|square| board.attacks_to(square, !us, occupied).is_empty())
 }
 
 fn en_prise_losses(position: &Chess) -> Vec<(Square, i32)> {
@@ -1811,6 +1894,84 @@ mod tests {
             first_move(&root_quiescence(&start, old)).as_deref(),
             Some("b7c8")
         );
+    }
+
+    #[test]
+    fn a_king_step_out_rules_out_mate() {
+        // king_can_step_out must never be true in a checkmate: positions after every move
+        // of pseudo-random games, plus the mates the probe exists for.
+        let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut mates = 0;
+        for _ in 0..200 {
+            let mut position = Chess::default();
+            for _ in 0..150 {
+                let moves = position.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                for &mv in &moves {
+                    let mut next = position.clone();
+                    next.play_unchecked(mv);
+                    if next.is_checkmate() {
+                        mates += 1;
+                        assert!(!king_can_step_out(&next), "{mv:?}");
+                    }
+                }
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                position.play_unchecked(moves[(seed % moves.len() as u64) as usize]);
+            }
+        }
+        for fen in [
+            "R5k1/5ppp/8/8/8/8/8/6K1 b - - 0 1",
+            "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3",
+        ] {
+            let position = game(fen).position().clone();
+            assert!(
+                position.is_checkmate() && !king_can_step_out(&position),
+                "{fen}"
+            );
+        }
+        assert!(mates > 50, "{mates}");
+    }
+
+    #[test]
+    fn quiescence_order_keeps_the_score() {
+        // QS_ORDER only reorders (captures before escapes, safe escapes first): with a full
+        // window the score must not change. Positions from pseudo-random games.
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut checked = 0;
+        for _ in 0..30 {
+            let mut position = Chess::default();
+            for ply in 0..80 {
+                let moves = position.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                position.play_unchecked(moves[(seed % moves.len() as u64) as usize]);
+                if ply % 16 != 15 || position.is_game_over() {
+                    continue;
+                }
+                let fen =
+                    shakmaty::fen::Fen::from_position(&position, EnPassantMode::Legal).to_string();
+                let start = game(&fen);
+                let plain = root_quiescence(&start, Options::default());
+                let ordered = root_quiescence(
+                    &start,
+                    Options {
+                        qs_order: true,
+                        ..Options::default()
+                    },
+                );
+                assert_eq!(plain.score, ordered.score, "{fen}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 100, "{checked}");
     }
 
     #[test]

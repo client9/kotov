@@ -11,11 +11,11 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
 
 ## Now
 
-1. **Trim the capture search.** About 79% of the decision search's nodes are at line ends
-   (escape moves, quiet-mate probes, captures). Measure the node use again with late-move
-   pruning on (`search_stats.py`), then cut what costs most; A/B on set C. Delta pruning
-   (`QS_DELTA`) was neutral to slightly worse (z -0.7); escapes only to SEE-safe squares
-   (`QS_SAFE_ESCAPES`) are neutral with late-move pruning on (z +0.8).
+1. **Trim the capture search further.** Done 2026-12-07: exact speed-ups (decision
+   1.41 -> 2.01M nodes/s, play mode 1,900 nodes per ms); captures before escapes
+   (`QS_ORDER`) neutral. Left (each a few %): `gives_check` from per-position check
+   squares (7%), the evaluation's `side_counts` (20%), position copies (9%); the
+   capture search is still ~74% of nodes. `QS_DELTA` z -0.7, `QS_SAFE_ESCAPES` z +0.8.
 2. **Evaluation by move pairs.** Fitting the weights to Stockfish's static evaluations no
    longer changes play (three times: line-end refit, tuned weights, the 2026-12-07 mg/eg
    split refit). The weakness is the resolution between sibling moves: most big losses
