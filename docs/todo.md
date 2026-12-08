@@ -16,15 +16,16 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
    (`QS_ORDER`) neutral. Left (each a few %): `gives_check` from per-position check
    squares (7%), the evaluation's `side_counts` (20%), position copies (9%); the
    capture search is still ~74% of nodes. `QS_DELTA` z -0.7, `QS_SAFE_ESCAPES` z +0.8.
-2. **Evaluation by move pairs.** Fitting the weights to Stockfish's static evaluations no
-   longer changes play (three times: line-end refit, tuned weights, the 2026-12-07 mg/eg
-   split refit). The weakness is the resolution between sibling moves: most big losses
-   are moves called "several equal moves", where our cp gaps under ~50 carry almost no
-   information. Fit or add terms by whether they order searched sibling moves as
-   Stockfish does (the pairs from `gap_study.py` / `rank_data.py`), then the keep rule.
-   Candidates: the SF11-style terms already built at weight 0 (`threat_by_pawn`,
-   `threat_by_lesser`, `hanging`, `king_danger`, `restricted_pieces`), nonlinear mobility
-   (not built).
+2. **New evaluation knowledge, not weights.** Reweighting the existing terms is done: four
+   ways (static fit, line-end fit, search-tuned on the old tree, search-tuned with a
+   Stockfish table of every move, `tune_eval.py`, 2026-12-08) found nothing; the weights
+   are on a flat optimum for the search's choices, and per-position effects of a weight
+   change are chaotic (sign flips between search modes). Next: new terms for what the
+   evaluation lacks, each tested with `tune_eval.py score` in both modes (`--explained`),
+   trials fixed in advance, then the benchmark: the SF11-style terms built at weight 0
+   (`threat_by_pawn`, `threat_by_lesser`, `hanging`, `king_danger`, `restricted_pieces`),
+   nonlinear mobility, and the line-end misjudgments found before (passer with the enemy
+   king in front, fork threats, loose pieces).
 3. **Endgame judgement.** Our weakest puzzle themes; near-ties in endgames are misjudged
    line ends. Concepts: opposition / key squares, zugzwang, outside passed pawn, rook
    behind a passer, wrong-coloured bishop, opposite-coloured bishops, knight vs passers.

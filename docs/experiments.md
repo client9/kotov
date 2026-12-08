@@ -569,6 +569,31 @@ costs 11% of the time (LEAF_MATE off: 31 ms), escapes 0.7 ply (off: depth 7.43).
 - What's left (second profile): evaluation ~30% (`side_counts` 20%), position copies 9%,
   `gives_check` 7% (per-position check squares would cut it), move generation ~13%.
 
+**Weights tuned by the moves the search chooses (2026-12-08, `tune_eval.py`, task
+"evaluation by move pairs").** Static fits of the weights never improved play (line-end
+refit, mg/eg split refit): changed weights change the search's lines. Here a weight vector
+is judged by running the search. Stockfish 19 judged every legal move of set C's 2,500
+even-indexed positions (each move searched alone, 200k nodes; 85,887 moves,
+`data/cache/move_table_c.json`, ~3.5 h); any weight vector is then scored in ~45 s
+(decision search, 50k nodes, loss of the chosen move from the table). Coordinate descent
+over the 22 weighted terms (`TERM_<key>` x0.67 / x1.5, a step kept if the mean loss falls
+and the paired sign test on the tuning positions has z >= 1), decided in advance:
+baseline 2.548; pass 1 kept only `mobility_knight` x0.67 (2.541, 146 / 115, z +1.9),
+pass 2 nothing. Many trials lowered the mean with more positions worse than better
+(`mobility_queen` x0.67 2.483, z -0.2; `tempo` x1.5 2.495, z -0.5): a few large losses
+move the mean. The benchmark on set C (1M-node judge, explained mode): knight x0.67 2.34
+-> 2.40, held-out half 141 / 146 (z -0.3), **tuning half 153 / 168 (z -0.8)**. On the same
+table, the same change scores z +1.9 in the decision-only mode and **z -1.2 with the
+threat search and explanations** (`tune_eval.py score --explained`): the sign flips with
+a small change of the search, so the per-position effects of a weight change are mostly
+chaotic move changes, and z +1.9 is what the best of 44 trials reaches by chance
+(multiple comparisons: about z 3 would be needed). **Not kept; the fourth way of tuning
+the existing weights that finds nothing** (static fit, line-end fit, search-tuned on the
+old tree, search-tuned with a move table). The weights are on a flat optimum for the
+search's choices: better choices need new knowledge (terms the evaluation lacks) or more
+search, not reweighting. The tool stays for testing new terms: score a candidate term in
+both modes, with the number of trials fixed in advance.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -641,6 +666,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Weights tuned by the search's chosen moves (2026-12-08, `tune_eval.py`: Stockfish's value of every legal move in 2,500 set-C positions, coordinate descent over 22 terms) | not kept: one step passed on the tuning positions (knight mobility x0.67, z +1.9 = chance for the best of 44); benchmark z -0.8 on the same positions, -0.3 held out; the same change flips to z -1.2 with explanations on. The weights are on a flat optimum. Section 2 | no: new terms, not weights |
 | Capture search: captures before escapes (`QS_ORDER`); exact speed-ups (sort only the moves used, skip unweighted threat terms, king-step test before the mate test) (2026-12-07) | `QS_ORDER` not kept (z +0.6, +0.26 ply). Speed-ups kept (same moves): decision 1.41 -> 2.01M nodes/s; UCI play mode 1,450 -> 1,900 nodes per ms at equal time. Section 2 | |
 | Futility pruning, safe escapes on top of late-move pruning (2026-12-07, set C) | not kept: z 0.0 / +0.8, both +0.2 (alone, before it: +1.6 / +1.8). Section 2 | no |
 | Leaf prunings re-tested on set C (2026-12-07) | futility z +1.6, all three z +2.7; **late-move pruning (`AB_LMP`) z +3.1** (2.58 -> 2.34), A + B pooled z +1.76 (A +0.5, B +2.0), puzzles +1.3, masters +2.1 / -0.2 (master's move = ours up in both). **On by default since 2026-12-07 (user's decision)**; after acceptance held-out puzzles +1.9, hard +1.0 / +1.3, endgame +1.3 / +0.7, explanations faithful. Section 2 | |
