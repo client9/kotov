@@ -30,8 +30,9 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
    line ends. Concepts: opposition / key squares, zugzwang, outside passed pawn, rook
    behind a passer, wrong-coloured bishop, opposite-coloured bishops, knight vs passers.
    Test on the endgame puzzle sets and set C's endgame positions.
-4. **Rating sweep with late-move pruning** (240 games vs Stockfish 1320 / 1600 / 2000,
-   ~2.5 h), after the items above. Last: 97.5 / 88.1 / 60.6% (before late-move pruning).
+4. **Rating sweep**: done 2026-12-08 in play mode (`bench_play.py --play-mode --levels 1600
+   2000 2400 --openings 40 --seed 7`, ~50 min): 93.8 / 76.9 / 50.6%, about Stockfish's 2400
+   setting. Repeat at milestones.
 
 ## Later
 

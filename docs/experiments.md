@@ -594,6 +594,26 @@ search's choices: better choices need new knowledge (terms the evaluation lacks)
 search, not reweighting. The tool stays for testing new terms: score a candidate term in
 both modes, with the number of trials fixed in advance.
 
+**Status check and rating sweep in play mode (2026-12-08, `data/played/sweep-20261208-play`).**
+Benchmarks reproduce the `*_lmp` baselines exactly (no move changed: puzzles 94.9 / 96.1%,
+hard 88.6 / 91.2%, endgame 91.8 / 93.0%; game positions C / A / B 2.34 / 2.57 / 2.16, moves
+losing 30+ 38 / 19 / 3). The sweep now plays our side as a GUI does (`bench_play.py
+--play-mode`: `human-chess-uci` in play mode, the same 0.2 s per move as Stockfish; until
+now the sweep searched 50k nodes with explanations, about 7x fewer nodes). 240 games, the
+same 40 openings (seed 7), levels moved up one step: vs Stockfish **1600 93.8%** (75-0-5,
++470 Elo), **2000 76.9%** (57-9-14, +209, 95% +134 .. +306), **2400 50.6%** (32-17-31,
++4, 95% -64 .. +73): **about Stockfish's 2400 setting** at this time control (UCI_Elo is
+Stockfish's own scale, not a human rating). Paired with yesterday's sweep game by game
+(same opening and colour): 1600 9 better / 4 worse results (z +1.4), **2000 28 / 13 (z
++2.3)**. Two changes at once (late-move pruning and the capture-search speed-up, and play
+mode's ~380k nodes per move instead of 50k explained), so this is a rating, not a test of
+either. Our moves lose 2.0 win% (middlegame 2.6, late middlegame 1.7, endgame 0.9); 43
+blunders (30+) in 9,316 moves (0.46%, yesterday 0.72%), 382 losing 10+ (4.1%, yesterday
+4.4%). Play mode doesn't report book moves, so ~350 near-zero book moves are counted in the
+middlegame (excluding them, middlegame ~2.8 vs 2.9). Time: median 0.21 s, 90th percentile
+0.23 s per move; five moves took 2-390 s while the machine slept (07:02, `caffeinate`
+exited), harmless (the node budget comes from the clock, and Stockfish's moves waited too).
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
