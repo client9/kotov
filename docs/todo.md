@@ -11,18 +11,12 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
 
 ## Now
 
-1. **Re-test futility pruning and safe escapes with late-move pruning on.** Alone, before
-   late-move pruning: `AB_FUTILITY` z +1.6, `QS_SAFE_ESCAPES` z +1.8 on set C. All three
-   prunings together scored below late-move pruning alone, so each needs testing on top
-   of it, and both together.
-
-## Next
-
-2. **Trim the capture search.** About 79% of the decision search's nodes are at line ends
+1. **Trim the capture search.** About 79% of the decision search's nodes are at line ends
    (escape moves, quiet-mate probes, captures). Measure the node use again with late-move
    pruning on (`search_stats.py`), then cut what costs most; A/B on set C. Delta pruning
-   (`QS_DELTA`) was neutral to slightly worse (z -0.7).
-3. **Evaluation by move pairs.** Fitting the weights to Stockfish's static evaluations no
+   (`QS_DELTA`) was neutral to slightly worse (z -0.7); escapes only to SEE-safe squares
+   (`QS_SAFE_ESCAPES`) are neutral with late-move pruning on (z +0.8).
+2. **Evaluation by move pairs.** Fitting the weights to Stockfish's static evaluations no
    longer changes play (three times: line-end refit, tuned weights, the 2026-12-07 mg/eg
    split refit). The weakness is the resolution between sibling moves: most big losses
    are moves called "several equal moves", where our cp gaps under ~50 carry almost no
@@ -31,11 +25,11 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
    Candidates: the SF11-style terms already built at weight 0 (`threat_by_pawn`,
    `threat_by_lesser`, `hanging`, `king_danger`, `restricted_pieces`), nonlinear mobility
    (not built).
-4. **Endgame judgement.** Our weakest puzzle themes; near-ties in endgames are misjudged
+3. **Endgame judgement.** Our weakest puzzle themes; near-ties in endgames are misjudged
    line ends. Concepts: opposition / key squares, zugzwang, outside passed pawn, rook
    behind a passer, wrong-coloured bishop, opposite-coloured bishops, knight vs passers.
    Test on the endgame puzzle sets and set C's endgame positions.
-5. **Rating sweep with late-move pruning** (240 games vs Stockfish 1320 / 1600 / 2000,
+4. **Rating sweep with late-move pruning** (240 games vs Stockfish 1320 / 1600 / 2000,
    ~2.5 h), after the items above. Last: 97.5 / 88.1 / 60.6% (before late-move pruning).
 
 ## Later

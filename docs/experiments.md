@@ -528,6 +528,11 @@ kept).** Each against `posc_ab.json`:
   held-out 1,855 -> 1,861 (+0.7); explanations 8,539 / 8,539 faithful. New baselines
   `*_lmp.json`: `pos{c,,b}_lmp`, `search_lmp`, `heldout_lmp`, `{hard,hard_heldout,endgame,
   endgame_heldout}_lmp`, `sf_{jan,feb}_lmp`.
+- **Futility pruning and safe escapes on top of late-move pruning** (set C, against
+  `posc_lmp.json`): `AB_FUTILITY` 2.34 -> 2.31, 162 / 162 (z 0.0); `QS_SAFE_ESCAPES`
+  2.31, 282 / 263 (z +0.8); both 2.31, 302 / 296 (z +0.2). Alone, before late-move
+  pruning, they scored z +1.6 / +1.8: late-move pruning took what they gained. Both stay
+  off. Runs: `posc_lmp_{futility,safeesc,both}.json`.
 
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
@@ -601,6 +606,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Futility pruning, safe escapes on top of late-move pruning (2026-12-07, set C) | not kept: z 0.0 / +0.8, both +0.2 (alone, before it: +1.6 / +1.8). Section 2 | no |
 | Leaf prunings re-tested on set C (2026-12-07) | futility z +1.6, all three z +2.7; **late-move pruning (`AB_LMP`) z +3.1** (2.58 -> 2.34), A + B pooled z +1.76 (A +0.5, B +2.0), puzzles +1.3, masters +2.1 / -0.2 (master's move = ours up in both). **On by default since 2026-12-07 (user's decision)**; after acceptance held-out puzzles +1.9, hard +1.0 / +1.3, endgame +1.3 / +0.7, explanations faithful. Section 2 | |
 | Counter-move and continuation history (`AB_COUNTER`, 2026-12-07, set C) | not kept: z -0.7 (ordering already 91% first-move cutoffs) | no |
 | Threat terms, nonlinear king danger, restricted pieces (SF11-style, named; 2026-12-07) fitted with `--only`; and a full mg/eg split refit (`fit_weights.py --split`) | not kept: new terms set C z +0.4; split refit set C z +2.0 and puzzles z +2.9, but A + B z +0.3, masters z +1.0 / +0.2, held-out puzzles z -0.3. Terms kept at weight 0 for explanations and later use; `--split` and `HUMAN_CHESS_WEIGHTS` kept as tools. Section 2 | the weights aren't the lever |
