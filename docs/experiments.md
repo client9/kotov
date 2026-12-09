@@ -685,6 +685,35 @@ first move, 0.36 reduced moves per interior node, null move tried at 5% of inter
   budgets is mostly the evaluation's: SF11 at 50k nodes (similar depth) lost 1.33 on set
   A where we lost 2.59 at 50k explained; ours at 400k in play mode loses 1.96 on C.
 
+**What the evaluation misses at line ends (2026-12-08; `loss_causes.py` on set C in play
+mode).** `loss_causes.py` now takes `bench_positions` rows and `--play` / `--set`
+(`data/cache/loss_causes_c_play.json`; SF11 at `/tmp/claude-501/sf11/stockfish11`, built
+from the `sf_11` tag). 616 positions where our move loses 5+: evaluation (both line ends
+misjudged) 291, search 325 (our line refuted 171, the line for Stockfish's move too
+pessimistic 95, both 59). In the evaluation group Stockfish's deep search prefers the end
+of Stockfish's line in 90%; ours prefers our line's end in 66% (median margin 19 cp),
+SF11's static evaluation prefers Stockfish's line in 62%. Worst cases: a king exposed to
+the enemy queen (Qxb2 lines: SF11 king safety -663 cp, ours -97; a queen against an open
+king we score +931 or +1321 cp that is mate or a perpetual).
+- Over all 1,229 line ends (truth = Stockfish's deep win% as cp): ours explains R^2 0.21,
+  SF11's static 0.31. Our residual correlates with SF11's king safety +0.27, material
+  +0.24, mobility +0.18; among our terms with `tempo` +0.24 (too small), `king_danger`
+  raw +0.20 (weight 0; it tracks SF11's king safety, r 0.69), `passed_pawns` -0.17 and
+  `passed_advance` -0.15 (too large), `bad_bishop` +0.15. A line-end fit of seven terms
+  (changes in our cp per unit): `king_danger` +46, `king_zone_attacks` +25, `tempo` +102,
+  `passed_pawns` -90, `passed_advance` -17, `hanging` +95, `threat_by_lesser` +79 (17.7%
+  of the residual variance). The passed-pawn changes (a negative passed-pawn value) aren't
+  explainable chess and were left out.
+- Decided in advance, set C play mode at 200k vs `posc_play200k.json`: **K1** (king
+  safety: `king_danger` 45.5 middlegame, `king_zone_attacks` -31.6 -> -6.1): 1.97, 10+
+  294, 30+ 25, 333 / 307 (z +1.0). **K2** (K1 + `tempo` +102, `hanging` 95,
+  `threat_by_lesser` 79): 2.01, 278 / 30, 427 / 424 (z +0.1). Not kept.
+- Reading: the misjudgments are real and named (king safety against the queen, threats,
+  passers), and the line-end fit finds them, but changing the weights of single concepts
+  reshuffles the near-ties both ways (1,400-1,800 moves change, better ~ worse). This was
+  about the tenth variant on set C today (pruning switches, nodes, threat terms, K1, K2):
+  further variants on C risk fitting it by chance.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -757,6 +786,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Line-end evaluation study (2026-12-08, `loss_causes.py --play`, set C): what our evaluation misses; K1 king safety, K2 + threats + tempo from a line-end fit | losses 5+: half evaluation, half search; residual follows SF11's king safety (+0.27), material, mobility; our `king_danger` (weight 0) tracks it. K1 z +1.0, K2 z +0.1: not kept. Section 2 | a joint evaluation upgrade, not single terms |
 | Faster search at play budgets (2026-12-08): evaluation cache; SF11-style LMR, reverse futility to depth 6, null move; escapes off; 2x nodes (set C play mode, 200k) | cache 1.04x, not kept; shape switches z -0.5 / +1.2 / -0.5 / +0.2, all four +0.9: not kept (switches off); 2x nodes z +2.1 (2.00 -> 1.96): speed is worth little at play budgets, evaluation is the limit. Section 2 | evaluation (the remaining loss); threads for real games |
 | Blunder diagnosis, sweep 2026-12-08 (43 moves losing 30+; the full search by node budget; the two moves alone at the root to 50M nodes) | the games searched ~100k nodes (CPU contention); 4M nodes fixes 38 of 43; at 50M our search prefers Stockfish's move in all but 4. Horizon errors, not static misjudgments. Section 2 | diagnosis; adds `root_moves` |
 | Weights tuned by the search's chosen moves (2026-12-08, `tune_eval.py`: Stockfish's value of every legal move in 2,500 set-C positions, coordinate descent over 22 terms) | not kept: one step passed on the tuning positions (knight mobility x0.67, z +1.9 = chance for the best of 44); benchmark z -0.8 on the same positions, -0.3 held out; the same change flips to z -1.2 with explanations on. The weights are on a flat optimum. Section 2 | no: new terms, not weights |

@@ -10,11 +10,19 @@ command; SF11 is GPL: used as a measuring tool only). All from the root side's v
 Cause: "our line refuted" if Stockfish values A's line end 10+ win% above A itself; "line
 for best too pessimistic" if it values B's line end 10+ below B; else "ends misjudged".
 
+Input: `gap_study.py run` rows, or `bench_positions.py run --save` rows (Stockfish's value of
+each move then comes from bench_stockfish's cache). `--set NAME=VALUE` switches the search,
+`--play` searches as games do (no threat search, no explanation pass); our move must be the
+one in the rows (positions where it isn't are skipped and counted).
+
 Usage:
     python loss_causes.py run data/cache/gap_a.json --sf11 path/to/stockfish11 --save out.json
+    python loss_causes.py run data/cache/posc_play200k.json --play --set AB_NODES=200000 \
+        --sf11 path/to/stockfish11 --save out.json
     python loss_causes.py report out.json
 """
 import argparse
+import ast
 import json
 import math
 import shutil
@@ -65,9 +73,15 @@ class SF11Eval:
                     out[name] = (round(float(mg) * 100), round(float(eg) * 100))
 
 
-def init(stockfish, nodes, sf11):
+def init(stockfish, nodes, sf11, search):
     bs._init(stockfish, nodes)
     _w["sf11"] = SF11Eval(sf11)
+    _w["search"] = search
+
+
+def _analyze(fen, moves=()):
+    """Our search with the run's settings (--set, --play)."""
+    return rust_client.analyze(fen=fen, moves=list(moves), fallback_all=True, **_w["search"])
 
 
 def play(board, pv):
@@ -104,15 +118,20 @@ def end_info(root, pv):
 
 def one(r):
     root = chess.Board(r["fen"])
-    a = rust_client.analyze(fen=r["fen"], fallback_all=True)
+    a = _analyze(r["fen"])
     ranked = {x["uci"]: x for x in a["ranked"]}
     A = a["ranked"][0]
+    if "ranked" not in r:                       # bench_positions rows
+        if A["uci"] != r["ours"]:
+            return None
+        r = {**r, "sf_best": r["best"], "sf_best_win": bs._analyse(root)[0],
+             "ranked": [{"uci": A["uci"], "sf": bs._score_move(root, chess.Move.from_uci(A["uci"]))}]}
     B_uci = r["sf_best"]
     if B_uci in ranked:
         B = ranked[B_uci]
         b_pv, b_score = B["pv_uci"], B["score"]
     else:
-        after = rust_client.analyze(fen=r["fen"], moves=[B_uci], fallback_all=True)
+        after = _analyze(r["fen"], [B_uci])
         reply = after["ranked"][0] if after["ranked"] else None
         b_pv = [B_uci] + (reply["pv_uci"] if reply else [])
         b_score = -reply["score"] if reply else 0
@@ -137,6 +156,8 @@ OURS_CAT = {
     "king_stuck_centre": "King safety", "king_centre_distance": "King safety",
     "passed_pawns": "Passed", "passed_advance": "Passed", "king_passer_race": "Passed",
     "unstoppable_passers": "Passed", "promotion_next": "Passed", "tempo": "Tempo",
+    "threat_by_pawn": "Threats", "threat_by_lesser": "Threats", "hanging": "Threats",
+    "king_danger": "King safety", "restricted_pieces": "Mobility",
 }
 SF_CAT = {"Knights": "Pieces", "Bishops": "Pieces", "Rooks": "Pieces", "Queens": "Pieces"}
 
@@ -217,6 +238,9 @@ def main(argv=None):
     r.add_argument("--nodes", type=int, default=1_000_000)
     r.add_argument("--stockfish", default=shutil.which("stockfish") or "stockfish")
     r.add_argument("--jobs", type=int, default=10)
+    r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a search switch")
+    r.add_argument("--play", action="store_true",
+                   help="search as games do: no threat search, no explanation pass")
     p = sub.add_parser("report")
     p.add_argument("rows")
     args = ap.parse_args(argv)
@@ -224,11 +248,27 @@ def main(argv=None):
         report(json.load(open(args.rows)))
         return
     rust_client.check_binary()
-    rows = [r for r in json.load(open(args.rows)) if r["ranked"]
-            and r["sf_best_win"] - r["ranked"][0]["sf"] >= args.min_loss
-            and r["ranked"][0]["uci"] != r["sf_best"]]
-    with Pool(args.jobs, initializer=init, initargs=(args.stockfish, args.nodes, args.sf11)) as pool:
+    data = json.load(open(args.rows))
+    data = data["rows"] if isinstance(data, dict) else data
+    if data and "ranked" in data[0]:            # gap_study rows
+        rows = [r for r in data if r["ranked"]
+                and r["sf_best_win"] - r["ranked"][0]["sf"] >= args.min_loss
+                and r["ranked"][0]["uci"] != r["sf_best"]]
+    else:                                       # bench_positions rows
+        rows = [r for r in data if r["loss"] >= args.min_loss and r["ours"] != r["best"]]
+    switches = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in args.set)}
+    search = {}
+    if args.play:
+        search["threat"] = False
+        switches.setdefault("AB_EXPLAIN", 0)
+    if switches:
+        search["set"] = switches
+    with Pool(args.jobs, initializer=init, initargs=(args.stockfish, args.nodes, args.sf11, search)) as pool:
         out = list(pool.imap(one, rows, chunksize=2))
+    skipped = sum(r is None for r in out)
+    out = [r for r in out if r is not None]
+    if skipped:
+        print(f"skipped {skipped} positions where our search now plays another move")
     json.dump(out, open(args.save, "w"))
     report(out)
 
