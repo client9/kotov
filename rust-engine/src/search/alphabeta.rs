@@ -122,6 +122,11 @@ fn reduction(depth: i32, index: usize) -> i32 {
     (0.75 + f64::from(depth).ln() * (index as f64).ln() / 2.25) as i32
 }
 
+/// `AB_LMR_SF`: Stockfish 11's reduction table (about 0.6 x ln(depth) x ln(move number)).
+fn reduction_sf(depth: i32, index: usize) -> i32 {
+    (0.5 + f64::from(depth).ln() * (index as f64).ln() / 1.65) as i32
+}
+
 /// A move's piece and destination, for the counter-move and continuation tables.
 fn piece_to(position: &Chess, mv: Move) -> usize {
     (position.turn() as usize * 6 + mv.role() as usize - 1) * 64 + mv.to().to_usize()
@@ -323,18 +328,26 @@ impl<'a> AlphaBeta<'a> {
             let stand = self.searcher.evaluate(position).score;
             static_eval = Some(stand);
             let margin = (f64::from(FUTILITY_MARGIN * depth) * self.options.ab_margin_scale) as i32;
-            if self.options.ab_rfp && depth <= 3 && stand - margin >= window.beta {
+            if self.options.ab_rfp
+                && depth <= i32::from(self.options.ab_rfp_depth)
+                && stand - margin >= window.beta
+            {
                 self.stats.futility_cutoffs += 1;
                 return Ok(Line::leaf(stand, Ending::Evaluation));
             }
+            let null_min_depth = if self.options.ab_null_sf { 2 } else { 3 };
             if self.options.ab_null
-                && depth >= 3
+                && depth >= null_min_depth
                 && stand >= window.beta
                 && self.path.last().is_some_and(Option::is_some)
                 && has_pieces(position)
                 && let Some(after) = pass(position)
             {
-                let r = 3 + depth / 4;
+                let r = if self.options.ab_null_sf {
+                    3 + depth / 4 + ((stand - window.beta) / 370).min(3)
+                } else {
+                    3 + depth / 4
+                };
                 self.stats.null_tries += 1;
                 self.path.push(Some(key));
                 self.path.push(None);
@@ -442,15 +455,21 @@ impl<'a> AlphaBeta<'a> {
                 )?
             } else {
                 let mut r = 0;
+                let first_reduced = if self.options.ab_lmr_sf && !pv { 1 } else { 3 };
                 if self.options.ab_lmr
                     && depth >= 3
-                    && index >= 3
+                    && index >= first_reduced
                     && quiet
                     && !in_check
                     && !next.is_check()
                     && !self.is_killer(ply, mv)
                 {
-                    r = (reduction(depth, index) - i32::from(pv)).clamp(0, depth - 2);
+                    let table = if self.options.ab_lmr_sf {
+                        reduction_sf(depth, index)
+                    } else {
+                        reduction(depth, index)
+                    };
+                    r = (table - i32::from(pv)).clamp(0, depth - 2);
                 }
                 let zero = Window {
                     alpha: -window.alpha - 1,

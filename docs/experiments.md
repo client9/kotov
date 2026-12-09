@@ -655,6 +655,36 @@ our search needs to find Stockfish's move on these positions, then the usual ben
   -> 2.30, 426 / 385 (**z +1.4**), 10+ 348 -> 330, 30+ 38 -> 45. Not kept: the blunder
   set exaggerates, the benchmark doesn't confirm. Next: search speed and depth per node.
 
+**Faster search at play budgets (2026-12-08).** Profile of the play-mode decision search
+(380k nodes, set C, 2.0M nodes/s): evaluation 26% (`side_counts` 20%), legal move
+generation ~14%, memory copies 8%, `gives_check` 7% (the line-end mate probe tests every
+legal move), `recapture_gain`, ordering and sorting ~8%. Counters at 380k: depth ~10,
+quiescence 70% of nodes (3.2 per line end, 0.94 escape moves), 92% of cutoffs on the
+first move, 0.36 reduced moves per interior node, null move tried at 5% of interior nodes.
+- Evaluation cache (by Zobrist hash, computed per call): exact (60 / 60 same move and
+  score) but 1.04x at 2^16 entries (22% hits), 1.01x at 2^20 (30% hits, memory misses).
+  Not kept.
+- **New benchmark mode: set C in play mode** (no threat search, no explanation pass;
+  `--set THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=200000`; baseline
+  `data/cache/posc_play200k.json`): mean loss 2.00 (middlegame 2.43), 284 losing 10+, 85
+  20+, 26 30+. The search as games use it, between the sweep's ~100k and an idle
+  machine's 380k.
+- Search-shape switches after Stockfish 11 (off; depth at 200k on 100 positions, 8.83
+  baseline), set C play mode at 200k vs baseline:
+  `AB_LMR_SF` (reductions from the 2nd move at non-PV nodes, SF11's 0.6 ln d ln m): depth
+  9.00, 2.03, 258 / 270 (z -0.5); `AB_RFP_DEPTH=6` (reverse futility to depth 6): 8.95,
+  1.99, 76 / 62 (z +1.2); `AB_NULL_SF` (null move from depth 2, +1 ply per 370 cp above
+  beta, at most 3): 9.00, 2.06, 262 / 274 (z -0.5); `STAND_PAT_ESCAPES=False` (a plain
+  capture search: 1.54 nodes per line end instead of 3.19): 9.62, 1.94, 325 / 321 (z
+  +0.2; 20+ 85 -> 72, 30+ 26 -> 22); all four: 2.00, 335 / 313 (z +0.9). None kept: as at
+  50k (section "Search efficiency"), depth from pruning buys little.
+- **Twice the nodes** (400k, `posc_play400k.json`): 2.00 -> 1.96, 218 / 177 (**z +2.1**),
+  10+ 284 -> 270. At play budgets a search twice as fast is barely measurable on 5,000
+  positions; exact speed-ups within reach (the profile: maybe 1.2-1.3x) are worth about
+  a third of that. The blunders needed 10-40x (4M-50M nodes). The remaining loss at play
+  budgets is mostly the evaluation's: SF11 at 50k nodes (similar depth) lost 1.33 on set
+  A where we lost 2.59 at 50k explained; ours at 400k in play mode loses 1.96 on C.
+
 **What still holds from before (no search involved):**
 - The static evaluation vs Stockfish on 863 quiet Lichess positions: median bias 0, mean
   |error| 179 cp, correlation 0.43. EVAL_SCALE (0.5) compresses win%: at +5 pawns our cp
@@ -727,6 +757,7 @@ whose verdict may change on the symmetric tree. Details: `docs/experiments-archi
 | Pruning near the leaves (2026-12-07, switches `AB_FUTILITY`, `AB_LMP`, `AB_SEE`, `AB_MARGIN_SCALE`) | neutral: +1.1 ply at 50k nodes but set A 2.53 (z -0.1); alone 2.60 / 2.57 / 2.68; margins x2 2.56. Existing reverse futility, null move, reductions each worth ~0.1 (z -1.4 / +0.1 / -0.7 when off). Section 2 | kept as switches, off; re-test after ordering / evaluation changes |
 | Game-position set C (2026-12-07): 5,000 positions from a 240-game sweep (1320 / 1600 / 2000: 97.5 / 88.1 / 60.6%) | measurement: baseline 2.58 (`posc_ab.json`); the dev set from now on, A + B confirm. Section 2 | |
 | Quiescence: delta pruning (`QS_DELTA`), escapes only to SEE-safe squares (`QS_SAFE_ESCAPES`) (2026-12-07, set C) | not kept: delta z -0.7; safe escapes 2.58 -> 2.45, z +1.8 (every phase better, below the bar). Section 2 | safe escapes: yes, with other changes |
+| Faster search at play budgets (2026-12-08): evaluation cache; SF11-style LMR, reverse futility to depth 6, null move; escapes off; 2x nodes (set C play mode, 200k) | cache 1.04x, not kept; shape switches z -0.5 / +1.2 / -0.5 / +0.2, all four +0.9: not kept (switches off); 2x nodes z +2.1 (2.00 -> 1.96): speed is worth little at play budgets, evaluation is the limit. Section 2 | evaluation (the remaining loss); threads for real games |
 | Blunder diagnosis, sweep 2026-12-08 (43 moves losing 30+; the full search by node budget; the two moves alone at the root to 50M nodes) | the games searched ~100k nodes (CPU contention); 4M nodes fixes 38 of 43; at 50M our search prefers Stockfish's move in all but 4. Horizon errors, not static misjudgments. Section 2 | diagnosis; adds `root_moves` |
 | Weights tuned by the search's chosen moves (2026-12-08, `tune_eval.py`: Stockfish's value of every legal move in 2,500 set-C positions, coordinate descent over 22 terms) | not kept: one step passed on the tuning positions (knight mobility x0.67, z +1.9 = chance for the best of 44); benchmark z -0.8 on the same positions, -0.3 held out; the same change flips to z -1.2 with explanations on. The weights are on a flat optimum. Section 2 | no: new terms, not weights |
 | Capture search: captures before escapes (`QS_ORDER`); exact speed-ups (sort only the moves used, skip unweighted threat terms, king-step test before the mate test) (2026-12-07) | `QS_ORDER` not kept (z +0.6, +0.26 ply). Speed-ups kept (same moves): decision 1.41 -> 2.01M nodes/s; UCI play mode 1,450 -> 1,900 nodes per ms at equal time. Section 2 | |

@@ -144,6 +144,14 @@ pub struct Options {
     pub qs_order: bool,
     /// Alpha-beta: order quiet moves by the candidate generator in the first N plies.
     pub ab_gen_plies: u8,
+    /// Alpha-beta: late-move reductions as in Stockfish 11: from the second move at
+    /// non-PV nodes (the fourth at PV nodes, as before), ln(depth) x ln(index) / 1.65.
+    pub ab_lmr_sf: bool,
+    /// Alpha-beta: reverse futility pruning up to this depth.
+    pub ab_rfp_depth: u8,
+    /// Alpha-beta: null move from depth 2, reduced by a further ply per 370 cp (Stockfish
+    /// 11's 185 in our centipawns) the static evaluation is above beta, at most 3.
+    pub ab_null_sf: bool,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
     /// search results); 1 = as fitted.
     pub term_scales: [f64; TERM_COUNT],
@@ -191,6 +199,9 @@ impl Default for Options {
             qs_safe_escapes: false,
             qs_order: false,
             ab_gen_plies: 0,
+            ab_lmr_sf: false,
+            ab_rfp_depth: 3,
+            ab_null_sf: false,
             term_scales: [1.0; TERM_COUNT],
         }
     }
@@ -277,6 +288,9 @@ switches! {
     "QS_SAFE_ESCAPES" => qs_safe_escapes: flag,
     "QS_ORDER" => qs_order: flag,
     "AB_GEN_PLIES" => ab_gen_plies: small,
+    "AB_LMR_SF" => ab_lmr_sf: flag,
+    "AB_RFP_DEPTH" => ab_rfp_depth: small,
+    "AB_NULL_SF" => ab_null_sf: flag,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
