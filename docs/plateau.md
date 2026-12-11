@@ -633,3 +633,20 @@ including negative results.
   - Not a keep decision: the plan's direction check before the remaining families.
   - Baseline: `data/cache/posd_base.json` (today's engine, the set D baseline from now on).
     Step 3: `data/cache/posd_step3.json`.
+- **Test 3, near-ties** (set C's even half, explained mode at 50k nodes): the share of
+  positions with 2+ moves within 5 win% of the best:
+
+  | evaluation | share | mean moves in the band |
+  |---|---|---|
+  | today's | 79.0% | 3.55 |
+  | step 3 | 77.5% | 3.54 |
+  | step 4 | 76.2% | 3.46 |
+  | step 5 | 76.0% | 3.44 |
+
+  - The better evaluation hardly narrows the band, although it picks better moves within
+    it (the checkpoint).
+  - The 5 win% threshold is probably too coarse to show the change: by Stockfish 19's own
+    scores, 79% of game positions have their top two moves within 5 win% (section 2.1), so
+    a band this wide is mostly real.
+  - What section 2.1 found wrong was inside the band (our pick vs a random pick from it),
+    and the set D result measures that directly.
