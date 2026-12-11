@@ -31,7 +31,7 @@ const NODES_PER_MS: usize = 450;
 /// The same with `Explain` off: no threat search and no explanation pass, so the whole
 /// time goes to the decision. At equal time this plays better: game positions A / B mean
 /// loss 2.59 -> 2.28 / 2.44 -> 2.02 (z +2.4 / +3.9), puzzles top-1 z +2.8 (2026-12-07,
-/// `docs/experiments.md`). 1,450 until the capture search sorted only the moves it uses
+/// `git show cc9485d:docs/experiments.md`). 1,450 until the capture search sorted only the moves it uses
 /// and the unweighted threat terms were skipped (same moves, 18% less time per move).
 const NODES_PER_MS_PLAY: usize = 1_900;
 const MIN_NODES: usize = 5_000;

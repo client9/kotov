@@ -1,9 +1,9 @@
 # Plan: a symmetric search tree as the new baseline
 
-Status (2026-12-03): steps 1-5 done (results in `docs/experiments.md` section 2); step 6 changed
-(width 8 instead of depth 6, see below); step 7 started (big-loss report). Results that led here: `docs/experiments.md`
+Status (2026-12-03): steps 1-5 done (results in `git show cc9485d:docs/experiments.md` section 2); step 6 changed
+(width 8 instead of depth 6, see below); step 7 started (big-loss report). Results that led here: `git show cc9485d:docs/experiments.md`
 section 2 (the error split and the symmetric-tree result); details of the earlier
-experiments in `docs/experiments-archive.md` ("Candidate ranking fitted to Stockfish",
+experiments in `git show cc9485d:docs/experiments-archive.md` ("Candidate ranking fitted to Stockfish",
 "Deepening the critical candidates", "Where a wrong score comes from", "Symmetric tree").
 
 Principle (from the user): make it right, then make it fast. CPU time is not a reason to
@@ -103,7 +103,7 @@ Estimates per 1,000-position set: depth 4 ~12 min (measured), depth 6 ~5-10 h.
 7. **Rebuild the diagnostics on the new baseline:** `bigloss_report.py` on
    `pos_d4.json` (publish as before), the error split (line wrong vs end misjudged;
    scripts were in the session scratchpad, re-create from the description in
-   `docs/experiments.md`), and `rank_data.py` / `rank_fit.py` (the candidate-ranking
+   `git show cc9485d:docs/experiments.md`), and `rank_data.py` / `rank_fit.py` (the candidate-ranking
    yardstick, 15,000 pairs; re-run the build, ~70 min per set).
 8. Only then return to evaluation work (which named features matter), on fair lines.
 
@@ -113,4 +113,4 @@ Estimates per 1,000-position set: depth 4 ~12 min (measured), depth 6 ~5-10 h.
   when explanations need them (this one does).
 - Don't edit `features.py`, `positional.py`, `candidates.py`, `structures.py` (generator
   cache key) or `search.py` while a chained benchmark runs.
-- Record every result in `docs/experiments.md`; the user commits.
+- Record every result in `git show cc9485d:docs/experiments.md`; the user commits.

@@ -4,7 +4,7 @@ re-searched by the current engine and judged by Stockfish. Deterministic and pai
 
 Why: a 60-game sweep (bench_play.py) can't judge a change. The unchanged engine replayed
 a sweep 27.5 / 60 after 31.5, with mean loss 3.40 after 3.11, because Stockfish's
-limited levels aren't deterministic and the games diverge (docs/experiments.md). Here
+limited levels aren't deterministic and the games diverge (git show cc9485d:docs/experiments.md). Here
 the positions are fixed and Stockfish only judges, so two engine versions differ only
 where they choose different moves. The positions are the ones our engine reaches
 against bots (unlike master games): mostly middlegames, out of book.

@@ -3,7 +3,7 @@
 //! searching unlikely moves less deeply, not from leaving them out.
 //!
 //! Why: measured against Stockfish 11 on the game positions (2026-12-07,
-//! `docs/experiments.md`), the candidate tree plays like Stockfish 11 at a quarter of our
+//! `git show cc9485d:docs/experiments.md`), the candidate tree plays like Stockfish 11 at a quarter of our
 //! node budget, and doesn't improve with depth; Stockfish 11 at our budget loses 36-45% less.
 //!
 //! Two passes:

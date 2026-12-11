@@ -1,4 +1,4 @@
-//! Positions from played games where the engine went wrong (docs/experiments.md, "Full
+//! Positions from played games where the engine went wrong (git show cc9485d:docs/experiments.md, "Full
 //! games"). Each test names what a strong human sees.
 
 use human_chess::notation::uci;

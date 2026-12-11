@@ -1,6 +1,10 @@
 # To do
 
-Open work only, in order. When an item is done: results go to `docs/experiments.md`, the
+Since 2026-12-10 the items below wait on a decision: progress has stalled, and
+`docs/plateau.md` (section 5) lists the directions to choose from. Read it before starting any
+item here.
+
+Open work only, in order. When an item is done: results go to `docs/plateau.md` ("Log since 2026-12-10"), the
 current state to `CLAUDE.md`, and the item leaves this list. Don't rebuild the engine
 (`make rust`, or a make target that rebuilds it) while a benchmark runs: later steps of a
 chained run would load the new binary.
@@ -57,4 +61,4 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
   rescaling lowers agreement).
 - Ideas from the old candidate tree (double attack, quiet moves never generated, reply
   ordering oddities): the alpha-beta search searches every move, so they no longer apply
-  as diagnosed; see `docs/experiments.md` section 3 before reviving one.
+  as diagnosed; see `docs/plateau.md` section 8 (and `git show cc9485d:docs/experiments.md`, section 3) before reviving one.

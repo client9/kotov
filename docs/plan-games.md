@@ -2,7 +2,7 @@
 
 Status: **phase 1 in progress** (written 2026-12-01; revised the same day after review). Read CLAUDE.md first: its design
 principles and the rule for keeping a change apply here too. Record results in
-`docs/experiments.md`.
+`git show cc9485d:docs/experiments.md`.
 
 ## Why
 
@@ -144,7 +144,7 @@ benchmarks are unchanged). Not yet checked: loading `human-chess-uci` in a GUI.
    vs off, or a candidate change vs the current engine), colour-swapped pairs. Use it as a
    game-level check for big changes; game results are noisy, so it only detects large
    effects (say 50+ Elo with a few hundred games). Puzzles stay the primary fast benchmark.
-5. Add the results and a `make bench-play` target; record in `docs/experiments.md`.
+5. Add the results and a `make bench-play` target; record in `git show cc9485d:docs/experiments.md`.
 
 ## Phase 3: show games and analysis to people
 
