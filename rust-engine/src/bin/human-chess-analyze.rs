@@ -8,7 +8,7 @@ use human_chess::{
     game::Game,
     notation::{san, uci},
     openings::Openings,
-    positional::{Term, Weights, game_phase},
+    positional::{Term, Weights, game_phase, material, param_counts, param_names},
     search::{Analysis, DEFAULT_DEPTH, Evaluation, Extras, Options, Ply, analyze_with},
     structures,
     tactics::static_exchange,
@@ -333,7 +333,10 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
         .map(|uci| {
             uci.parse::<UciMove>()
                 .map_err(|error| error.to_string())
-                .and_then(|mv| mv.to_move(game.position()).map_err(|error| error.to_string()))
+                .and_then(|mv| {
+                    mv.to_move(game.position())
+                        .map_err(|error| error.to_string())
+                })
                 .map_err(|error| format!("root move {uci}: {error}"))
         })
         .collect::<Result<Vec<Move>, String>>()?;
@@ -355,6 +358,7 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
 
 const USAGE: &str =
     "usage: human-chess-analyze                 JSON requests on stdin, one per line
+       human-chess-analyze --export-params PREFIX   FENs on stdin: parameter counts for the fit
        human-chess-analyze --report [--depth N] [--eval material|positional|plans] [--no-book]
                            [--moves \"e4 e5 Nf3\"] [FEN]
   --report prints the text report for one position: FEN (default: the initial position),
@@ -437,8 +441,88 @@ fn search(
         .expect("a search without a cancellation check finishes")
 }
 
+/// `--export-params PREFIX`: for each FEN on stdin (one per line), every evaluation
+/// parameter's count for the side to move and for the other side, and the game phase: the
+/// input of the evaluation fit (`fit_eval.py`). Written as flat little-endian arrays, a
+/// sparse list of the non-zero entries:
+///   PREFIX.json        parameter names ([term key, index]), positions, entries
+///   PREFIX.valid.u8    per position: 1, or 0 for a FEN the engine refuses
+///   PREFIX.phase.u8    per position: game phase (0 endgame .. 24 middlegame)
+///   PREFIX.material.i16  per position: fixed material balance, side to move's view
+///   PREFIX.row.u32     per entry: the position's index
+///   PREFIX.col.u16     per entry: the parameter's index
+///   PREFIX.ours.f32 / PREFIX.theirs.f32   per entry: the side to move's count, the other's
+fn export_params(prefix: &str) -> io::Result<()> {
+    use std::{fs::File, io::BufWriter};
+    let open = |suffix: &str| File::create(format!("{prefix}.{suffix}")).map(BufWriter::new);
+    let (mut valid, mut phase, mut material_out, mut row, mut col, mut ours, mut theirs) = (
+        open("valid.u8")?,
+        open("phase.u8")?,
+        open("material.i16")?,
+        open("row.u32")?,
+        open("col.u16")?,
+        open("ours.f32")?,
+        open("theirs.f32")?,
+    );
+    let (mut positions, mut entries) = (0u32, 0u64);
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        let fen = line.trim();
+        if fen.is_empty() {
+            continue;
+        }
+        match Game::from_fen(fen) {
+            Ok(game) => {
+                let position = game.position();
+                let (game_phase, us, them) = param_counts(position, position.turn());
+                valid.write_all(&[1])?;
+                phase.write_all(&[game_phase as u8])?;
+                let balance =
+                    material(position, position.turn()) - material(position, !position.turn());
+                material_out.write_all(&(balance as i16).to_le_bytes())?;
+                for (index, (&a, &b)) in us.iter().zip(&them).enumerate() {
+                    if a != 0.0 || b != 0.0 {
+                        row.write_all(&positions.to_le_bytes())?;
+                        col.write_all(&(index as u16).to_le_bytes())?;
+                        ours.write_all(&(a as f32).to_le_bytes())?;
+                        theirs.write_all(&(b as f32).to_le_bytes())?;
+                        entries += 1;
+                    }
+                }
+            }
+            Err(_) => {
+                valid.write_all(&[0])?;
+                phase.write_all(&[0])?;
+                material_out.write_all(&0i16.to_le_bytes())?;
+            }
+        }
+        positions += 1;
+    }
+    for writer in [
+        &mut valid,
+        &mut phase,
+        &mut material_out,
+        &mut row,
+        &mut col,
+        &mut ours,
+        &mut theirs,
+    ] {
+        writer.flush()?;
+    }
+    let names: Vec<_> = param_names().collect();
+    std::fs::write(
+        format!("{prefix}.json"),
+        json!({"params": names, "positions": positions, "entries": entries}).to_string(),
+    )
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, prefix] = args.as_slice()
+        && flag == "--export-params"
+    {
+        return export_params(prefix);
+    }
     if let Some(first) = args.first() {
         if first != "--report" {
             eprintln!("{USAGE}");

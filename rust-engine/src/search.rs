@@ -130,6 +130,10 @@ pub struct Options {
     /// Alpha-beta: a factor on the (reverse) futility margins (our centipawns are about
     /// twice Stockfish's: EVAL_SCALE 0.5).
     pub ab_margin_scale: f64,
+    /// Training data for the evaluation fit: record the FEN of about one in this many
+    /// positions the decision search evaluates (chosen by Zobrist hash, so the sample is
+    /// deterministic), returned in `stats.leaves`. 0: off.
+    pub leaf_sample: usize,
     /// Quiescence: skip a capture that can't reach alpha even if the captured piece is
     /// won (delta pruning).
     pub qs_delta: bool,
@@ -194,6 +198,7 @@ impl Default for Options {
             ab_lmp: true,
             ab_see: false,
             ab_margin_scale: 1.0,
+            leaf_sample: 0,
             qs_delta: false,
             ab_counter: false,
             qs_safe_escapes: false,
@@ -283,6 +288,7 @@ switches! {
     "AB_LMP" => ab_lmp: flag,
     "AB_SEE" => ab_see: flag,
     "AB_MARGIN_SCALE" => ab_margin_scale: number,
+    "LEAF_SAMPLE" => leaf_sample: width,
     "QS_DELTA" => qs_delta: flag,
     "AB_COUNTER" => ab_counter: flag,
     "QS_SAFE_ESCAPES" => qs_safe_escapes: flag,
@@ -471,6 +477,9 @@ pub struct SearchStats {
     /// Captures skipped in quiescence by delta pruning.
     pub delta_pruned: u64,
     pub evaluations: u64,
+    /// `LEAF_SAMPLE`: FENs of a sample of the evaluated positions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub leaves: Vec<String>,
     pub table_probes: u64,
     pub table_hits: u64,
     pub table_cutoffs: u64,
@@ -1177,6 +1186,8 @@ struct Searcher<'a> {
     mate_probes: u64,
     delta_pruned: u64,
     evaluations: std::cell::Cell<u64>,
+    /// `LEAF_SAMPLE`: the sampled evaluated positions (FEN).
+    leaves: std::cell::RefCell<Vec<String>>,
     /// The threat found at the root, searched first right after each root move.
     threat: Option<UciMove>,
     cache: HashMap<Chess, Rc<[SearchMove]>>,
@@ -1201,6 +1212,7 @@ impl<'a> Searcher<'a> {
             mate_probes: 0,
             delta_pruned: 0,
             evaluations: std::cell::Cell::new(0),
+            leaves: std::cell::RefCell::new(Vec::new()),
             threat: None,
             cache: HashMap::new(),
         }
@@ -1216,6 +1228,12 @@ impl<'a> Searcher<'a> {
 
     fn evaluate(&self, position: &Chess) -> Line {
         self.evaluations.set(self.evaluations.get() + 1);
+        let rate = self.options.leaf_sample as u64;
+        if rate > 0 && position.zobrist_hash::<Zobrist64>(EnPassantMode::Legal).0 % rate == 0 {
+            self.leaves.borrow_mut().push(
+                shakmaty::fen::Fen::from_position(position, EnPassantMode::Legal).to_string(),
+            );
+        }
         Line::leaf(
             self.options.evaluation.score(position, self.weights),
             Ending::Evaluation,

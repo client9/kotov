@@ -546,3 +546,46 @@ including negative results.
   Comparing our order inside the band with Stockfish's was considered as a test and
   rejected (user, 2026-12-10): it is fragile, and a different order or move isn't wrong in
   itself.
+
+### 2026-12-10/11: Evaluation rebuild, steps 0 and 1 (`docs/plan-eval-rebuild.md`)
+
+- **Step 0, data:**
+  - Set D's sweep: 480 games, levels 1600 / 2000 / 2400, 80 openings, seed 11,
+    `--jobs 4` (`data/played/sweep-20261210-d`). Labelling and tests ran on 2–4 other cores
+    at the same time, so the engines were not fully free (milder than set C's 10 games at
+    once).
+  - Training corpus (`eval_corpus.py`, `data/cache/corpus/`), all positions quiet and
+    outside the benchmark sets:
+    - 1,007,585 Lichess positions (the first 1.5M lines of the evaluation database);
+    - 11,247 positions from our own games (`sweep-20261208-play`; set C's and set D's
+      sweeps are excluded);
+    - positions the search evaluates (`LEAF_SAMPLE`, a new switch: about one in N
+      evaluated positions, chosen by hash), up to 10 per root, from the same game positions.
+  - Labels: Stockfish 19 at 50k nodes (`data/cache/labels.sqlite`). Chosen on 300 quiet
+    Lichess positions against their deep cloud evaluations: correlation 0.977 at 50k, 0.984
+    at 200k, 0.986 at 1M, no bias at any count. 4x the nodes doesn't get closer to the deep
+    reference. Stockfish 19 does about 0.5M nodes per second on one core here, so a label
+    costs about 0.15 s.
+- **Step 1, plumbing:**
+  - A term now has one or more fitted parameters (a table) and a shape: linear, a curve of
+    summed danger units, or endgame scaling.
+  - Weights files version 2 (every parameter); version 1 still loads.
+  - `human-chess-analyze --export-params`: every parameter's count for both sides, as flat
+    binary arrays (a million positions in about a minute).
+  - `fit_eval.py`: a joint fit of every parameter by projected Adam, in win% (gradients
+    checked against finite differences: relative error below 1e-6).
+  - `eval_checks.py`: tests 2–4.
+- **Step 1, checks** (no change in play):
+  - golden fixtures unchanged;
+  - set A at 50k nodes: 0 of 1,000 moves changed;
+  - the exported counts reproduce the engine's scores exactly (2,000 positions);
+  - today's weights converted to version 2 give identical scores.
+- **Baselines** for the offline tests, the current evaluation:
+  - test 1: held-out error 12.03 win% on the old fit's Lichess positions; 21.8 on our game
+    positions;
+  - test 2: line-end R² 0.227, scale-free (each evaluation gets its best win% scale).
+    Stockfish 11's static evaluation gets 0.491 by the same method, more than the 0.31 of
+    section 3.1, which was measured another way. The target is near 0.49, not 0.31;
+  - test 3: 79.0% of set C's even half have 2+ moves within 5 win% of the best (mean 3.55
+    moves in the band);
+  - test 4: the control (`TERM_mobility_knight=0.67`) changes 22.7% of 2,500 moves.

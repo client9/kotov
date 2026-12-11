@@ -764,6 +764,7 @@ pub(super) fn analyze(
     stats.mate_probes = search.searcher.mate_probes;
     stats.delta_pruned = search.searcher.delta_pruned;
     stats.evaluations = search.searcher.evaluations.get();
+    stats.leaves = search.searcher.leaves.take();
     let mut ranked = Vec::new();
     if let Some(line) = decision {
         let best = match line.reversed_pv.last() {

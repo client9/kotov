@@ -26,6 +26,17 @@ BUNDLED = [os.path.join(ROOT, p) for p in (
     "fitted_weights.json", "data/book/book.json",
     *(f"data/openings/{x}.tsv" for x in "abcde"))]
 BIN = os.path.join(ROOT, "rust-engine", "target", "release", "human-chess-analyze")
+# HUMAN_CHESS_ENGINE: run another build (a development clone); not checked for staleness.
+# An environment variable, so worker processes (started fresh on macOS) see it too.
+ENGINE_OVERRIDE = os.environ.get("HUMAN_CHESS_ENGINE")
+if ENGINE_OVERRIDE:
+    BIN = os.path.abspath(ENGINE_OVERRIDE)
+
+
+def use_engine(path):
+    """Run the build at `path` in this process and in workers started after this call."""
+    global BIN, ENGINE_OVERRIDE
+    BIN = ENGINE_OVERRIDE = os.environ["HUMAN_CHESS_ENGINE"] = os.path.abspath(path)
 BUILD = "make rust"
 
 # The engine's constants, for the tools (rust-engine/src: tactics::MATE, search.rs).
@@ -44,6 +55,8 @@ def check_binary():
     build). `make rust` (or the make targets that use the engine) rebuilds it."""
     if not os.path.exists(BIN):
         raise RuntimeError(f"Rust engine not built: {BUILD}")
+    if ENGINE_OVERRIDE:
+        return
     built = os.path.getmtime(BIN)
     sources = [os.path.join(d, f) for d, _, files in os.walk(SRC) for f in files] + BUNDLED
     for path in sources:
@@ -52,8 +65,9 @@ def check_binary():
 
 
 class Engine:
-    def __init__(self, path=BIN):
-        self.proc = subprocess.Popen([path], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    def __init__(self, path=None):
+        # BIN read at start, not at import: tools may point it at another build.
+        self.proc = subprocess.Popen([path or BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, bufsize=1)
 
     def request(self, req):

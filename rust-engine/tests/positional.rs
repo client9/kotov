@@ -67,9 +67,14 @@ fn every_term_matches_the_golden_fixture() {
             "{}",
             case.fen
         );
-        assert_eq!(found.terms.len(), case.terms.len());
+        // The fixture pins the terms it records; terms added since (the rebuilt evaluation's,
+        // unweighted in the bundled file) must score nothing.
+        assert!(found.terms.len() >= case.terms.len());
         for (found, expected) in found.terms.iter().zip(&case.terms) {
             assert_eq!(found, expected, "{}", case.fen);
+        }
+        for extra in &found.terms[case.terms.len()..] {
+            assert_eq!((extra.3, extra.4), (0, 0), "{}: {}", case.fen, extra.0);
         }
         assert_eq!(
             (found.fitted_total, found.textbook_total),

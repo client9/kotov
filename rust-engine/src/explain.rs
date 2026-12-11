@@ -192,12 +192,16 @@ fn features(
         ),
         Ending::Draw(draw) => add(Feature::Draw, draw_text(draw), 0),
         Ending::Evaluation | Ending::SurrenderedPiece(_) => {
+            let breakdown = weights.breakdown(position, us);
             add(
                 Feature::Material,
                 "material",
-                material(position, us) - material(position, !us),
+                if evaluation == Evaluation::Material {
+                    material(position, us) - material(position, !us)
+                } else {
+                    breakdown.material
+                },
             );
-            let breakdown = weights.breakdown(position, us);
             if evaluation != Evaluation::Material {
                 for term in &breakdown.terms {
                     add(

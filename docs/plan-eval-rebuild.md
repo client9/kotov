@@ -1,7 +1,13 @@
 # Plan: rebuild the evaluation
 
-Status (2026-12-10): decided, not started. Why: `docs/plateau.md` (section 2.1 near-ties,
-section 3.1 the evaluation, section 4 the comparison with Stockfish 11 and Clockwork).
+Status (2026-12-11): steps 0 and 1 done; the terms of steps 2-5 are in the engine at
+weight 0 (play unchanged), their fits and tests are next. Results: `docs/plateau.md`, "Log
+since 2026-12-10". Why: `docs/plateau.md` (section 2.1 near-ties, section 3.1 the
+evaluation, section 4 the comparison with Stockfish 11 and Clockwork).
+
+Tools: `eval_corpus.py` (training positions and their Stockfish labels), `fit_eval.py` (the
+joint fit; `--step N` fits step N's terms), `eval_checks.py` (tests 2-4), set D
+(`data/positions/game_positions_d.json`).
 
 ## Why
 
