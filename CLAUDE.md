@@ -97,7 +97,9 @@ Measured on the symmetric depth-4 tree with stand-pat escapes (2026-12-03, `docs
 
 ## Next steps
 
-**Progress has stalled (2026-12-10): read `docs/plateau.md` first.** It explains why (an evaluation of 23 fitted parameters on linear terms, a search that needs ~14x Stockfish 11's and ~20x Clockwork's nodes per depth and 5–25x their nodes for the same move quality, a benchmark that can't resolve the remaining effects), compares the engine with Stockfish 11 and Clockwork, and lists the open directions (section 5) for the user to choose from.
+**Progress has stalled (2026-12-10): read `docs/plateau.md` first.** It explains why (an evaluation of 23 fitted parameters on linear terms, a search that needs ~14x Stockfish 11's and ~20x Clockwork's nodes per depth and 5–25x their nodes for the same move quality, a benchmark that can't resolve the remaining effects), compares the engine with Stockfish 11 and Clockwork, and lists the open directions (section 5). **Decided 2026-12-10: rebuild the evaluation**
+(named concepts refined into tables and curves, fitted jointly to Stockfish 19's
+evaluations), the plan in `docs/plan-eval-rebuild.md`.
 
 The working backlog (ordered, open items only) is `docs/todo.md`. Which named chess concepts the engine knows, with our puzzle accuracy per Lichess theme: `docs/chess-concepts.md`.
 

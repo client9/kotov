@@ -68,6 +68,75 @@ loss changed by more than 2 win%.
 
 Typically 1,100–1,800 of the 5,000 moves change, and about as many get better as worse.
 
+### 2.1 Near-ties: why every change is a coin flip
+
+In most positions the engine scores its best few moves as nearly equal, where Stockfish often
+separates them. This happens although we already search 5–25x the nodes Stockfish 11 and
+Clockwork need for the same move quality (section 3.2): more search doesn't separate the
+moves, so the evaluation of the positions they lead to can't tell them apart. Any change of
+weights or search then reorders the near-ties, and it fixes about as many moves as it
+breaks. This is the mechanism of the plateau.
+
+Picking a different move from Stockfish's, or ranking the near-ties in a different order, is
+not in itself a fault. The fault is how often the engine has no real preference.
+
+Measured 2026-12-10 on set C's even half (2,500 positions, those of `tune_eval.py`). Stockfish
+19 scored every legal move, each searched alone at 200k nodes
+(`data/cache/move_table_c.json`). Our scores: explained mode at 50k nodes, the chosen move
+and the 9 re-searched alternatives, each with an exact score
+(`data/cache/near_ties_c.json`). "The band" means our candidates within 5 win% of our best
+move by our own score.
+
+- **We compress the top of the list.**
+  - In 79% of positions (1,965) two or more candidates fall in the band (median 4 moves).
+    Within 2 win%, 57% of positions qualify (median 3).
+  - Over the same moves, Stockfish's spread is wider: median 5.6 win% against our 3.5, and
+    10+ in 32% of positions. Within 2 win%: 3.3 against 1.3, and 10+ in 19%.
+  - Over all 10 candidates, Stockfish's spread is 1.5x ours (sd 14.1 against 8.6 win%).
+  - Our top two moves are within 1 win% in 40% of positions.
+- **Most of the loss comes from inside the band.** Mean loss in these positions:
+  - our pick: 2.87 win%;
+  - a random pick from the band: 4.87;
+  - the band's best move by Stockfish: 0.75.
+
+  The better moves are usually already searched and scored. The engine just sees no
+  difference between them and the move it picks.
+- **Moves that lose 10+:** 176 of 2,500. Of these, 162 (92%) were labelled "several equal
+  moves". In 90 (51%), Stockfish's best move was in our band: we searched it and called it a
+  tie.
+- **Not "the worst move":** our pick is Stockfish's worst of the band in 8% of positions
+  (chance would give 29%), and its worst of all 10 candidates in 0.3%. In play mode at 200k
+  nodes, the chosen move falls in Stockfish's bottom half of all legal moves in 2.1% of set
+  C. The fault is resolution among near-equal moves, not a habit of picking bad ones. The big
+  blunders (30+) are a separate problem: the 2026-12-08 sweep's 43 were horizon errors (4M
+  nodes fixed 38).
+- **Why every change looks random.** When the top moves differ by 1–2 win% of noise, any
+  perturbation reorders them. Moves changed on set C, and how many got better / worse by
+  more than 2 win% (play mode at 200k unless marked):
+
+  | change | moves changed (of 5,000) | better / worse |
+  |---|---|---|
+  | K1 (king-safety weights) | 1,376 | 333 / 307 |
+  | K2 (K1 plus threats and tempo) | 1,774 | 427 / 424 |
+  | knight mobility x0.67, the control (explained, against `posc_lmp`) | 1,120 | 294 / 314 |
+  | twice the nodes | 820 | 218 / 177 |
+
+  A control change that should do nothing changes 22% of moves, about as many as the real
+  candidates do. A choice that flips on so small a perturbation isn't robust, and a benchmark
+  that counts only the flips can't find a gain smaller than the churn.
+- **How this fits `gap_study.py` (section 3.1).** Stockfish's own top two moves are usually
+  close too (79% within 5 win%). But our band also holds moves Stockfish rates 10+ worse, and
+  we can't tell them from the best ones. So "several equal moves" is an honest statement of
+  our uncertainty, not of the position.
+- **What follows:** the evaluation needs more work, specifically its power to separate
+  positions. Reweighting the current terms only reshuffles the band (section 3.1, four
+  methods). The terms lack the information: our static evaluation explains R² 0.21 of
+  Stockfish's deep evaluation at line ends, Stockfish 11's 0.31. An evaluation that works
+  should leave fewer positions with a band and make the engine's choice stable under small
+  perturbations such as the knight-mobility control. Both can be measured on our own scores
+  alone, without comparing our order with Stockfish's. Comparing the order directly was
+  considered and rejected: it is fragile, and a different order isn't wrong in itself.
+
 ## 3. Why: three causes
 
 ### 3.1 The evaluation has too few, too simple parameters, tuned the wrong way
@@ -106,7 +175,9 @@ and not the positions our search actually judges.
   choices change (found three times).
 - **Moves are separated by noise.** "Several equal moves" covers 76% of positions, and
   Stockfish agrees that 79% of them are close. But our centipawn gaps under about 50 cp carry
-  almost no information about Stockfish's gaps (Spearman 0.53 overall).
+  almost no information about Stockfish's gaps (Spearman 0.53 overall). Section 2.1
+  measures it: in 79% of positions two or more moves fall within 5 win% of our best, where
+  Stockfish's spread over the same moves is 10+ in a third of them.
 - **Where our evaluation is wrong** (`loss_causes.py --play` on set C,
   `data/cache/loss_causes_c_play.json`): of 616 positions where our move loses 5+ win%, 291
   are misjudged line ends and 325 are search errors.
@@ -285,6 +356,12 @@ puts other modern hand-crafted-evaluation engines at 50–150 Elo short of Stock
 
 Listed with a test that could refute each. The user decides; the first two can be combined.
 
+**Decided 2026-12-10 (user): direction 1, rebuild the evaluation.** Directions 2–4 can't help
+until the evaluation separates moves (section 2.1). Explanations (direction 5) also depend on
+it: an explanation of "several equal moves" in most positions isn't good enough. Labels:
+Stockfish 19. Piece placement: named rules, not free piece-square tables. The plan:
+`docs/plan-eval-rebuild.md`.
+
 1. **Rebuild the evaluation in Clockwork's style, keeping named concepts.**
    - **What:** give each concept family a shape: mobility and passed pawns as tables,
      middlegame/endgame material, threats per piece type, king safety summed and passed
@@ -445,3 +522,27 @@ including negative results.
   achievable curve, so it isn't specific to Stockfish. The cheap checks left are a
   simplified-evaluation Stockfish 11 at equal nodes and our search with a stronger
   evaluation (section 6).
+
+### 2026-12-10: Near-ties measured against Stockfish's value of every move (section 2.1)
+
+- **Question** (raised by the user): does the engine score its top moves as equal where
+  Stockfish spreads them, so that any weight change reorders them at random?
+- **Data:** set C's even half (2,500 positions) with Stockfish 19's value of every legal move
+  (`move_table_c.json`, 200k nodes each), and our explained-mode candidates at 50k nodes
+  with exact scores (`data/cache/near_ties_c.json`, about 4 minutes on one core).
+- **Result:** confirmed for the top of the list; "picks the worst move" is not supported.
+  - Inside our 5-win% band (79% of positions) Stockfish's spread is wider (median 5.6
+    against 3.5; 10+ in 32%).
+  - Our pick loses 2.87, a random pick from the band 4.87, and the band's best 0.75.
+  - Of 176 moves losing 10+, 92% were labelled "several equal moves", and in 51%
+    Stockfish's best move was in our band.
+  - Our pick is Stockfish's worst of the band in 8% of positions (chance 29%).
+  - Changed moves under weight changes, from the existing runs: the knight-mobility control
+    changes 1,120 of 5,000 (294 better / 314 worse), K1 1,376 (333 / 307), K2 1,774
+    (427 / 424).
+- **Verdict:** this is the mechanism of the plateau. We already search 5–25x the nodes the
+  reference engines need and still return near-ties, so the evaluation lacks resolution.
+  That is a reason to work on the evaluation (direction 1), not on more reweighting.
+  Comparing our order inside the band with Stockfish's was considered as a test and
+  rejected (user, 2026-12-10): it is fragile, and a different order or move isn't wrong in
+  itself.

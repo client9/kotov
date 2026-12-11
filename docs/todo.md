@@ -1,8 +1,8 @@
 # To do
 
-Since 2026-12-10 the items below wait on a decision: progress has stalled, and
-`docs/plateau.md` (section 5) lists the directions to choose from. Read it before starting any
-item here.
+Since 2026-12-10 the work is the evaluation rebuild, `docs/plan-eval-rebuild.md` (decided by
+the user; why: `docs/plateau.md`). The items below come from before that decision. Read the
+plan before starting any of them.
 
 Open work only, in order. When an item is done: results go to `docs/plateau.md` ("Log since 2026-12-10"), the
 current state to `CLAUDE.md`, and the item leaves this list. Don't rebuild the engine
