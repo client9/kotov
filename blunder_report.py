@@ -28,7 +28,7 @@ import json
 import math
 import os
 import re
-from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool
 
 import chess
 import chess.engine
@@ -431,8 +431,8 @@ def main():
              for g in results["games"] for m in g["our_moves"]
              if m["loss"] is not None and m["loss"] >= args.min_loss]
     print(f"{len(items)} moves lost >= {args.min_loss} win%; diagnosing with {args.jobs} jobs...", flush=True)
-    with ProcessPoolExecutor(args.jobs) as ex:
-        cases = list(ex.map(diagnose, items))
+    with Pool(args.jobs) as pool:   # not ProcessPoolExecutor: see bench_play.py
+        cases = pool.map(diagnose, items, chunksize=1)
     with open(os.path.join(out, "blunders.json"), "w") as f:
         json.dump(cases, f, indent=1)
     for pgn in sorted({i[0] for i in items}):

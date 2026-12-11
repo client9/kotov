@@ -26,7 +26,7 @@ import math
 import os
 import random
 from argparse import Namespace
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from multiprocessing import Pool
 
 import chess
 import chess.engine
@@ -224,10 +224,10 @@ def main():
                              "max_moves": args.max_moves, "seed": args.seed, "out": out,
                              "play_mode": args.play_mode})
     results = []
-    with ProcessPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(play_one, j) for j in jobs]
-        for f in as_completed(futs):
-            r = f.result()
+    # multiprocessing.Pool, not ProcessPoolExecutor: the latter checks
+    # os.sysconf("SC_SEM_NSEMS_MAX") at start, which the macOS sandbox refuses.
+    with Pool(args.jobs) as pool:
+        for r in pool.imap_unordered(play_one, jobs, chunksize=1):
             results.append(r)
             print(f"[{len(results)}/{len(jobs)}] {r['level']} {'W' if r['us_white'] else 'B'} {r['result']:7} "
                   f"({r['termination']}, {r['plies']} plies)  {r['opening']}", flush=True)
