@@ -94,10 +94,14 @@ def one(p):
 
 
 def _uci_move(board):
-    """The --uci engine's move: a fresh search (hash cleared), one thread."""
+    """The --uci engine's move: a fresh search (hash cleared), one thread. Engines without
+    Stockfish's "Clear Hash" option (Clockwork) get a new game for each position instead
+    (python-chess sends ucinewgame)."""
     engine = _UCI["engine"]
-    engine.configure({"Clear Hash": None})
-    return engine.play(board, _UCI["limit"]).move.uci()
+    if "Clear Hash" in engine.options:
+        engine.configure({"Clear Hash": None})
+        return engine.play(board, _UCI["limit"]).move.uci()
+    return engine.play(board, _UCI["limit"], game=object()).move.uci()
 
 
 def _init(stockfish, nodes, search_args, consts=(), uci=None):

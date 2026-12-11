@@ -120,19 +120,57 @@ and not the positions our search actually judges.
     safety (r 0.69). The knowledge exists, but as a single weighted term it doesn't move the
     benchmark (K1).
 
-### 3.2 The search needs about 13x Stockfish 11's nodes for the same depth
+### 3.2 The search needs 14x Stockfish 11's and 20x Clockwork's nodes per depth, and 5–25x their nodes for the same move quality
 
-Nodes to complete each depth (median):
+**Nodes to complete each depth** (median; the same 300 set C positions for all three
+engines, one thread, up to 2M nodes, 2026-12-10; `search_stats.py` for ours in play mode,
+`uci_depths.py` for the others; `data/cache/depthsc_*.json`):
 
-| depth | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| depth | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ours | 90 | 488 | 1,799 | 4,452 | 10,223 | 21,336 | 45,397 | 103,384 | 192,783 | 331,625 |
+| Stockfish 11 | 57 | 127 | 216 | 413 | 735 | 1,441 | 3,430 | 7,118 | 13,616 | 23,802 |
+| Clockwork | 47 | 99 | 170 | 297 | 621 | 1,164 | 2,558 | 4,876 | 8,886 | 16,751 |
+| ours / Stockfish 11 | 1.6 | 3.8 | 8.3 | 10.8 | 13.9 | 14.8 | 13.2 | 14.5 | 14.2 | 13.9 |
+| ours / Clockwork | 1.9 | 4.9 | 10.6 | 15.0 | 16.5 | 18.3 | 17.7 | 21.2 | 21.7 | 19.8 |
+
+Every position completes depth 10 for the reference engines, and 96% of ours do. The gap
+builds at depths 2–5 and then stays about 14x (Stockfish 11) and 20x (Clockwork). **Median
+depth completed within a node budget**, which doesn't depend on which positions complete a
+depth:
+
+| nodes | 1k | 5k | 13k | 50k | 200k | 400k | 1M | 2M |
 |---|---|---|---|---|---|---|---|---|
-| ours (play mode, set C, 2026-12-08) | 90 | 488 | 1,799 | 4,452 | 10,223 | 21,336 | 45,397 | 98,546 |
-| Stockfish 11 (set A, 2026-12-07) | 54 | 114 | 206 | 424 | 820 | 1,626 | 3,552 | |
-| ratio | 1.7 | 4.3 | 8.7 | 10.5 | 12.5 | 13.1 | 12.8 | |
+| ours | 2 | 4 | 5 | 7 | 9 | 10 | 11 | 13 |
+| Stockfish 11 | 5 | 7 | 8 | 11 | 13 | 15 | 17 | 19 |
+| Clockwork | 5 | 8 | 9 | 12 | 15 | 17 | 19 | 22 |
 
-The two rows come from different position sets (C and A, similar positions from our own
-games). The gap builds at depths 2–4 and then stays about 13x. Both grow about 2x per
-iteration from depth 5 on.
+**Nominal depth isn't the same across engines:** heavier reductions make a "depth" shallower.
+Move quality at equal nodes is the comparable measure. Mean loss on set A (1,000 positions,
+judged by Stockfish 19; ours in play mode; `data/cache/pos_{sf11,cw,play}_n*.json`;
+Stockfish 11's 13k column is `pos_sf11_nodes.json`):
+
+| nodes | 1k | 3k | 13k | 50k | 200k | 800k |
+|---|---|---|---|---|---|---|
+| Stockfish 11 | 3.76 | 3.07 | 2.01 | 1.33 | | |
+| Clockwork | 4.19 | 3.04 | 2.04 | 1.32 | | |
+| ours | | | | 2.26 | 2.11 | 1.56 |
+
+- **The two reference engines are the same per node:** Clockwork completes 1–2 more plies
+  than Stockfish 11 at every budget, but its moves are no better. Two independently written
+  classical engines, with different evaluations and searches, fall on the same curve.
+- **We need 5–25x their nodes for the same quality, more as the budget grows** (log-linear
+  interpolation on their curve): our 50k nodes match their ~9k (5x), our 200k their ~11.5k
+  (17x), our 800k their ~32k (25x). Our losses at 50k and 200k differ by 0.15, about the
+  set's noise.
+- **Raw speed of the three engines** (`bench`, one thread): Stockfish 11 5.1M nodes per second, ours 2.0M,
+  Clockwork 0.95M. Clockwork's figure is probably low: on this ARM machine its SIMD library
+  `lps` falls back to plain code, and Clockwork is written for AVX2. At 0.2 s per move we
+  search about 380k nodes (set A loss about 1.85 by interpolation); Stockfish 11 searches
+  about 1M.
+- **A note on old builds:** `origin/main` was 15 commits behind main on 2026-12-10 (before
+  late-move pruning). An engine built there lost 2.52 / 2.28 / 1.89 at 50k / 200k / 800k on
+  set A. Build from the commit being measured.
 
 **Where our nodes go:**
 - **The capture search is 70% of nodes:** 3.2 nodes per line end. 0.94 of them are
@@ -157,9 +195,10 @@ loses 2.01; at 50k, 1.33.
 - **Late-move pruning** helped: z +3.1, on since 2026-12-07.
 - **Everything else** gained 0.1–0.8 ply and no play: futility, SEE pruning, Stockfish-11
   reductions, reverse futility to depth 6, Stockfish-11 null move, a plain capture search.
-- **Nodes help us much less than they help Stockfish 11.** For it, 4x the nodes took the
-  loss from 2.01 to 1.33. For us, 2x took it from 2.00 to 1.96. And at 200k nodes we still
-  lose 2.00, against Stockfish 11's 1.33 at 50k.
+- **Nodes help us less than they help Stockfish 11 and Clockwork.** For them, 4x the nodes
+  gains about 1.0 win% (3k to 13k) and 0.7 (13k to 50k). For us on set A, 4x gains 0.15
+  (50k to 200k) and 0.55 (200k to 800k); on set C, 2x gained 0.04 (200k to 400k, 2.00 to
+  1.96). At 800k nodes we lose 1.56, still more than their 1.33 at 50k.
 - **Untested hypothesis:** pruning is only safe when the static evaluation is accurate.
   Futility and reverse-futility margins, null move and late-move pruning all trust the
   static score. A coarse evaluation makes those prunings as wrong as the depth they buy is
@@ -200,9 +239,10 @@ puts other modern hand-crafted-evaluation engines at 50–150 Elo short of Stock
 - **Sources:** Clockwork's numbers below are counted from its source (commit 4194bd6:
   `src/eval_constants.hpp`, `src/evaluation.cpp`, `src/search.cpp`, `src/tuned.hpp`,
   `src/evaltune_main.cpp`). Stockfish 11's are from memory of its source; check them against
-  the `sf_11` tag before relying on exact counts. A build of Stockfish 11 used for
-  measurements is at `/tmp/claude-501/sf11/stockfish11` (scratch; rebuild from the tag if
-  gone).
+  the `sf_11` tag before relying on exact counts. The node and loss measurements of both
+  (section 3.2) are from builds in scratch space: Stockfish 11 at
+  `/tmp/claude-501/sf11/stockfish11`, Clockwork 4194bd6 at
+  `/tmp/claude-501/clockwork/src-4194bd6/clockwork` (section 7 says how to rebuild them).
 - **Licences:** Clockwork is AGPL-3.0 and Stockfish GPL-3.0. Study them for ideas and
   structure; don't copy their code or tuned values.
 
@@ -222,7 +262,11 @@ puts other modern hand-crafted-evaluation engines at 50–150 Elo short of Stock
 | **Search tunables** | ~10 constants, set by hand (some after Stockfish 11), never tuned | many, SPSA-tuned | **104**, SPSA-tuned (`src/tuned.hpp`) |
 | Capture search | captures (SEE ≥ 0) + escapes + mate probe: 3.2 nodes per line end | captures (+ checks at its first ply) | captures |
 | Pruning and reductions | PVS, TT, null move (depth ≥ 3), reductions (from the 4th move), reverse futility (depth ≤ 3), late-move pruning; no aspiration | aspiration, null move with verification, razoring, futility, reverse futility (depth < 7), ProbCut, singular extensions, history-adjusted reductions, move-count pruning, SEE pruning, countermove and continuation history | aspiration, reverse futility (depth ≤ 7), null move with verification, razoring, ProbCut, late-move pruning, futility and SEE pruning scaled by history, quiet-history pruning, singular / double / triple extensions, multicut, reductions adjusted by history, TT state, cut nodes and improving |
-| Nodes for depth 7 | ~45,000 | ~3,500 | not measured (no `cmake` here; see section 6) |
+| Nodes to complete depth 7 / 10 (set C, median) | 45,397 / 331,625 | 3,430 / 23,802 | 2,558 / 16,751 |
+| Depth completed within 200k nodes (median) | 9 | 13 | 15 |
+| Mean loss on set A at 50k nodes | 2.26 (play mode) | 1.33 | 1.32 |
+| Their nodes for our quality at 50k / 200k / 800k | | ~9k / ~11.5k / ~32k | ~9k / ~11.5k / ~32k |
+| Nodes per second (`bench`, one thread) | 2.0M | 5.1M | 0.95M (ARM build without SIMD; see 3.2) |
 
 **Reading:**
 - **Size and shape:** Stockfish 11 and Clockwork have about 50x our evaluation parameters.
@@ -270,11 +314,8 @@ Listed with a test that could refute each. The user decides; the first two can b
 
 ## 6. Cheap checks before deciding
 
-- **Clockwork's nodes per depth** on our positions: `brew install cmake`, build it (the
-  build clones `github.com/87flowers/lps`), then run
-  `bench_positions.py run --uci <clockwork> --go nodes=50000` and its `info depth` lines.
-  This confirms whether its search is as node-efficient as Stockfish 11's with a
-  hand-crafted evaluation.
+- (Done 2026-12-10: Clockwork's nodes per depth and its move quality at equal nodes,
+  section 3.2.)
 - **Stockfish 11 with its evaluation simplified** (e.g. material only via its source) at
   equal nodes: how much of its strength is the search alone? This tests the hypothesis that
   pruning needs an accurate evaluation.
@@ -290,7 +331,25 @@ Listed with a test that could refute each. The user decides; the first two can b
   data/cache/posc_play200k.json`. About 3 minutes when Stockfish's results are cached
   (`data/cache/stockfish.sqlite`).
 - **Nodes per depth and node shares:** `search_stats.py --positions
-  data/positions/game_positions_c.json --n 300 --set AB_NODES=380000`.
+  data/positions/game_positions_c.json --n 300 --set AB_NODES=2000000 --set
+  THREAT_SEARCH=False`. The same for another UCI engine: `uci_depths.py ENGINE --positions
+  data/positions/game_positions_c.json --n 300 --nodes 2000000` (about a minute; counts are
+  deterministic, identical per position across runs).
+- **Move quality at equal nodes:** `bench_positions.py run --uci ENGINE --go nodes=50000
+  --save out.json` (set A by default), and ours with `--set THREAT_SEARCH=False --set
+  AB_EXPLAIN=0 --set AB_NODES=50000`.
+- **Building Clockwork** (commit 4194bd6, natively on Apple Silicon, without `cmake`):
+  `git archive 4194bd6` into a scratch folder; clone `github.com/87flowers/lps` at the commit
+  in `vendor/lps_commit.txt` into `vendor/lps`; delete the three unused x86 includes
+  (`immintrin.h`, `emmintrin.h`) at the top of `src/movepick.cpp`; write
+  `gen/util/version.cpp` from `src/util/version.cpp.in`; then `clang++ -std=c++20 -O3
+  -DNDEBUG -mcpu=native -flto -Isrc -Ivendor/lps/include -Ivendor/Pyrrhic` on every
+  `src/*.cpp` except `evaltune_main.cpp`, plus `src/tuning/{graph,value}.cpp`,
+  `gen/util/version.cpp` and `vendor/Pyrrhic/tbprobe.cpp`. Check: `clockwork bench` must
+  print 11,536,935 nodes, the count in the commit's message.
+- **Stockfish 11:** built from the `sf_11` tag (the source used is in
+  `/tmp/claude-501/sf11/Stockfish-sf_11`). Check: `stockfish11 bench` must print 5,156,767
+  nodes, Stockfish 11's published bench count; the build used here does.
 - **Causes of losses and the comparison with Stockfish 11:** `loss_causes.py run
   data/cache/posc_play200k.json --play --set AB_NODES=200000 --sf11 <stockfish11> --save
   out.json`, then `loss_causes.py report out.json`.
@@ -362,4 +421,27 @@ including negative results.
 
 ## Log since 2026-12-10
 
-(none yet)
+### 2026-12-10: Clockwork built and measured (section 3.2)
+
+- **Build:** Clockwork 4194bd6, natively on Apple Silicon without `cmake` (section 7). It
+  reproduces the commit's bench count exactly (11,536,935), and perft 5 is right.
+- **Nodes per depth,** the same 300 set C positions for all three engines (`uci_depths.py`,
+  new): Clockwork needs 16,751 nodes for depth 10, Stockfish 11 23,802, ours 331,625. Per
+  depth we need ~14x Stockfish 11's nodes and ~20x Clockwork's. The old comparison used
+  different sets (ours on C, Stockfish 11 on A) and stopped at depth 7; it gave 13x.
+- **Move quality at equal nodes,** set A: Clockwork 4.19 / 3.04 / 2.04 / 1.32 at 1k / 3k /
+  13k / 50k, against Stockfish 11's 3.76 / 3.07 / 2.01 / 1.33. The same curve, although
+  Clockwork searches 1–2 plies deeper at each budget. Ours in play mode: 2.26 / 2.11 / 1.56
+  at 50k / 200k / 800k, the quality of their ~9k / ~11.5k / ~32k. Our 50k result reproduced
+  exactly in a second run: the search is deterministic at a fixed node count.
+- **Tooling:** `bench_positions.py --uci` now clears the hash of engines without
+  Stockfish's "Clear Hash" option by starting a new game for each position. Stockfish's
+  behaviour is unchanged.
+- **A measurement mistake caught:** the first run of our ladder used an engine built from
+  `origin/main`, 15 commits behind main (before late-move pruning). It lost 2.52 / 2.28 /
+  1.89 and overstated the gap (8–49x). Build from the commit being measured.
+- **What it means for section 5:** the gap is in depth per node and in what each node is
+  worth, and it grows with the budget. Two unrelated classical engines agree on the
+  achievable curve, so it isn't specific to Stockfish. The cheap checks left are a
+  simplified-evaluation Stockfish 11 at equal nodes and our search with a stronger
+  evaluation (section 6).
