@@ -205,7 +205,9 @@ class Data:
         labels = eval_corpus.load_labels(nodes)
         parts, offset = [], 0
         self.params = None
-        for name in names:
+        for spec in names:
+            # NAME:N uses the corpus's first N positions only (a fixed set while labelling runs).
+            name, _, cap = spec.partition(":")
             z = np.load(os.path.join(FIT_DIR, name + ".npz"), allow_pickle=True)
             params = [tuple(p) for p in z["params"]]
             if self.params is None:
@@ -224,6 +226,8 @@ class Data:
                     cp[i] = lab[0]
                     y[i] = lab[2]
             keep = (z["valid"] == 1) & ~np.isnan(y)
+            if cap:
+                keep &= np.arange(len(fens)) < int(cap)
             heldout = np.array([int(hashlib.md5(groups[f].encode()).hexdigest(), 16) % 5 == 0 for f in fens])
             parts.append(dict(fens=fens, y=y, cp=cp, keep=keep, heldout=heldout, phase=z["phase"],
                               material=z["material"], row=z["row"], col=z["col"], ours=z["ours"],

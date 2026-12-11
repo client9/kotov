@@ -589,3 +589,47 @@ including negative results.
   - test 3: 79.0% of set C's even half have 2+ moves within 5 win% of the best (mean 3.55
     moves in the band);
   - test 4: the control (`TERM_mobility_knight=0.67`) changes 22.7% of 2,500 moves.
+
+### 2026-12-11: Evaluation rebuild, steps 2–5 fitted (offline tests 1 and 2)
+
+- **Data:** the fits use a fixed set while the Lichess labelling runs:
+  - our game positions (11k);
+  - positions sampled inside the search (110k);
+  - the first 60k Lichess positions.
+
+  162,538 positions in all; 22% held out, by game or by search root. Every label is
+  Stockfish 19 at 50k nodes. 1,500 Adam steps per fit (`fit_eval.py fit games leaves
+  lichess:60000 --step N`).
+- **Results** (step N = step N's terms, `fit_eval.STEPS`):
+
+  | evaluation | parameters | test 1: held-out error (win%) | test 2: line-end R² |
+  |---|---|---|---|
+  | today's (`fitted_weights.json`) | 25 terms | 18.63 | 0.227 |
+  | step 1: today's terms, refit | 25 | 15.69 | 0.336 |
+  | step 2: + material, mobility tables, placement | 40 terms, ~110 | 14.72 | 0.371 |
+  | step 3: + king attack curve, shelter, storm | 40 terms, ~140 | 14.36 | 0.426 |
+  | step 4: + threats, passed pawns, structure, pieces | 56 terms, ~210 | 13.64 | 0.489 |
+  | step 5: + space, endgame scaling | 58 terms, ~215 | 13.27 | 0.488 |
+  | Stockfish 11 static (reference) | | | 0.491 |
+
+- **Reading:**
+  - Refitting today's terms to Stockfish's labels (step 1) explains part of the gain: 0.227
+    to 0.336.
+  - The new families add the rest, every step in the same direction, and step 4 reaches
+    Stockfish 11's static evaluation on our line ends.
+  - Step 5 lowers the fit error but not R²: the line ends hold few drawish endings.
+  - The refutation test of the plan ("line-end R² doesn't rise clearly above 0.21") is
+    passed.
+- **Checkpoint after step 3** (set D, play mode at 200k nodes, `--set THREAT_SEARCH=False
+  --set AB_EXPLAIN=0 --set AB_NODES=200000`; the step-3 fit above, via
+  `HUMAN_CHESS_WEIGHTS`):
+  - Result: mean loss 2.25 to 2.05 win%; 1,160 positions better by more than 2 win%, 951
+    worse (z +4.5).
+  - Every phase improved: middlegame 2.65 to 2.48, late middlegame 2.00 to 1.75, endgame
+    1.57 to 1.39. Losses of 10+ fell from 628 to 549.
+  - The move changed in 41% of positions.
+  - This is at equal nodes. Step 3's evaluation is about 20% slower (40 positions at 200k
+    nodes), so equal time remains to be measured (step 6).
+  - Not a keep decision: the plan's direction check before the remaining families.
+  - Baseline: `data/cache/posd_base.json` (today's engine, the set D baseline from now on).
+    Step 3: `data/cache/posd_step3.json`.
