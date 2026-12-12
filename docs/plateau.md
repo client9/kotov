@@ -756,3 +756,31 @@ including negative results.
 - **Follow-up:** in K+P v K with the pawn on a7, the candidate generator still lists king
   moves before a8=Q (the search plays a8=Q). `promotion_next`, a hand-set 700, is outside
   the fit and the promotion cap.
+
+### 2026-12-11: Rating sweep of the rebuilt evaluation
+
+- **Setup:** the same settings as set D's sweep of the previous engine
+  (`sweep-20261210-d`): play mode, 0.2 s per move each, levels 1600 / 2000 / 2400, 80
+  openings, seed 11, `--jobs 4` (`data/played/sweep-20261211-ev2`). The two sweeps played
+  the same openings with the same colours, so they pair game by game.
+  - Equal time: the UCI engine's node budget (200 ms × 1,900 nodes) is only a ceiling. A
+    200 ms deadline stops the slower evaluation first: median 0.20 s per move in both
+    sweeps. (The previous sweep's mean of 0.9 s comes from a few outliers, one of 995 s,
+    probably the machine sleeping.)
+  - The previous sweep shared the machine with labelling; this one ran alone.
+
+  | level | before (W-D-L, score, Elo) | after | paired: better / worse, sign z |
+  |---|---|---|---|
+  | 1600 | 145-8-7, 93.1%, +453 | 146-6-8, 93.1%, +453 | 12 / 11, +0.2 |
+  | 2000 | 110-23-27, 75.9%, +200 | 127-23-10, 86.6%, +324 | 44 / 26, +2.2 |
+  | 2400 | 53-38-69, 45.0%, −35 | 89-37-34, 67.2%, +124 (95% +77 .. +177) | 75 / 29, +4.5 |
+  | all | | | 131 / 66, +4.6 (mean score +0.11 per game, t 5.1) |
+
+- **Rating:** about +120 to +160 Elo against Stockfish's 2000 and 2400 settings; the engine
+  is now about Stockfish's 2500 setting (it was about 2400 on 2026-12-08, 50.6%).
+- **Our moves** (Stockfish 19 referee, loss in win%):
+  - mean 2.1 -> 1.8: middlegame 2.6 -> 2.4, late middlegame 1.8 -> 1.4, endgame 1.4 -> 1.0;
+  - blunders (30+) 89 in 18,849 moves -> 53 in 17,973 (4.7 -> 2.9 per 1,000);
+  - mistakes (20+) 221 -> 158.
+- The gains are largest in the late middlegame and the endgame. That matches set D and
+  the endgame puzzles: the fitted endgame terms (passed pawns, material) help most.
