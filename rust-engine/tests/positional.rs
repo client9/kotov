@@ -25,7 +25,7 @@ struct Fixture {
 fn every_term_matches_the_golden_fixture() {
     let fitted = Weights::fitted();
     let textbook = Weights::textbook();
-    assert_eq!(fitted.scale, 0.5);
+    assert_eq!(fitted.scale, 1.6);
     let mut golden = support::Golden::open("positional.jsonl");
     for case in golden.cases::<Fixture>() {
         let game = Game::from_fen(&case.fen).unwrap_or_else(|err| panic!("{}: {err}", case.fen));
@@ -159,7 +159,7 @@ fn promotion_next_counts_a_pawn_no_quiet_reply_stops() {
 
 /// `color`'s count of `term`.
 fn count_in(game: &Game, color: Color, term: Term) -> f64 {
-    let breakdown = Weights::fitted().breakdown(game.position(), color);
+    let breakdown = Weights::fitted().breakdown_all(game.position(), color);
     breakdown.terms[term as usize].ours
 }
 

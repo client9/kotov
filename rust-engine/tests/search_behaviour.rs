@@ -187,12 +187,10 @@ fn the_halfmove_clock_applies_to_quiet_moves_but_mate_takes_precedence() {
 
 #[test]
 fn a_player_can_claim_a_fifty_move_draw_or_play_a_winning_move() {
+    // No pawn move or capture is possible: whatever White plays, the game is drawn.
     let game = fen("7k/8/8/8/8/8/8/R5K1 w - - 99 50");
     let result = run(&game, options(1, Evaluation::Plans));
-    assert_eq!(
-        row(&result, "Ra7").unwrap().ending,
-        Ending::Draw(Draw::FiftyMoves)
-    );
+    assert_eq!(result.ranked[0].ending, Ending::Draw(Draw::FiftyMoves));
 
     let game = fen("7k/8/8/8/8/8/P7/R5K1 w - - 99 50");
     let result = run(

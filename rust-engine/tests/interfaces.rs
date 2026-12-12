@@ -277,9 +277,9 @@ fn the_text_report_names_the_threat_the_candidates_and_the_reasons() {
         "== Black (to move) ==",
         "!! THREATENS MATE (if it were its move): Qxf7#",
         "Threat: if Black passed, White would play Qxf7#",
-        "1. g6",
-        "Best: g6",
-        "vs Nf6 (0%): checkmate (g6 no mate, Nf6 gets mated).",
+        "1. Qf6",
+        "Best: Qf6",
+        "vs Nf6 (0%): checkmate (Qf6 no mate, Nf6 gets mated).",
     ] {
         assert!(text.contains(expected), "{expected}\n{text}");
     }

@@ -46,7 +46,10 @@ import eval_corpus
 FIT_DIR = os.path.join("data", "cache", "fit")
 ENGINE = os.path.join("rust-engine", "target", "release", "human-chess-analyze")
 WIN_K = 0.00368208
-SCALE = 0.5
+# win% = Lichess's curve at SCALE * our cp. 1.6 puts the fitted piece values near the
+# textbook ones (pawn 100, knight 320, ...) that the search's capture code (delta pruning, a
+# piece left en prise) and the candidate generator use; at 0.5 they came out 2.5x larger.
+SCALE = 1.6
 MAX_CP = 1000
 MAX_PHASE = 24
 
@@ -201,7 +204,7 @@ def export(name, engine, jobs):
 class Data:
     """Counts and labels of one or more corpora, the labelled, usable positions only."""
 
-    def __init__(self, names, nodes=50_000):
+    def __init__(self, names, nodes=50_000, all_labels=False):
         labels = eval_corpus.load_labels(nodes)
         parts, offset = [], 0
         self.params = None
@@ -222,8 +225,16 @@ class Data:
             cp = np.full(len(fens), np.nan)
             for i, fen in enumerate(fens):
                 lab = labels.get(fen)
-                if lab and lab[0] is not None and abs(lab[0]) <= MAX_CP:
+                if not lab:
+                    continue
+                if lab[0] is not None and abs(lab[0]) <= MAX_CP:
                     cp[i] = lab[0]
+                    y[i] = lab[2]
+                elif all_labels:
+                    # Mates and scores beyond MAX_CP: their win% (100 or 0 for a mate). Without
+                    # them the fit never sees a won ending (K+Q v K is a mate for Stockfish)
+                    # and scaled such endings down (2026-12-11).
+                    cp[i] = MAX_CP if lab[2] >= 50 else -MAX_CP
                     y[i] = lab[2]
             keep = (z["valid"] == 1) & ~np.isnan(y)
             if cap:
@@ -398,12 +409,45 @@ def constraints(params, active):
     return sign, (fixed_mg, fixed_eg), terms, monotone
 
 
+# Each piece counts in exactly one entry of its mobility table, so a constant moves freely
+# between the table and the piece's material value without changing any score. Anchoring the
+# table at 0 for a typical mobility keeps the material term the piece's value (2026-12-11:
+# unanchored, the endgame bishop came out at 45).
+ANCHORS = {"knight_mobility": ("material_knight", 4), "bishop_mobility": ("material_bishop", 6),
+           "rook_mobility": ("material_rook", 7), "queen_mobility": ("material_queen", 13)}
+# Promotion must not lower the score: a 7th-rank passed pawn's bonuses stay below a queen.
+# Win% saturates in won positions, so the fit alone doesn't see it (2026-12-11: a pawn on a7
+# was worth more than a queen, and the engine didn't promote). (term, entry, count): entry
+# None = a single-parameter term; count = how often it can apply (king distance: up to 5).
+PASSER_BONUSES = [("passed_rank", 5, 1), ("passed_free", 5, 1), ("passed_safe_advance", 5, 1),
+                  ("passed_king_distance", 5, 5), ("passed_supported", None, 1),
+                  ("connected_pawns", 5, 1), ("unstoppable_passers", None, 1),
+                  ("pawn_advance_centre", -1, 1), ("pawn_advance_wing", -1, 1)]
+PROMOTION_MARGIN = 100
+
+
 def project(x, sign, monotone, terms):
     x = np.where(sign > 0, np.maximum(x, 0), np.where(sign < 0, np.minimum(x, 0), x))
     for key, direction in monotone.items():
         idx = terms[key]
         v = x[idx]
         x[idx] = np.maximum.accumulate(v) if direction == "up" else np.minimum.accumulate(v)
+    for table, (material, entry) in ANCHORS.items():
+        if table in terms and material in terms:
+            idx = terms[table]
+            shift = x[idx[min(entry, len(idx) - 1)]]
+            x[idx] -= shift
+            x[terms[material][0]] += shift
+    if "material_queen" in terms and "material_pawn" in terms:
+        slots = [(terms[k][0 if e is None else e], n) for k, e, n in PASSER_BONUSES
+                 if k in terms and len(terms[k]) > (0 if e is None else e if e >= 0 else 0)]
+        bonus = sum(max(x[i], 0) * n for i, n in slots)
+        room = x[terms["material_queen"][0]] - x[terms["material_pawn"][0]] - PROMOTION_MARGIN
+        if bonus > max(room, 0):
+            factor = max(room, 0) / bonus
+            for i, _ in slots:
+                if x[i] > 0:
+                    x[i] *= factor
     return x
 
 
@@ -449,9 +493,12 @@ def main(argv=None):
     p.add_argument("--exclude", nargs="*", default=[], help="also hold these terms at 0")
     p.add_argument("--engine", help="the engine build that exported the counts (default: the repo's)")
     p.add_argument("--lr", type=float, default=0.5)
+    p.add_argument("--all-labels", action="store_true",
+                   help="also mates and scores beyond MAX_CP (as their win%%)")
     p = sub.add_parser("score")
     p.add_argument("names", nargs="+")
     p.add_argument("--weights", nargs="+", required=True)
+    p.add_argument("--all-labels", action="store_true")
     p.add_argument("--engine", help="the engine build that exported the counts (default: the repo's)")
     args = ap.parse_args(argv)
     if args.cmd != "export" and args.engine:
@@ -462,7 +509,7 @@ def main(argv=None):
         for name in args.names:
             export(name, args.engine, args.jobs)
         return
-    data = Data(args.names)
+    data = Data(args.names, all_labels=args.all_labels)
     print(f"{data.n_params} parameters", flush=True)
     if args.cmd == "score":
         for path in args.weights:
@@ -492,7 +539,8 @@ def main(argv=None):
     print(f"start ({args.init}): held-out RMSE {test.rmse(mg, eg):.3f}")
     rates = np.array([SPEC.get(k, {}).get("lr", args.lr) for k, _ in data.params])
     mg, eg = fit(train, test, mg, eg, sign, fixed, terms, monotone, args.steps, args.lr, rates=rates)
-    info = {"corpora": args.names, "step": args.step, "terms": sorted(active), "train": train.n, "heldout": test.n,
+    info = {"corpora": args.names, "step": args.step, "exclude": args.exclude,
+            "all_labels": args.all_labels, "scale": SCALE, "terms": sorted(active), "train": train.n, "heldout": test.n,
             "heldout_rmse": round(test.rmse(mg, eg), 4), "init": args.init, "steps": args.steps}
     write_weights(args.out, data.params, mg, eg, info)
 

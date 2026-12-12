@@ -650,3 +650,109 @@ including negative results.
     a band this wide is mostly real.
   - What section 2.1 found wrong was inside the band (our pick vs a random pick from it),
     and the set D result measures that directly.
+
+### 2026-12-11: Evaluation rebuild, step 6 (joint refit on all labels, speed)
+
+- **Labels done:** 1,128,571 positions (Lichess 1,007,585, sampled search positions
+  109,739, our game positions 11,247).
+- **How much Lichess** (step 5's terms; test 2 decides, set D isn't used to choose):
+
+  | Lichess positions in the fit | line-end R² |
+  |---|---|
+  | 60k | 0.488 |
+  | 120k | 0.488 |
+  | 300k | 0.485 |
+  | all 1M | 0.475 |
+
+  - With all of it, Lichess outnumbers our own positions 8 to 1 and pulls the fit toward
+    human games: worse on our line ends and on our held-out positions.
+  - Chosen: games + search positions + the first 120k Lichess positions (216,678; held-out
+    error 13.03 win%).
+- **Endgame scaling** (endgame puzzles, dev half, step 4 vs step 5): top-1 1,863 to 1,861
+  (z −0.2), top-5 +4. Neutral. Kept: it is part of the fitted evaluation, and no step was
+  chosen by the puzzles.
+- **Speed:**
+  - Evaluation alone (2,000 positions): today's 562 ns, step 3 602 ns, step 5 844 ns. The
+    structure group (threats, passed pawns, pawn structure, pieces, space) costs 240 ns of
+    that.
+  - Removing an allocation and simplifying the holes count: about 815 ns.
+  - In play mode at 200k nodes, the chosen weights take 1.33x today's time: about 80% of
+    the nodes per second, and the search uses a few more nodes. So equal time is 150k nodes
+    against today's 200k.
+  - Above the plan's stop line (1.5M of today's ~2M nodes per second, 75%), so the pawn
+    cache was left for later. By section 2.1, twice the nodes gains only 0.04 win%, so a
+    quarter fewer costs about 0.015.
+- **First keep run, then withdrawn** (the fit above: Lichess capped at 120k, scale 0.5, at
+  150k nodes against today's 200k, equal time):
+  - Results: set D 2.25 to 1.89 (z +6.1); A + B pooled z +2.6 (A +0.7, B +3.0); puzzles
+    z +2.9 at 50k nodes (+2.0 at equal time); held-out +1.9 (+0.8); hard +2.8 / +1.8;
+    endgame +3.1 / +3.3; masters January 2.94 to 2.28 (z +1.9), February 2.90 to 2.30
+    (z +2.8); explanations 100% faithful.
+  - Not kept: updating the tests showed the evaluation was wrong in won positions, where
+    none of these benchmarks can see it (a winning move that keeps the win loses almost
+    nothing by Stockfish's measure).
+  - In K+P v K with the pawn on a7, the engine played Kb2, not a8=Q. On a7 the pawn's
+    bonuses (passed rank, free path, safe advance, unstoppable) were worth about 1,500,
+    more than a queen (1,165).
+  - The piece values had also drifted (endgame bishop 45, knight 117): each piece counts
+    in exactly one entry of its mobility table, so the tables had absorbed the piece
+    values.
+  - Cause: the loss is in win%, which saturates in won positions, and the training left
+    out every position Stockfish scores as mate or beyond 1,000 cp, so the fit never saw a
+    won ending.
+- **Fixes:**
+  1. The mobility tables are anchored at 0 for a typical mobility (knight 4, bishop 6,
+     rook 7, queen 13 squares; `fit_eval.ANCHORS`). This loses nothing (the same scores),
+     and the material term carries the piece value.
+  2. Promotion cap (`fit_eval.PASSER_BONUSES`): a 7th-rank passer's bonuses stay below
+     queen minus pawn minus 100.
+  3. Scale 1.6 instead of 0.5. At 0.5 the fitted piece values came out 2.5x the textbook
+     ones that the search's capture code still uses: delta pruning (captured value + 200),
+     a piece left en prise at a line's end, and the candidate generator. Those
+     undercharged a hanging piece by 2.5x. At 1.6 the fitted values are near the textbook
+     ones (endgame pawn 86, knight 296, bishop 328, rook 506, queen 934).
+  4. `--all-labels`: mates (as 100 / 0 win%) and scores beyond 1,000 cp go into the fit
+     too (9% of the Lichess positions are mates).
+  5. Endgame scaling dropped from the fitted evaluation (code kept, weight 0):
+     - Its "no pawns" and "few pawns" features scaled K+Q v K to a sixth.
+     - Restricting "no pawns" to leads below a rook made the fit put the weight on "few
+       pawns" (0.7–0.8), and K+R v K scored +282.
+     - It had been neutral on the endgame puzzles (z −0.2).
+- **Result:** the bundled evaluation (`fitted_weights.json`): step 5's terms without
+  endgame scaling, fixes 1–4, games + search positions + the first 120k Lichess positions.
+  - Fit: held-out error 13.62 win% on the usual positions (13.03 before the fixes);
+    line-end R² 0.480.
+  - Won endings: it promotes; K+Q v K +1,417, K+R v K +592.
+  - Speed: 1.39x today's time per search, so equal time is 144k nodes against 200k.
+- **Keep run** (the bundled evaluation, play mode at 144k nodes against today's 200k,
+  equal time; puzzles at 50k nodes, and at 36k as equal time):
+
+  | test | before -> after | z |
+  |---|---|---|
+  | set D (10,000) | 2.25 -> 1.99 (middlegame 2.65 -> 2.47, endgame 1.57 -> 1.22) | +4.1 |
+  | set A / B | 2.11 -> 1.70 / 1.87 -> 1.73 (pooled 225 better, 181 worse) | +2.2 / +0.9, pooled +2.2 |
+  | puzzles 1–2,000 | 1,898 -> 1,925 (equal time 1,929) | +3.1 (+3.5) |
+  | held-out 2,001–4,000 | 1,922 -> 1,933 | +1.3 (+1.2) |
+  | hard / held-out | 709 -> 730 / 730 -> 741 | +2.6 / +1.3 |
+  | endgame / held-out | 1,836 -> 1,865 / 1,861 -> 1,877 | +2.4 / +1.5 |
+  | masters January / February | loss 2.94 -> 2.63 / 2.90 -> 2.55; top-5 73.0 -> 78.2% / 78.2 -> 80.0% | +0.3 / +1.9 |
+  | explanations | 8,537 / 8,537 lines faithful | |
+
+  - Kept by the rule: set D z ≥ 2, then A + B pooled ≥ 2, puzzles ≥ 2, and the held-out
+    puzzles in the same direction.
+  - The fixes cost some of the first run's margins (set D 1.89 then, 1.99 now), the price
+    of an evaluation that is right in won endings.
+- **Tests updated with the weights:**
+  - Golden fixtures rewritten (`UPDATE_FIXTURES=1`).
+  - The old tree's mechanics test (4 extensions, Lichess 00Upm) runs with the old weights
+    (`tests/fixtures/weights_v1.json`).
+  - Bf6 (game positions) holds at 200k nodes, not 50k.
+  - The report's Scholar's-mate test now expects ...Qf6 (55.1%) over ...g6 (52.9%).
+- **Fixes the tests found:**
+  - A plan's move counts against the plan quota, so the stronger positional suggestions no
+    longer crowd it out.
+  - The material-mode explanation counts the old king terms although they carry no weight.
+  - Endgame scaling shows its factor on both sides.
+- **Follow-up:** in K+P v K with the pawn on a7, the candidate generator still lists king
+  moves before a8=Q (the search plays a8=Q). `promotion_next`, a hand-set 700, is outside
+  the fit and the promotion cap.

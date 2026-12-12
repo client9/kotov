@@ -160,10 +160,8 @@ fn search_prefers_a_win_over_a_stalemating_promotion_at_the_horizon() {
         .find(|row| row.san == "Qxf7+")
         .unwrap();
     assert!(queen_capture.score < analysis.ranked[0].score);
-    assert_eq!(
-        queen_capture.pv_san(game.position()).unwrap(),
-        ["Qxf7+", "Ka1"]
-    );
+    // One reply, then the line ends (the reply itself depends on the evaluation).
+    assert_eq!(queen_capture.pv_san(game.position()).unwrap().len(), 2);
     // Alpha-beta sees both win by mate; Kxf7 mates sooner.
     let deep = analyze(&game, &Weights::fitted(), Options::default());
     assert_eq!(deep.ranked[0].san, "Kxf7");
@@ -217,8 +215,10 @@ fn every_switch_reads_back_what_was_set() {
 
 #[test]
 fn four_extensions_see_the_rook_check() {
-    // Lichess 00Upm: Rh1+ needs 4 extensions; with 2, cxd4.
-    let weights = Weights::fitted();
+    // Lichess 00Upm: Rh1+ needs 4 extensions; with 2, cxd4. A test of the old candidate
+    // tree's mechanics, measured with the evaluation of its time (the weights before the
+    // 2026-12-11 rebuild).
+    let weights = Weights::from_json(include_str!("fixtures/weights_v1.json")).unwrap();
     let game =
         Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
     let best = |options| analyze(&game, &weights, options).ranked[0].san.clone();

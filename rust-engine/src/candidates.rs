@@ -385,7 +385,13 @@ fn admit(
         return None;
     } else if let Some((term, cp)) = positional {
         reasons.push(Reason::Positional(term, cp));
-        Admission::QuietPositional
+        // A plan's move counts against the plan quota, so that positional suggestions
+        // don't crowd it out.
+        if plan.is_some() {
+            Admission::QuietPlan
+        } else {
+            Admission::QuietPositional
+        }
     } else if plan.is_some() {
         Admission::QuietPlan
     } else {

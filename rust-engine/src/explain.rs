@@ -220,6 +220,8 @@ fn features(
             }
             context = line_context(position, us);
             if evaluation == Evaluation::Material {
+                // These terms may carry no weight (then the breakdown doesn't count them).
+                let breakdown = weights.breakdown_all(position, us);
                 for (term, keys, ours, theirs, impact) in [
                     (
                         Term::KingShield,

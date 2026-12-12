@@ -1,7 +1,10 @@
 # Plan: rebuild the evaluation
 
-Status (2026-12-11): steps 0 and 1 done; the terms of steps 2-5 are in the engine at
-weight 0 (play unchanged), their fits and tests are next. Results: `docs/plateau.md`, "Log
+Status (2026-12-11): done and kept. Steps 0–7 ran; the bundled evaluation is step 5's terms
+without endgame scaling (dropped: it scaled won pawnless endings down, and it was neutral on
+the endgame puzzles), with the fixes the first keep run showed were needed (mobility anchors,
+a promotion cap, scale 1.6, mates in the training). Open: explanations grouped by family in
+the report, a pawn-structure cache, `promotion_next` outside the fit, the old terms' code. Results: `docs/plateau.md`, "Log
 since 2026-12-10". Why: `docs/plateau.md` (section 2.1 near-ties, section 3.1 the
 evaluation, section 4 the comparison with Stockfish 11 and Clockwork).
 

@@ -441,8 +441,9 @@ impl Weights {
                 .sum();
             let factor = (1.0 - reduction).clamp(0.0, 1.0);
             terms[scaling].cp = (endgame_total * (factor - 1.0)).round_ties_even() as i32;
+            // One factor for the whole score: shown on both sides.
             terms[scaling].ours = factor;
-            terms[scaling].theirs = 0.0;
+            terms[scaling].theirs = factor;
         }
         // Fitted material is reported as material, not among the terms.
         let material = if self.fitted_material {
@@ -584,7 +585,7 @@ pub const KING_ATTACK_ENTRIES: [&str; 17] = [
 pub const SCALING_ENTRIES: [&str; 6] = [
     "opposite-coloured bishops, only pawns besides",
     "opposite-coloured bishops, with other pieces",
-    "no pawns",
+    "no pawns, ahead by less than a rook",
     "all pawns on one wing",
     "rook ending",
     "few pawns (4 minus pawns, quarters)",
@@ -609,13 +610,29 @@ fn scaling_features(board: &Board, color: Color, counts: &mut Counts) {
             | Bitboard::from_file(File::D)))
     .count();
     let one_wing = pawns.any() && (queenside == 0 || queenside == pawns.count());
+    // No pawns: drawish only when the material lead is small (K+Q v K is no draw; a rook
+    // against three pawns can be). Unrestricted, it made promoting lower the score.
+    let pieces_value = |side: Bitboard| -> i32 {
+        [
+            Role::Pawn,
+            Role::Knight,
+            Role::Bishop,
+            Role::Rook,
+            Role::Queen,
+        ]
+        .into_iter()
+        .map(|role| (board.by_role(role) & side).count() as i32 * material_value(role))
+        .sum()
+    };
+    let small_lead =
+        pieces_value(own) - pieces_value(board.by_color(!color)) < material_value(Role::Rook);
     let rook_ending = (board.rooks() & board.white()).count() == 1
         && (board.rooks() & board.black()).count() == 1
         && (board.knights() | board.bishops() | board.queens()).is_empty();
     let features = [
         f64::from(opposite && !others),
         f64::from(opposite && others),
-        f64::from(pawns.is_empty()),
+        f64::from(pawns.is_empty() && small_lead),
         f64::from(one_wing),
         f64::from(rook_ending),
         f64::from((4 - pawns.count() as i32).max(0)) / 4.0,
@@ -849,28 +866,25 @@ fn structure_terms(
             }
         }
     }
-    let files_with_pawns: Vec<bool> = File::ALL
-        .into_iter()
-        .map(|file| (pawns & Bitboard::from_file(file)).any())
-        .collect();
-    let islands = files_with_pawns
-        .iter()
-        .enumerate()
-        .filter(|&(index, &has)| has && (index == 0 || !files_with_pawns[index - 1]))
-        .count();
-    counts.add(PawnIslands, islands as f64);
+    // Files with pawns as bits (file a = bit 0); an island starts at a file whose left
+    // neighbour has none.
+    let file_bits = (0..8u32).fold(0u32, |bits, index| {
+        bits | (u32::from((pawns & Bitboard::from_file(File::new(index))).any()) << index)
+    });
+    let islands = (file_bits & !(file_bits << 1)).count_ones();
+    counts.add(PawnIslands, f64::from(islands));
     // Holes: centre squares on our 3rd and 4th ranks that no own pawn can ever guard (none on
     // the files beside them at or behind their rank).
     let mut holes = 0;
     for file in [File::C, File::D, File::E, File::F] {
-        for rank in [2, 3] {
-            let guards = (pawns & adjacent_files(file))
-                .into_iter()
-                .any(|pawn| relative_rank(pawn, color) < rank);
-            if !guards {
-                holes += 1;
-            }
-        }
+        let beside = pawns & adjacent_files(file);
+        // The most backward pawn beside the file, in relative ranks (8 if none).
+        let lowest = beside
+            .into_iter()
+            .map(|pawn| relative_rank(pawn, color))
+            .min()
+            .unwrap_or(8);
+        holes += (lowest >= 2) as i32 + (lowest >= 3) as i32;
     }
     counts.add(Holes, f64::from(holes));
 

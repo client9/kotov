@@ -94,7 +94,8 @@ blunder-report: $(RUST_BIN)
 	$(PY) blunder_report.py $(RUN)
 
 fit: $(RUST_BIN)
-	$(PY) fit_weights.py data/evals/evals_sample.jsonl --jobs 10
+	$(PY) fit_eval.py export games leaves lichess --jobs 10
+	$(PY) fit_eval.py fit games leaves lichess:120000 --step 5 --exclude endgame_scaling --all-labels --init rust-engine/tests/fixtures/weights_v1.json --steps 1500 --out fitted_weights.json
 
 bench: $(RUST_BIN)
 	$(PY) bench_puzzles.py data/puzzles_sample.csv

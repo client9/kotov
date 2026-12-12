@@ -272,11 +272,13 @@ fn castling_is_always_a_candidate() {
 fn a_threat_to_the_queen_ranks_among_the_first_replies() {
     // Sweep game 043, 22.Qxh7?: ...Rh8 attacks the queen (and the Bh5 behind it). Ranked 6th
     // on one-move gain, outside the 5 replies the search takes; the threat's value puts it
-    // first (THREAT_ORDER_WEIGHT).
+    // among them (THREAT_ORDER_WEIGHT). Since the 2026-12-11 evaluation, king moves out of
+    // the attack rank first.
     let mut game = fen("3r2r1/1p1k1pQp/pqn1b3/7B/4P3/B1P5/P4RPP/R5K1 w - - 9 22");
     game.play_san("Qxh7").unwrap();
     let weights = Weights::fitted();
-    assert_eq!(rows_for(&game, Some(&weights))[0].san, "Rh8");
+    let rows = rows_for(&game, Some(&weights));
+    assert!(rows[..5].iter().any(|row| row.san == "Rh8"));
 }
 
 #[test]

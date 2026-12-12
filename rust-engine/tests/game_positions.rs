@@ -55,8 +55,14 @@ fn bf6_is_generated_as_a_threat_to_a_safe_square() {
 fn bf6_forces_rg8_and_is_best() {
     // Needs the positional term king_stuck_centre (...Rg8 gives up kingside castling). The
     // margin is small (about 1 win%; Stockfish: 3 pawns), so this guards the direction only.
+    // Since the 2026-12-11 evaluation, at 200k nodes (play mode's budget): at the default 50k
+    // c4 still edges it (Stockfish 19: Bf6 80 win%, c4 59%).
     let game = bf6();
-    let analysis = analyze(&game, &Weights::fitted(), Options::default());
+    let mut options = Options::default();
+    options
+        .set("AB_NODES", &serde_json::json!(200_000))
+        .unwrap();
+    let analysis = analyze(&game, &Weights::fitted(), options);
     assert_eq!(uci(analysis.ranked[0].mv), "g5f6");
     let line = analysis.ranked[0].pv_san(game.position()).unwrap();
     assert_eq!(line[1], "Rg8");
