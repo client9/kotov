@@ -29,7 +29,8 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      before keeping. If two help, test them together.
 2. **Measure what the middlegame losses are now.** `loss_causes.py --play` on set D's
    losses of 5+: misjudged line ends against search errors (before the rebuild: about half
-   each). This decides between items 1 / 6 and 5 / 7 for the next round.
+   each). This decides between the search (items 1 and 6)
+   and the evaluation (item 7) for the next round.
 3. **Recalibrate the UCI time-to-nodes rates** (`NODES_PER_MS_PLAY` 1,900 and
    `NODES_PER_MS` 450 in `rust-engine/src/bin/human-chess-uci.rs`). They were measured on
    the previous evaluation. With a game clock the engine plans about 1.4x its intended
@@ -37,7 +38,8 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
    search). Measure nodes per ms in both modes; update the constants and the unit test.
 4. **Pawn-structure cache.** The evaluation is 1.45x slower than before (815 ns against
    562). Cache the pawn-only terms (passed-pawn shape, isolated, doubled, backward,
-   connected, islands, holes, shelter and storm files) by pawn hash. The scores must be
+   connected, islands, holes) by pawn hash. Shelter and storm also depend on the king's
+   square, so their key needs it. The scores must be
    identical (golden fixtures unchanged). Then set D at equal time.
 5. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
    terms it should say "king safety −1.8 (attack curve, shelter)". Give each term a
@@ -59,17 +61,20 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      endings down (`docs/status.md`, section 6).
    - Fresh training positions from the new engine's games (`sweep-20261211-ev2`, 17,973
      of our moves) and its search, then refit. Choose between fits by tests 1–2 only.
+     Don't train on games that a benchmark set comes from (item 9).
    - Look at the fitted middlegame pawn (22): the pawn's value is spread over the pawn
      terms, while the capture code uses 100.
-8. **Remove the replaced terms' code.** 15 old linear terms carry no weight: `mobility_*`,
+8. **Remove the replaced terms' code.** 13 old linear terms carry no weight: `mobility_*`,
    `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
-   `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`, `material_lead`.
+   `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`. (Six more are
+   unweighted but not replaced: `endgame_scaling`, and five the fit set to zero.)
    - Some are still read: the old candidate tree's mechanics test runs with
      `tests/fixtures/weights_v1.json`, and the material-mode explanation reads the king
      terms. Retire or adapt those first.
    - Also retire `fit_weights.py`, which reads only version-1 files.
 9. **A new dev set when set D is spent.** Build set E from the new engine's sweep
-   (`bench_positions.py build`) after about ten variants have been chosen on set D.
+   (`bench_positions.py build`) after about ten variants have been chosen on set D. Item 7
+   wants the same games for training: split the sweep by opening first, or play a new one.
 
 ## Later
 

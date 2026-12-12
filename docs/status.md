@@ -49,7 +49,7 @@ History is in git, not here:
       trapped rook, bad bishop);
     - king activity and the endgame terms (centre distance, passer race, rule of the
       square).
-  - 20 defined terms carry no weight: the old linear terms the tables replaced
+  - 19 defined terms carry no weight: the old linear terms the tables replaced
     (`mobility_*`, `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
     `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`), terms the fit
     set to zero (`king_corner`, `passed_supported`, `backward_pawns`, `space`,

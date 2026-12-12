@@ -50,14 +50,13 @@ Planned output for any position:
   - **Offline evaluation tests** (`eval_checks.py`, `fit_eval.py`; minutes): held-out fit error, line-end R², near-ties, control stability.
   - Others: `bench_explain.py` (explanations add up to the score), `bench_candidates.py` (the generator alone), `bench_puzzles.py` (en prise list on hangingPiece puzzles), `search_stats.py` / `uci_depths.py` (nodes per depth, ours / another UCI engine), `bench_positions.py run --uci PATH` (another engine on the game positions), `loss_causes.py` (line end misjudged or search error), `compare_eval.py` (static evaluations against deep ones).
 - **Caches** (`data/cache/`, git-ignored): Stockfish results are cached by engine, node limit, starting FEN, move history and requested move.
-- **Rule for keeping a change** (choosing among variants on the same positions overfits them):
-  1. Changes aimed at play (search, evaluation): game positions, sign test z = (better − worse) / √(better + worse) ≥ 2 on set D, then sets A + B pooled in the same direction. Compare at equal time when the change alters speed.
-  2. Engine changes are also run on the first 2,000 puzzles (z ≥ 2 for puzzle-aimed changes; no significant loss otherwise), then on the held-out puzzles 2,001–4,000. Look at held-out sets only after a change is accepted, never to choose between variants.
-  3. Master games at milestones (an evaluation or search overhaul, before a large commit), or when sets disagree: the only human-likeness measure (master's move in our top 5) and the only outside sample.
-  4. Evaluation changes: choose between variants with the offline tests (fit error, line-end R²), never with set D or puzzles; then the rule above. Check won endings by hand: the benchmarks can't see a won position played badly (`docs/status.md`, section 3).
-  5. Neutral changes are kept only when explanations need them, and the docs say so.
-  6. Never test by agreement with Stockfish's move order (decided by the user): a different move or order isn't wrong in itself. Test by Stockfish's loss on our move.
-  Rating sweeps are a rating check, not a keep test.
+- **Rule for keeping a change** (choosing among variants on the same puzzles overfits them):
+  1. Paired comparison on the first 2,000 puzzles: sign test z = (solved − lost) / √(solved + lost) ≥ 2. Below 2 is noise.
+  2. Then it must hold on the held-out puzzles 2,001–4,000. Look at the held-out set only after a change is accepted, never to choose between variants.
+  3. Master games (Stockfish) are run occasionally, not for each change (decided 2026-12-04): at milestones (a depth or evaluation overhaul, before a large commit), or when game-position sets A and B disagree. Kept because they are the only human-likeness measure (master's move in our top 5), an outside sample (sets A and B come from our own games), and the only test of leaving the book (moves 1–12). February 2024 confirms January.
+  For changes aimed at play, the game-position benchmark is the main test: the same sign test, z ≥ 2 on set D, then sets A + B pooled. Sweeps only as an occasional rating check.
+  4. Neutral changes are kept only when explanations need them, and the docs say so.
+  Practice since the rebuild: compare at equal time when a change alters speed; choose between evaluation fits with the offline tests (fit error, line-end R²), not with set D or puzzles; check won endings by hand, which the benchmarks can't judge (`docs/status.md`, section 3). Never test by agreement with Stockfish's move order (decided by the user, 2026-12-10): a different move or order isn't wrong in itself.
 - Set up test positions as move sequences where possible (`Game::from_san_moves`, `rust_client.board_from_moves`; easier to verify than hand-written FENs). Test assertions use `square`/`uci` fields, not display labels.
 - Don't rebuild the engine (`make rust`, or a make target that rebuilds it) while a benchmark runs: later steps of a chained run would load the new binary. A development clone with `HUMAN_CHESS_ENGINE=path` avoids that.
 - Record every experiment (including negative results) in `docs/status.md`, under "Log since 2026-12-11", and update its baseline (section 2) and this file when a change is kept.
