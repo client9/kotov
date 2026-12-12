@@ -90,6 +90,8 @@ struct AlphaBeta<'a> {
     path: Vec<Option<Zobrist64>>,
     /// The search stops once `searcher.nodes` reaches this.
     limit: u64,
+    /// The decision also stops once this returns true (`Extras::time_up`).
+    time_up: &'a dyn Fn() -> bool,
     out_of_nodes: bool,
     /// The best root line of an iteration so far (kept when the budget runs out mid-way).
     partial: Option<Line>,
@@ -159,6 +161,7 @@ impl<'a> AlphaBeta<'a> {
             },
             path: Vec::new(),
             limit: u64::MAX,
+            time_up: &never,
             out_of_nodes: false,
             partial: None,
             stats: SearchStats::default(),
@@ -297,7 +300,7 @@ impl<'a> AlphaBeta<'a> {
         }
         self.searcher.check_cancelled()?;
         self.searcher.nodes += 1;
-        if self.searcher.nodes >= self.limit {
+        if self.searcher.nodes >= self.limit || (self.time_up)() {
             self.out_of_nodes = true;
             return Err(Cancelled);
         }
@@ -681,6 +684,7 @@ pub(super) fn analyze(
         book,
         root_moves,
         cancelled,
+        time_up,
         mut on_depth,
     } = extras;
     let cancelled = cancelled.unwrap_or(&never);
@@ -730,6 +734,8 @@ pub(super) fn analyze(
             match search.root(position, i32::from(depth), &mut moves) {
                 Ok(line) => {
                     completed = depth;
+                    // From here there is a searched move to play.
+                    search.time_up = time_up.unwrap_or(&never);
                     search.stats.iteration_nodes.push(search.searcher.nodes);
                     best_by_depth.push((depth, Some(moves[0])));
                     if let Some(on_depth) = &mut on_depth {
@@ -756,6 +762,8 @@ pub(super) fn analyze(
         }
     }
 
+    // The explanation pass has its own node budgets.
+    search.time_up = &never;
     let mut stats = std::mem::take(&mut search.stats);
     stats.decision_nodes = search.searcher.nodes;
     stats.quiescence = search.searcher.qnodes;

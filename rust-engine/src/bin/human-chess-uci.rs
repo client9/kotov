@@ -25,17 +25,20 @@ use shakmaty::{Color, Move, Position, uci::UciMove};
 /// The fitted weights, shared by every search thread.
 static WEIGHTS: LazyLock<Weights> = LazyLock::new(Weights::fitted);
 
-/// Alpha-beta nodes per millisecond the move should take: at 50,000 nodes the decision
-/// takes ~34 ms and the whole move (threat, decision, 9 explained alternatives) ~95-110 ms.
-const NODES_PER_MS: usize = 450;
-/// The same with `Explain` off: no threat search and no explanation pass, so the whole
-/// time goes to the decision. At equal time this plays better: game positions A / B mean
-/// loss 2.59 -> 2.28 / 2.44 -> 2.02 (z +2.4 / +3.9), puzzles top-1 z +2.8 (2026-12-07,
-/// `git show cc9485d:docs/experiments.md`). 1,450 until the capture search sorted only the moves it uses
-/// and the unweighted threat terms were skipped (same moves, 18% less time per move).
-const NODES_PER_MS_PLAY: usize = 1_900;
+/// Explained mode: decision nodes per millisecond the whole move should take (threat,
+/// decision, 9 explained alternatives), the median of 40 positions at 50,000 nodes on
+/// 2026-12-12. Play mode needs no such rate: its decision stops on the clock.
+const NODES_PER_MS: usize = 300;
 const MIN_NODES: usize = 5_000;
-const MAX_NODES: usize = 5_000_000;
+/// A timed move's most nodes. It bounds the transposition table's memory (about 14 MB per
+/// million nodes); play mode searches about 1,000 nodes per millisecond.
+const MAX_NODES: usize = 30_000_000;
+
+/// When play mode's decision stops: the time the move should take, less a little for
+/// finishing and sending it.
+fn decision_time(budget_ms: u64) -> Duration {
+    Duration::from_millis(budget_ms - (budget_ms / 10).min(5))
+}
 
 enum Event {
     Command(String),
@@ -327,15 +330,11 @@ impl Engine {
     }
 
     /// The alpha-beta search's limits for this `go`: `go nodes`, else a node budget from
-    /// the time the move should take, else the default; `go depth` caps the depth, and
+    /// the time the move should take (in play mode only a cap: the clock stops the
+    /// decision), else the default; `go depth` caps the depth, and
     /// without a clock or a node count it searches to that depth; `go infinite` runs until
     /// stopped.
-    fn alphabeta_limits(
-        go: &Go,
-        budget_ms: Option<u64>,
-        nodes_per_ms: usize,
-        options: &mut Options,
-    ) {
+    fn alphabeta_limits(go: &Go, budget_ms: Option<u64>, explain: bool, options: &mut Options) {
         if let Some(depth) = go.depth {
             options.ab_depth = depth.max(1);
         }
@@ -344,9 +343,13 @@ impl Engine {
         } else if go.infinite || (go.depth.is_some() && budget_ms.is_none()) {
             0
         } else if let Some(ms) = budget_ms {
-            (ms as usize)
-                .saturating_mul(nodes_per_ms)
-                .clamp(MIN_NODES, MAX_NODES)
+            if explain {
+                (ms as usize)
+                    .saturating_mul(NODES_PER_MS)
+                    .clamp(MIN_NODES, MAX_NODES)
+            } else {
+                MAX_NODES
+            }
         } else {
             options.ab_nodes
         };
@@ -360,16 +363,16 @@ impl Engine {
             ..Options::default()
         };
         if options.alphabeta {
-            let nodes_per_ms = if self.explain {
-                NODES_PER_MS
-            } else {
+            if !self.explain {
                 options = options.play_mode();
-                NODES_PER_MS_PLAY
-            };
-            Self::alphabeta_limits(&go, budget_ms, nodes_per_ms, &mut options);
+            }
+            Self::alphabeta_limits(&go, budget_ms, self.explain, &mut options);
         }
         let started = Instant::now();
         let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
+        let decide_by = budget_ms
+            .filter(|_| !self.explain && go.nodes.is_none())
+            .and_then(|ms| started.checked_add(decision_time(ms)));
         let id = self.next_id;
         self.next_id += 1;
         let stop = Arc::new(AtomicBool::new(false));
@@ -404,6 +407,7 @@ impl Engine {
         thread::spawn(move || {
             let cancelled =
                 || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
+            let time_up = || decide_by.is_some_and(|t| Instant::now() >= t);
             let weights = &*WEIGHTS;
             let random = |total| rand::random_range(0..total);
             let mut on_depth = |d, rows: &[RankedMove]| {
@@ -422,6 +426,7 @@ impl Engine {
                 }),
                 root_moves: root_moves.as_deref(),
                 cancelled: Some(&cancelled),
+                time_up: Some(&time_up),
                 on_depth: Some(&mut on_depth),
             };
             let result = analyze_with(&game, weights, options, extras);
@@ -591,7 +596,7 @@ mod tests {
     fn alphabeta_limits_follow_the_go_command() {
         let limits = |words: &[&str], budget_ms| {
             let mut options = Options::default();
-            Engine::alphabeta_limits(&Go::parse(words), budget_ms, NODES_PER_MS, &mut options);
+            Engine::alphabeta_limits(&Go::parse(words), budget_ms, true, &mut options);
             (options.ab_nodes, options.ab_depth)
         };
         let default = Options::default();
@@ -610,10 +615,12 @@ mod tests {
             limits(&["movetime", "1"], Some(1)),
             (MIN_NODES, default.ab_depth)
         );
-        // Explain off: the whole time goes to the decision.
+        // Explain off: the clock stops the decision, a little before the hard limit.
         let mut options = Options::default();
         let go = Go::parse(&["movetime", "100"]);
-        Engine::alphabeta_limits(&go, Some(100), NODES_PER_MS_PLAY, &mut options);
-        assert_eq!(options.ab_nodes, 100 * NODES_PER_MS_PLAY);
+        Engine::alphabeta_limits(&go, Some(100), false, &mut options);
+        assert_eq!(options.ab_nodes, MAX_NODES);
+        assert_eq!(decision_time(100), Duration::from_millis(95));
+        assert_eq!(decision_time(8), Duration::from_millis(8));
     }
 }

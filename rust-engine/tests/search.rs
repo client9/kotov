@@ -143,6 +143,23 @@ fn cancellation_keeps_the_last_completed_depth() {
 }
 
 #[test]
+fn time_up_ends_the_decision_but_keeps_its_move() {
+    // Up from the start: depth 1 still completes, so there is a searched move to play.
+    let game = Game::default();
+    let mut deepest = 0;
+    let mut on_depth = |depth, _: &[_]| deepest = depth;
+    let extras = Extras {
+        time_up: Some(&|| true),
+        on_depth: Some(&mut on_depth),
+        ..Extras::default()
+    };
+    let options = Options::default().play_mode();
+    let analysis = analyze_with(&game, &Weights::fitted(), options, extras).unwrap();
+    assert_eq!(analysis.ranked.len(), 1);
+    assert_eq!(deepest, 1);
+}
+
+#[test]
 fn search_prefers_a_win_over_a_stalemating_promotion_at_the_horizon() {
     // The candidate tree at depth 1 (alpha-beta, below, sees both moves mate).
     let game = Game::from_fen("5K2/1PQ2r2/8/8/8/8/k7/8 w - - 0 1").unwrap();

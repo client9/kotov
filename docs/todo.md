@@ -23,8 +23,8 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play 
      rerun its report: which families misjudge the middlegame line ends.
 2. **The rating at a real time control.** The sweep's "about Stockfish's 2500 setting" comes
    from 0.2 s per move and lopsided scores. `UCI_Elo` is fitted to CCRL Blitz, 120 s + 1 s.
-   - The UCI clock first (item 6), then a game clock in `bench_play.py`, a pilot at 2400,
-     2600 and 2800, and 160 games at each level we score near 50% against.
+   - A pilot (`bench_play.py --clock 120+1`, 20 games each at 2400, 2600 and 2800), then 160
+     games at each of the two or three levels we score near 50% against.
    - Then the 0.2 s sweep with the new play mode, paired with `sweep-20261211-ev2`.
    - Separately: do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it
      on the puzzles.
@@ -60,13 +60,7 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play 
      square, so their key needs it.
    - An exact speed-up is judged by identical scores (golden fixtures unchanged) and
      measured time. 10% more speed is worth about 0.02 win%, which set D can't resolve.
-6. **Recalibrate the UCI time-to-nodes rates** (`NODES_PER_MS_PLAY` 1,900 and
-   `NODES_PER_MS` 450 in `rust-engine/src/bin/human-chess-uci.rs`). They were measured on
-   the previous evaluation. With a game clock the engine plans about 1.4x its intended
-   time, up to the hard limit (`go movetime` is unaffected: its deadline stops the
-   search). Measure nodes per ms in both modes; update the constants and the unit test.
-   After item 5, so it is done once; before it if games with a clock come first.
-7. **Remove the replaced terms' code.** 13 old linear terms carry no weight: `mobility_*`,
+6. **Remove the replaced terms' code.** 13 old linear terms carry no weight: `mobility_*`,
    `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
    `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`. (Six more are
    unweighted but not replaced: `endgame_scaling`, and five the fit set to zero.)

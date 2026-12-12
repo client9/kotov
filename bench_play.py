@@ -15,7 +15,11 @@ the referee's loss for our moves by phase (Lichess scale: 10 inaccuracy, 20 mist
 
 Usage:
     python bench_play.py --levels 1320 1600 2000 --openings 10      # the sweep (20 games per level)
+    python bench_play.py --play-mode --clock 120+1 --levels 2400 2600 2800 --openings 80 --jobs 4   # a rating
     python bench_play.py --levels skill:3 --openings 5 --depth 2     # Stockfish Skill Level 3
+--clock is the time control Stockfish's UCI_Elo scale approximates (CCRL Blitz, 2 min + 1 s). Up to
+about 2600 its limited levels pick their move within 0.2 s, so more time helps only us; from 2800
+0.2 s per move is too short for them. Rate against levels we score near 50% against.
 Output: data/played/<run>/ (PGNs, results.json, summary.txt).
 """
 
@@ -85,7 +89,8 @@ def play_one(job):
     white, black = (us, them) if job["us_white"] else (them, us)
     try:
         game, records = play.play_game(white, black, moves=job["opening"], max_plies=2 * job["max_moves"],
-                                       referee=referee, log=lambda *a: None, draw_rule=DRAW_RULE)
+                                       referee=referee, log=lambda *a: None, draw_rule=DRAW_RULE,
+                                       clock=job.get("clock"))
     finally:
         for p in (us, them, referee):
             p.close()
@@ -141,6 +146,29 @@ def level_report(games):
     return {"n": n, "w": w, "d": d, "l": l, "score": s, "pct": 100 * p, "elo_diff": e, "elo_lo": e_lo, "elo_hi": e_hi}
 
 
+def rating(results):
+    """One rating on the UCI_Elo scale that best explains the scores against every numeric
+    level (logistic model, maximum likelihood), with its standard error from the spread of
+    the games' results. None without numeric levels or with only wins or only losses."""
+    games = [(int(g["level"]), g["score"]) for g in results if str(g["level"]).isdigit()]
+    if not games or not 0 < sum(s for _, s in games) < len(games):
+        return None
+    expected = lambda r, level: 1 / (1 + 10 ** ((level - r) / 400))
+    lo, hi = 0.0, 5000.0
+    while hi - lo > 0.01:       # the expected total score rises with the rating
+        r = (lo + hi) / 2
+        lo, hi = (r, hi) if sum(s - expected(r, lv) for lv, s in games) > 0 else (lo, r)
+    slope = sum(p * (1 - p) for p in (expected(r, lv) for lv, _ in games)) * math.log(10) / 400
+    spread = math.sqrt(sum((s - expected(r, lv)) ** 2 for lv, s in games))
+    return r, spread / slope
+
+
+def time_control(text):
+    """"120+1" -> (120.0, 1.0): seconds and increment."""
+    base, _, inc = text.partition("+")
+    return float(base), float(inc or 0)
+
+
 def phase_name(m):
     if m["book"]:
         return "book"
@@ -162,6 +190,10 @@ def summary(results, levels):
         name = f"SF {lv}" if ":" not in str(lv) else str(lv)
         lines.append(f"{name:<12} {x['n']:>5}  {x['w']:>3}-{x['d']}-{x['l']:<3}  {x['pct']:5.1f}%  "
                      f"{x['elo_diff']:+6.0f} ({x['elo_lo']:+.0f} .. {x['elo_hi']:+.0f})")
+    fit = rating(results)
+    if fit:
+        r, se = fit
+        lines.append(f"Rating fitted to all levels (UCI_Elo scale): {r:.0f} (95% {r - 1.96 * se:.0f} .. {r + 1.96 * se:.0f})")
     lines.append("")
     ends = {}
     for r in results:
@@ -201,6 +233,8 @@ def main():
     ap.add_argument("--openings", type=int, default=10, help="openings per level (each played with both colours)")
     ap.add_argument("--depth", type=int, default=rust_client.DEFAULT_DEPTH)
     ap.add_argument("--movetime", type=float, default=0.2, help="Stockfish seconds per move")
+    ap.add_argument("--clock", type=time_control, metavar="SECONDS+INC",
+                    help="a game clock for both sides, e.g. 120+1, instead of --movetime (needs --play-mode)")
     ap.add_argument("--referee-nodes", type=int, default=play.REFEREE_NODES)
     ap.add_argument("--max-moves", type=int, default=150)
     ap.add_argument("--jobs", type=int, default=10)
@@ -210,6 +244,8 @@ def main():
                     help="our engine through the UCI engine in play mode (as a GUI plays it), the same "
                          "--movetime as Stockfish; book moves aren't marked and moves aren't classified")
     args = ap.parse_args()
+    if args.clock and not args.play_mode:
+        ap.error("--clock needs --play-mode")
     rust_client.check_binary()
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
     os.makedirs(out, exist_ok=True)
@@ -220,7 +256,7 @@ def main():
         for o in openings:
             for us_white in (True, False):
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
-                             "depth": args.depth, "movetime": args.movetime, "referee_nodes": args.referee_nodes,
+                             "depth": args.depth, "movetime": args.movetime, "clock": args.clock, "referee_nodes": args.referee_nodes,
                              "max_moves": args.max_moves, "seed": args.seed, "out": out,
                              "play_mode": args.play_mode})
     results = []

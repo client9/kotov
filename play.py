@@ -261,11 +261,15 @@ TERMINATION = {
 }
 
 
-def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, log=print, draw_rule=None):
+def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, log=print, draw_rule=None,
+              clock=None):
     """Play one game. Returns (chess.pgn.Game, records); records has one dict per ply played here.
 
     draw_rule = (after_ply, cp, plies): with a referee, a draw once the referee's eval has
     stayed within ±cp for `plies` consecutive plies after ply `after_ply` (off by default).
+
+    clock = (seconds, increment): a game clock for both sides (UCI players only). A player
+    whose time runs out loses; the referee's time isn't counted.
     """
     board = chess.Board(fen) if fen else chess.Board()
     game = chess.pgn.Game()
@@ -277,6 +281,7 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
         node = node.add_main_variation(mv)
         board.push(mv)
     players = {chess.WHITE: white, chess.BLACK: black}
+    left = dict.fromkeys(players, float(clock[0])) if clock else None
     records, streak, quiet, result, how, detail = [], 0, 0, "*", "unterminated", "max plies"
     outcome = board.outcome(claim_draw=True)
     for _ in range(max_plies):
@@ -284,14 +289,25 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
             break
         player = players[board.turn]
         san_ply = f"{board.fullmove_number}{'.' if board.turn else '...'}"
-        t = time.time()
+        if clock:
+            player.limit = chess.engine.Limit(white_clock=left[chess.WHITE], black_clock=left[chess.BLACK],
+                                              white_inc=clock[1], black_inc=clock[1])
+        t = time.perf_counter()
         try:
             mv, info = player.play(board)
         except Resign:
             result = "0-1" if board.turn == chess.WHITE else "1-0"
             how, detail = "normal", f"{'White' if board.turn else 'Black'} resigns"
             break
-        secs = round(time.time() - t, 2)
+        used = time.perf_counter() - t
+        secs = round(used, 2)
+        if clock:
+            left[board.turn] -= used
+            if left[board.turn] < 0:
+                result = "0-1" if board.turn == chess.WHITE else "1-0"
+                how, detail = "time forfeit", f"{'White' if board.turn else 'Black'} loses on time"
+                break
+            left[board.turn] += clock[1]
         text = comment(info) if info else None
         before = board.copy(stack=False)
         san = board.san(mv)
@@ -337,6 +353,8 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
     op = openings.opening(board)
     if op:
         game.headers["ECO"], game.headers["Opening"] = op["eco"], op["name"]
+    if clock:
+        game.headers["TimeControl"] = f"{clock[0]:g}+{clock[1]:g}"
     game.headers["TerminationDetail"] = detail
     node.comment = (node.comment + " " if node.comment else "") + detail
     return game, records

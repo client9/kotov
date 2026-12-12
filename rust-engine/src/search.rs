@@ -713,6 +713,10 @@ pub struct Extras<'a> {
     pub root_moves: Option<&'a [Move]>,
     /// Checked at every node; the search stops with [`Cancelled`] once it returns true.
     pub cancelled: Option<&'a dyn Fn() -> bool>,
+    /// Alpha-beta: checked at every node of the decision after depth 1; once it returns true the decision
+    /// ends as if its node budget had run out (a better move already found in the unfinished
+    /// iteration counts), unlike `cancelled`, which abandons the search.
+    pub time_up: Option<&'a dyn Fn() -> bool>,
     /// Called with the ranked moves after each completed depth.
     pub on_depth: Option<&'a mut OnDepth<'a>>,
 }
@@ -761,6 +765,7 @@ pub fn analyze_with(
         book,
         root_moves,
         cancelled,
+        time_up: _,
         mut on_depth,
     } = extras;
     let cancelled = cancelled.unwrap_or(&never);

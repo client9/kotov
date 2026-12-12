@@ -74,10 +74,9 @@ History is in git, not here:
     200k nodes, 1.23x at 2M.
   - Nodes per depth are unchanged. On 300 set C positions, the median nodes to complete
     depth 7 / 10 / 13 are 44,810 / 325,481 / 973,923, against 45,397 / 331,625 before.
-  - The UCI engine still turns time into nodes at the previous engine's rate
-    (`NODES_PER_MS_PLAY` 1,900). With `go movetime` a deadline stops the search first, so
-    0.2 s per move is still 0.2 s. With a game clock, the node budget plans about 1.4x the
-    intended time, up to the hard limit (`docs/todo.md`).
+  - Play mode searches about 1,000 nodes per ms (median of 40 positions; 10th to 90th
+    percentile 870 to 1,415). Since 2026-12-12 its timed moves stop on the clock, not on a
+    node rate; explained mode still turns time into nodes (`NODES_PER_MS` 300).
 
 ## 2. The baseline
 
@@ -334,6 +333,9 @@ What went wrong in the first fit, and why the settings are what they are:
   2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 2 hours
   (the last one's game files span 1.7).
   Pair it with `sweep-20261211-ev2` by game index (same opening and colour).
+- **A rating:** `bench_play.py --play-mode --clock 120+1 --levels L1 L2 --openings 80 --jobs 4`,
+  at levels we score near 50% against. The machine has 4 fast cores: no more than 4 games at
+  once, and nothing else running.
 - **A candidate without rebuilding:** `HUMAN_CHESS_WEIGHTS=path` (any weights file
   version); `--set TERM_<key>=factor` scales one term; `HUMAN_CHESS_ENGINE=path` runs
   another engine build (e.g. a clone with a code change) under every Python tool.
@@ -525,6 +527,26 @@ Results:
   against rook, which both drew by the 50-move rule. About a fifth of the game endings aren't
   converted by either (`data/cache/won_endings/`).
 - Not tested: explained mode with the three switches that don't touch the escapes.
+
+### 2026-12-12: The UCI clock, and a game clock for rating runs
+
+- **The fault:** play mode turned time into nodes at 1,900 per ms, and the engine now searches
+  about 1,000. With a game clock it overspent its plan 1.8x (20 s + 0.1 s: 1.93 s for a planned
+  1.08 s). At 120 s + 1 s the 5M-node cap stopped it early. At a fixed time per move the hard
+  deadline ended the search, which discards a better move found in the unfinished depth.
+- **The fix:** `Extras::time_up` ends the decision on the clock as if the node budget had run
+  out, so that move counts. A timed move is capped at 30M nodes (about 430 MB). Measured on 25
+  positions: 0.195 s for 0.2, 1.075 s for 1.08, 6.795 s for 6.8. The effect on play wasn't
+  measured by itself. Fixed-node results (every benchmark) are unchanged.
+- `bench_play.py --clock 120+1` plays with a game clock (a flag loses), and the summary fits
+  one rating to all levels.
+- **Why 120 s + 1 s:** Stockfish 19 fits `UCI_Elo` to CCRL Blitz approximately (`search.h`),
+  and a limited level picks its move at depth 1 + level. On 60 set D positions it got there
+  within 0.2 s every time at 2400 and 2600, 34 times at 2800 and 3 times at 3000 (the machine
+  was busy). So up to about 2600 more time helps only us, and 0.2 s is too short from 2800.
+- **The old "about 2500" is soft:** the sweep's levels imply 2053 (1600), 2324 (2000) and 2524
+  (2400); one rating fitted to all three is 2436 and fits them badly. Lopsided scores don't
+  rate us; the levels must be near 50%.
 
 ### 2026-12-12: Set E, a confirmation set
 
