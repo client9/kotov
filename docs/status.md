@@ -174,9 +174,9 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   - sweep: 37 of the 53 blunders are middlegame moves;
   - masters: our moves lose 2.6 against the masters' 1.2–1.8.
 
-  Before the rebuild, half of our losses of 5+ were misjudged line ends and half search
-  errors (`loss_causes.py --play`, set C, 2026-12-08). Not yet re-measured with the new
-  evaluation: it tells whether the next step is search or evaluation.
+  Our losses of 5+ on set D are still half search errors and half misjudged line ends (659
+  and 635 of 1,294, `loss_causes.py --play`, 2026-12-11; 325 and 291 on set C before the
+  rebuild). Among losses of 10+, search errors lead 314 to 213.
 - **Search efficiency.** Measured with the previous evaluation (2026-12-10, `uci_depths.py`,
   the same 300 set C positions, median nodes to complete a depth):
 
@@ -204,8 +204,18 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     Futility, reverse futility, null move and late-move pruning all trust the static
     score. With the previous evaluation, everything beyond late-move pruning gained
     0.1–0.8 ply and no play. Those switches still exist (section 7), and the evaluation is
-    now at Stockfish 11's static quality on our line ends. Retesting them is the cheapest
-    next experiment (`docs/todo.md`).
+    now at Stockfish 11's static quality on our line ends. Nodes are worth
+    enough now for a retest to pay (next point; `docs/todo.md`, item 3).
+- **What nodes are worth: 0.17 win% per doubling** (set D, play mode, 2026-12-11): mean loss
+  1.99 at 144k nodes, 1.83 at 288k, 1.66 at 576k, with no sign yet of flattening.
+  - A change that only saves nodes can't gain more than the nodes it saves. A ply costs about
+    1.9x the nodes, so a switch worth 0.1–0.2 ply can gain 0.03 at most, below what set D
+    resolves (about 0.07).
+  - With the previous evaluation, on other sets and budgets: set C, twice the nodes (200k to
+    400k) 2.00 → 1.96 (z +2.1); set A, 4x the nodes, 0.15 (50k to 200k) and 0.55 (200k to
+    800k; 1,000 positions, so noisy).
+  - Stockfish 11 and Clockwork on set A, 4x the nodes: about 1.0 (3k to 13k) and 0.7 (13k to
+    50k).
 - **Near-ties.** Before the rebuild, 79% of positions had 2+ moves within 5 win% of our
   best. Stockfish's own top two moves are that close in 79% of game positions, so a band
   this wide is mostly real. What was wrong was inside the band:
@@ -322,7 +332,8 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Causes of losses** (line end misjudged or search error, with Stockfish 11's view):
   `loss_causes.py run <saved bench_positions run> --play --set AB_NODES=144000 --sf11
   <stockfish11> --save out.json`, then `loss_causes.py report out.json`.
-- **Search-shape switches** (off by default, for retesting): `AB_LMR_SF`, `AB_RFP_DEPTH`,
+- **Search-shape switches** (off by default, for retesting): `AB_MARGIN_SCALE` (a factor on
+  the futility and reverse-futility margins), `AB_LMR_SF`, `AB_RFP_DEPTH`,
   `AB_NULL_SF`, `AB_FUTILITY`, `AB_SEE`, `AB_COUNTER`, `QS_ORDER`, `QS_SAFE_ESCAPES`,
   `QS_DELTA`, `STAND_PAT_ESCAPES=False` (a plain capture search, +0.8 ply).
   `rust_client.switches()` lists them all.
@@ -396,3 +407,59 @@ Update section 2 when a change is kept.
     same factor moves fewer centipawns.
   - Reading: the choice among near-equal moves is better (set D) but no more stable. A
     perturbation of one term still flips one move in five.
+
+### 2026-12-11: What each pruning switch is worth in depth (probe)
+
+`search_stats.py` on the first 100 set C positions, play mode at 144k nodes, one switch at a
+time. Depth only; no move quality was measured. Mean completed depth, baseline 8.39:
+
+| switch | mean depth | gain (plies) |
+|---|---|---|
+| `STAND_PAT_ESCAPES=False` (a plain capture search) | 9.13 | +0.74 |
+| `AB_MARGIN_SCALE=0.31` | 8.89 | +0.50 |
+| `AB_FUTILITY` with `AB_MARGIN_SCALE=0.5` | 8.73 | +0.34 |
+| `AB_LMR_SF` | 8.64 | +0.25 |
+| `AB_MARGIN_SCALE=0.5` | 8.60 | +0.21 |
+| `AB_SEE` | 8.55 | +0.16 |
+| `AB_FUTILITY` | 8.53 | +0.14 |
+| `AB_RFP_DEPTH=6` | 8.45 | +0.06 |
+| `AB_NULL_SF` | 8.42 | +0.03 |
+
+- **The margins date from win% scale 0.5.** The scale is 1.6 now, so the same centipawn
+  margin is 3.2x wider in win%. Reverse futility still cuts at a similar rate: 39.8% of
+  interior nodes, against 43.3% with the previous weights in the same engine. So nothing
+  broke, but there is room to tighten. `AB_NULL_SF`'s 370 cp step (Stockfish 11's 185 at
+  scale 0.5) would be about 116.
+- **Verdict:** `AB_RFP_DEPTH=6` and `AB_NULL_SF` leave the list of switches to retest;
+  `AB_MARGIN_SCALE` joins it (`docs/todo.md`, item 3).
+
+### 2026-12-11: Search or evaluation next? Search
+
+No engine change. The rule was fixed before the results: gain per doubling = half the drop in
+set D's mean loss from 144k to 576k nodes; 0.10 or more means search, under 0.05 evaluation,
+in between the larger loss cause decides.
+
+- **Nodes** (set D, play mode, against `posd_ev2.json`; `posd_ev2_n288k.json`,
+  `posd_ev2_n576k.json`):
+
+  | nodes | mean loss | middlegame | late middlegame | endgame | 10+ / 30+ | better / worse | z |
+  |---|---|---|---|---|---|---|---|
+  | 144k | 1.99 | 2.47 | 1.68 | 1.22 | 527 / 59 | | |
+  | 288k | 1.83 | 2.31 | 1.47 | 1.12 | 472 / 44 | 513 / 350 | +5.5 |
+  | 576k | 1.66 | 2.08 | 1.35 | 1.04 | 402 / 32 | 780 / 474 | +8.6 |
+
+  - Gain per doubling 0.170 (standard error 0.018): 0.167, then 0.173.
+  - The middlegame gains most over the two doublings (0.40, against 0.33 and 0.18).
+- **Loss causes** (`loss_causes_d_ev2.json`; 1,294 losses of 5+, none skipped): search 659
+  (our line refuted 317, the line for the best move too pessimistic 235, both 107); line ends
+  misjudged 635. In the middlegame 426 and 393; among losses of 10+, 314 and 213.
+  - In the misjudged group Stockfish's deep search prefers the end of its own line in 91%;
+    our evaluation prefers our line's end in 57% (median margin 7 cp; 66% and 19 cp on set C
+    before the rebuild). Stockfish 11's static evaluation sides with Stockfish in 65%.
+  - The table by category was ignored: most new terms have no category in the tool.
+- **Verdict:** search next, by the rule. The evaluation causes as many of the losses, so its
+  second round follows.
+- **Reading:** a doubling gained 0.04 with the previous evaluation and 0.17 now. That fits the
+  idea that depth pays only when the evaluation can separate moves, but the two were measured
+  on different sets and budgets, so it isn't a controlled comparison. Nor does it show that
+  depth bought by pruning is worth as much as depth bought by nodes.

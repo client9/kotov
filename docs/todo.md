@@ -12,59 +12,70 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
 
 ## Now
 
-1. **Retest the search's pruning on the new evaluation.**
-   - With the previous evaluation, every pruning beyond late-move pruning gained 0.1–0.8
-     ply and no play. The untested reason: pruning trusts the static score, and that score
-     couldn't separate moves. It can now (line-end R² 0.227 → 0.480).
-   - The switches exist; fix the list before running, one set D run each, play mode at
-     144k:
-     - `STAND_PAT_ESCAPES=False`: a plain capture search, +0.8 ply. Play mode only: the
-       explanations need the escapes;
-     - `AB_FUTILITY`;
-     - `AB_SEE`;
-     - `AB_LMR_SF`;
-     - `AB_NULL_SF`;
-     - `AB_RFP_DEPTH=6`.
-   - Six variants on one set: a single z just above 2 may be chance, so confirm on A + B
-     before keeping. If two help, test them together.
-2. **Measure what the middlegame losses are now.** `loss_causes.py --play` on set D's
-   losses of 5+: misjudged line ends against search errors (before the rebuild: about half
-   each). This decides between the search (items 1 and 6)
-   and the evaluation (item 7) for the next round.
-3. **Recalibrate the UCI time-to-nodes rates** (`NODES_PER_MS_PLAY` 1,900 and
+1. **Set E, from the new engine's sweep** (`sweep-20261211-ev2`, 480 games, 17,973 of our
+   moves).
+   - Split the games by opening first: half the openings for a confirmation set, the other
+     half for training positions (item 4). Do it before any refit uses these games.
+     `bench_positions.py build` can't select by opening yet.
+   - Why a larger confirmation set: sets A + B have 2,000 positions, so a true effect that
+     shows z 2 on set D shows about z 0.9 on them. Small real gains mostly fail there.
+   - Once it exists, update the keep rule in `CLAUDE.md` and `docs/status.md` section 3.
+2. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
+   terms it should say "king safety −1.8 (attack curve, shelter)".
+   - Give each term a family in the data layer (the comments in `positional.rs`'s term list
+     already group them: material, imbalance, mobility, placement, king safety, threats,
+     passed pawns, structure, pieces) and present the families in `report.rs`.
+     Faithfulness stays 100% (`bench_explain.py`).
+   - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
+     rerun its report: which families misjudge the middlegame line ends.
+3. **Search: pruning on the new evaluation.** Chosen over the evaluation on 2026-12-11: twice
+   the nodes is worth 0.17 win% on set D (`docs/status.md`, log).
+   - Three runs, fixed in advance, set D in play mode at 144k:
+     - the bundle: `STAND_PAT_ESCAPES=False` (a plain capture search),
+       `AB_MARGIN_SCALE=0.31`, `AB_LMR_SF`, `AB_SEE`, `AB_FUTILITY`;
+     - `STAND_PAT_ESCAPES=False` alone (+0.74 ply);
+     - `AB_MARGIN_SCALE=0.31` alone (+0.50 ply).
+
+     The other three are worth 0.14–0.25 ply each, too little for set D to see alone.
+     Confirm the best on set E.
+   - `AB_MARGIN_SCALE`: the margins are centipawns set at win% scale 0.5. At 1.6 the same
+     margin is 3.2x wider in win%, and 0.31 undoes that.
+   - Left out: `AB_RFP_DEPTH=6` and `AB_NULL_SF`, worth under 0.1 ply. `AB_NULL_SF`'s 370 cp
+     step is also from scale 0.5; it would be about 116 now.
+   - A plain capture search suits play mode only: the explanations need the escapes. The two
+     modes would then decide differently, which needs the user's agreement.
+   - After that, tune the ~10 hand-set margins and reduction constants, by SPSA on games or
+     on positions outside set D.
+
+## Next
+
+4. **Evaluation, second round.** Misjudged line ends are still half of our losses of 5+.
+   - Training positions from the training half of the new games (item 1) and from the new
+     engine's search, then refit. Choose between fits by tests 1–2 only.
+   - New or refined terms for the families that item 2 shows misjudging middlegame line
+     ends. The middlegame is 61% of set D's loss.
+   - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
+     pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
+   - Look at the fitted middlegame pawn (22): the pawn's value is spread over the pawn
+     terms, while the capture code uses 100.
+5. **Speed: profile, then decide on a pawn-structure cache.** The evaluation is 1.45x
+   slower than before (815 ns against 562). The structure, threat, passed-pawn, piece and
+   space terms together cost about 240 ns of that, and the pawn-only ones less, so the cache
+   may gain little.
+   - Profile the play-mode search first. Drop the cache if it can't save about 10% of the
+     search's time.
+   - If built: cache the pawn-only terms (passed-pawn shape, isolated, doubled, backward,
+     connected, islands, holes) by pawn hash. Shelter and storm also depend on the king's
+     square, so their key needs it.
+   - An exact speed-up is judged by identical scores (golden fixtures unchanged) and
+     measured time. 10% more speed is worth about 0.02 win%, which set D can't resolve.
+6. **Recalibrate the UCI time-to-nodes rates** (`NODES_PER_MS_PLAY` 1,900 and
    `NODES_PER_MS` 450 in `rust-engine/src/bin/human-chess-uci.rs`). They were measured on
    the previous evaluation. With a game clock the engine plans about 1.4x its intended
    time, up to the hard limit (`go movetime` is unaffected: its deadline stops the
    search). Measure nodes per ms in both modes; update the constants and the unit test.
-4. **Pawn-structure cache.** The evaluation is 1.45x slower than before (815 ns against
-   562). Cache the pawn-only terms (passed-pawn shape, isolated, doubled, backward,
-   connected, islands, holes) by pawn hash. Shelter and storm also depend on the king's
-   square, so their key needs it. The scores must be
-   identical (golden fixtures unchanged). Then set D at equal time.
-5. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
-   terms it should say "king safety −1.8 (attack curve, shelter)". Give each term a
-   family in the data layer (the comments in `positional.rs`'s term list already group
-   them: material, imbalance, mobility, placement, king safety, threats, passed pawns,
-   structure, pieces) and present the families in `report.rs`. Faithfulness stays 100%
-   (`bench_explain.py`).
-6. **Search constants tuned against our evaluation.** About 10 margins and reduction
-   constants are set by hand, some after Stockfish 11, never tuned. Tune them on set D
-   positions or by SPSA on games; confirm on A + B. After item 1.
-
-## Next
-
-7. **Evaluation, second round:**
-   - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
-     pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
-   - Scaling for drawish endings only (opposite bishops, rook endings with all pawns on
-     one wing, wrong-coloured bishop). The general endgame scaling scaled won pawnless
-     endings down (`docs/status.md`, section 6).
-   - Fresh training positions from the new engine's games (`sweep-20261211-ev2`, 17,973
-     of our moves) and its search, then refit. Choose between fits by tests 1–2 only.
-     Don't train on games that a benchmark set comes from (item 9).
-   - Look at the fitted middlegame pawn (22): the pawn's value is spread over the pawn
-     terms, while the capture code uses 100.
-8. **Remove the replaced terms' code.** 13 old linear terms carry no weight: `mobility_*`,
+   After item 5, so it is done once; before it if games with a clock come first.
+7. **Remove the replaced terms' code.** 13 old linear terms carry no weight: `mobility_*`,
    `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
    `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`. (Six more are
    unweighted but not replaced: `endgame_scaling`, and five the fit set to zero.)
@@ -72,12 +83,16 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      `tests/fixtures/weights_v1.json`, and the material-mode explanation reads the king
      terms. Retire or adapt those first.
    - Also retire `fit_weights.py`, which reads only version-1 files.
-9. **A new dev set when set D is spent.** Build set E from the new engine's sweep
-   (`bench_positions.py build`) after about ten variants have been chosen on set D. Item 7
-   wants the same games for training: split the sweep by opening first, or play a new one.
+   - Correct the comment on `ab_margin_scale` in `search.rs` ("our centipawns are about
+     twice Stockfish's: EVAL_SCALE 0.5"): the scale is 1.6 now.
 
 ## Later
 
+- **Scaling for drawish endings only** (opposite bishops, rook endings with all pawns on
+  one wing, wrong-coloured bishop). The general endgame scaling scaled won pawnless endings
+  down (`docs/status.md`, section 6). Endgames are 10% of set D's loss.
+- **A new dev set when set D is spent** (after about ten variants have been chosen on it):
+  from a new sweep, since set E is for confirmation.
 - **Explained play at less cost.** The explanation pass takes about 60% of a move's time
   and doesn't improve the move. An explanation pass at a fraction of the decision's cost
   would let explained play lose less.
