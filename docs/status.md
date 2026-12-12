@@ -84,6 +84,7 @@ The engine at aebce50 (`fitted_weights.json`, fit of 2026-12-11). Saved runs in
 |---|---|---|
 | Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.99 win%: middlegame 2.47, late middlegame 1.68, endgame 1.22; 527 moves lose 10+, 59 lose 30+ | `posd_ev2.json` |
 | Set A / set B (1,000 each), same settings | 1.70 (42 / 5) / 1.73 (47 / 2) | `posa_ev2.json`, `posb_ev2.json` |
+| Set E (8,155; confirmation), same settings | 2.06: middlegame 2.57, late middlegame 1.61, endgame 0.93; 463 / 44 | `pose_ev2.json` |
 | Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2% | `search_ev2.json` |
 | Puzzles 2,001–4,000 (held-out) | 96.7 / 98.8 / 99.3% | `heldout_ev2.json` |
 | Hard puzzles, dev / held-out (top-1) | 91.2% / 92.6% | `hard_ev2.json`, `hard_heldout_ev2.json` |
@@ -117,7 +118,10 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     (set C's 0.1 at half the size, scaled by √2; not measured directly). A run
     takes 10–20 minutes, mostly Stockfish judging the changed moves (cached in
     `data/cache/stockfish.sqlite`).
-  - **Sets A and B** (1,000 each) confirm, pooled.
+  - **Set E** (`game_positions_e.json`, 8,155 positions from the rebuilt engine's sweep)
+    confirms, since 2026-12-12. Use it once per accepted change, never to choose.
+  - **Sets A and B** (1,000 each) confirmed before that, pooled. They are small: a true effect
+    at z 2 on set D shows about z 0.9 on them.
   - **Set C** (5,000) is spent as a dev set: about ten variants were chosen on it. It
     remains the home of offline tests 2–4.
   - Standard settings, the baseline's: play mode at 144k nodes, `--set
@@ -204,8 +208,8 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     Futility, reverse futility, null move and late-move pruning all trust the static
     score. With the previous evaluation, everything beyond late-move pruning gained
     0.1–0.8 ply and no play. Those switches still exist (section 7), and the evaluation is
-    now at Stockfish 11's static quality on our line ends. Nodes are worth
-    enough now for a retest to pay (next point; `docs/todo.md`, item 3).
+    now at Stockfish 11's static quality on our line ends. The retest
+    paid: four of them together passed on sets D and E (log, 2026-12-12).
 - **What nodes are worth: 0.17 win% per doubling** (set D, play mode, 2026-12-11): mean loss
   1.99 at 144k nodes, 1.83 at 288k, 1.66 at 576k, with no sign yet of flattening.
   - A change that only saves nodes can't gain more than the nodes it saves. A ply costs about
@@ -310,7 +314,8 @@ What went wrong in the first fit, and why the settings are what they are:
   `bench_positions.py run --positions data/positions/game_positions_d.json --set
   THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000 --jobs 9 --save out.json
   --compare data/cache/posd_ev2.json`. Sets A / B: `game_positions.json` /
-  `game_positions_b.json` against `posa_ev2.json` / `posb_ev2.json`.
+  `game_positions_b.json` against `posa_ev2.json` / `posb_ev2.json`. Set E:
+  `game_positions_e.json` against `pose_ev2.json`.
 - **Puzzles:** `bench_search.py data/puzzles_bench.csv --limit 2000 --jobs 9 --save
   out.json --compare data/cache/search_ev2.json`. Held-out: `--offset 2000 --limit 2000`
   against `heldout_ev2.json`. Hard: `data/puzzles_hard.csv`, `--limit 800`, then `--offset
@@ -431,7 +436,7 @@ time. Depth only; no move quality was measured. Mean completed depth, baseline 8
   broke, but there is room to tighten. `AB_NULL_SF`'s 370 cp step (Stockfish 11's 185 at
   scale 0.5) would be about 116.
 - **Verdict:** `AB_RFP_DEPTH=6` and `AB_NULL_SF` leave the list of switches to retest;
-  `AB_MARGIN_SCALE` joins it (`docs/todo.md`, item 3).
+  `AB_MARGIN_SCALE` joins it (tested 2026-12-12, next entry).
 
 ### 2026-12-11: Search or evaluation next? Search
 
@@ -463,3 +468,56 @@ in between the larger loss cause decides.
   idea that depth pays only when the evaluation can separate moves, but the two were measured
   on different sets and budgets, so it isn't a controlled comparison. Nor does it show that
   depth bought by pruning is worth as much as depth bought by nodes.
+
+### 2026-12-12: Pruning on the new evaluation: confirmed, not yet switched on
+
+Three runs fixed in advance, set D in play mode at 144k nodes against `posd_ev2.json`.
+
+| variant | mean loss | middlegame / late / endgame | 10+ / 30+ | better / worse | z |
+|---|---|---|---|---|---|
+| baseline | 1.99 | 2.47 / 1.68 / 1.22 | 527 / 59 | | |
+| bundle: plain capture search, margins x0.31, `AB_LMR_SF`, `AB_SEE`, `AB_FUTILITY` | 1.91 | 2.29 / 1.71 / 1.19 | 495 / 48 | 771 / 681 | +2.4 |
+| plain capture search alone (`STAND_PAT_ESCAPES=False`) | 1.92 | 2.38 / 1.60 / 1.19 | 518 / 41 | 731 / 672 | +1.6 |
+| margins x0.31 alone (`AB_MARGIN_SCALE=0.31`) | 2.02 | 2.46 / 1.79 / 1.21 | 528 / 51 | 625 / 688 | −1.7 |
+
+- Time per node (40 set C positions at 200k, one thread, idle machine), against the baseline:
+  bundle 0.94x, plain capture search 0.98x, bundle without the margins 0.98x. Equal nodes
+  slightly understates the variants.
+- The tighter margins buy half a ply and lose play, if anything. The current margins stay.
+- **Next step, fixed before its result:** one ablation, the bundle without the margin change.
+  Whichever bundle has the higher z on set D gets one confirmation run on set E, which it must
+  pass at z ≥ 2.
+
+Results:
+
+| run | mean loss | middlegame / late / endgame | 10+ / 30+ | better / worse | z |
+|---|---|---|---|---|---|
+| set D, bundle without the margins | 1.99 → 1.85 | 2.25 / 1.61 / 1.18 | 527 → 485 / 59 → 40 | 753 / 625 | +3.4 |
+| **set E, the same (the one confirmation run)** | 2.06 → 1.91 | 2.57 → 2.39 / 1.61 → 1.48 / 0.93 → 0.87 | 463 → 394 / 44 → 32 | 666 / 568 | **+2.8** |
+
+- **Confirmed:** `STAND_PAT_ESCAPES=False`, `AB_LMR_SF`, `AB_SEE`, `AB_FUTILITY` together. The
+  gain is 0.14 win% on set D (standard error 0.04) and 0.15 on set E (0.05), nearly a
+  doubling of the nodes. Set D's figure is the best of four variants, so set E's is the one
+  to quote.
+- Taking the margins out of the bundle gained 0.06 (standard error 0.04): not significant by
+  itself, but it agrees with the margins' own run.
+- With the previous evaluation the same kind of bundle was neutral (z +0.9, set C).
+- Only play mode was tested. No engine default has changed. A plain capture search can't be
+  used in explained mode, so the two modes would decide differently: the user's decision
+  (`docs/todo.md`, item 2).
+
+### 2026-12-12: Set E, a confirmation set
+
+`data/positions/game_positions_e.json`: 8,155 positions from `sweep-20261211-ev2`, all the
+out-of-book positions of 39 of its 80 openings that aren't in sets A–D. Baseline
+`data/cache/pose_ev2.json`: mean loss 2.06 (middlegame 2.57, late middlegame 1.61, endgame
+0.93), 463 losing 10+, 44 losing 30+.
+
+- `bench_positions.py build --half 1` splits the openings. Those whose games share a position
+  stay together (51 groups), so no position is in both halves.
+- The set records its openings, and `eval_corpus.py games` leaves their games out: the sweep
+  gives 246 games for training, 18,565 positions before filtering, none of them in set E.
+- It isn't fully independent of set D: both sweeps used the same 80 openings. No position is
+  shared.
+- It has more middlegame than set D (57% against 49%), so its mean loss is higher. Compare
+  only within a set.

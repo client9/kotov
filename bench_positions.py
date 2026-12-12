@@ -10,7 +10,10 @@ where they choose different moves. The positions are the ones our engine reaches
 against bots (unlike master games): mostly middlegames, out of book.
 
   build: sample positions where our engine moved, out of book, from the sweep runs'
-         results.json + PGNs; written once and kept fixed (data/positions/).
+         results.json + PGNs; written once and kept fixed (data/positions/). --half 1|2
+         takes the games of half the openings only, so that the other half can be used for
+         training: openings whose games share a position stay together (opening_halves),
+         and the set records its openings, which eval_corpus.py leaves out.
   run:   our top move per position; loss = Stockfish's win% for its best move minus
          win% for ours (side to move, Lichess curve), as in bench_stockfish.py, with
          the same Stockfish cache (data/cache/stockfish.sqlite): reruns analyse only
@@ -19,6 +22,7 @@ against bots (unlike master games): mostly middlegames, out of book.
 
 Usage:
     python bench_positions.py build data/played/sweep-* [--n 1000] [--seed 1]
+    python bench_positions.py build data/played/sweep-20261211-ev2 --half 1 --n 10000 --exclude ... --out ...
     python bench_positions.py run [--save out.json] [--compare old.json] [--jobs 10]
     python bench_positions.py run --uci path/to/stockfish11 --go depth=4   (another engine moves)
 """
@@ -37,6 +41,7 @@ import chess.engine
 import chess.pgn
 
 import bench_stockfish as bs
+import eval_corpus
 import rust_client
 
 DEFAULT_SET = os.path.join("data", "positions", "game_positions.json")
@@ -46,34 +51,99 @@ _UCI = {}         # --uci: another engine picks the move instead of ours ("engin
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
 
 
-def build(runs, n, seed, out, exclude=()):
+def read_games(run):
+    """A sweep run's games: (record in results.json, python-chess game)."""
+    path = os.path.join(run, "results.json")
+    if not os.path.exists(path):
+        return
+    for g in json.load(open(path))["games"]:
+        with open(g["pgn"]) as f:
+            yield g, chess.pgn.read_game(f)
+
+
+def our_positions(g, game):
+    """(ply, board, move) where our engine searched: out of book, with a choice. The board is
+    reused: copy it to keep it."""
+    ours = {m["ply"] for m in g["our_moves"] if not m["book"]}
+    b = game.board()
+    for i, mv in enumerate(game.mainline_moves(), start=1):
+        if i in ours and b.legal_moves.count() >= 2:
+            yield i, b, mv
+        b.push(mv)
+
+
+def opening_groups(positions):
+    """Openings in groups that share no position. `positions`: {opening: set of EPDs}."""
+    parent = {o: o for o in positions}
+
+    def root(o):
+        while parent[o] != o:
+            o = parent[o]
+        return o
+
+    first = {}
+    for o in sorted(positions):
+        for epd in positions[o]:
+            if epd in first:
+                parent[root(o)] = root(first[epd])
+            else:
+                first[epd] = o
+    groups = {}
+    for o in sorted(positions):
+        groups.setdefault(root(o), []).append(o)
+    return sorted(groups.values())
+
+
+def opening_halves(runs, seed):
+    """The runs' openings in two halves with about as many positions each, no position in
+    both: whole groups, in random order, each to the smaller half."""
+    positions, size = {}, {}
+    for run in runs:
+        for g, game in read_games(run):
+            epds = positions.setdefault(g["opening"], set())
+            plies = [i for i, _, _ in our_positions(g, game)]
+            size[g["opening"]] = size.get(g["opening"], 0) + len(plies)
+            # Every position either half can use: ours, and both sides' from ply 8, where
+            # eval_corpus.py starts.
+            start = min([eval_corpus.MIN_PLY, *(i - 1 for i in plies)])
+            b = game.board()
+            for done, mv in enumerate(game.mainline_moves(), start=1):
+                b.push(mv)
+                if done >= start:
+                    epds.add(b.epd())
+    groups = opening_groups(positions)
+    random.Random(seed).shuffle(groups)
+    halves, total = ([], []), [0, 0]
+    for group in groups:
+        k = int(total[1] < total[0])
+        halves[k].extend(group)
+        total[k] += sum(size[o] for o in group)
+    return sorted(halves[0]), sorted(halves[1])
+
+
+def build(runs, n, seed, out, exclude=(), half=None):
     seen, pool = set(), []
     for path in exclude:          # positions already in another set: a disjoint second set
         seen |= {chess.Board(p["fen"]).epd() for p in json.load(open(path))["positions"]}
+    openings = opening_halves(runs, seed)[half - 1] if half else None
     for run in sorted(runs):
-        path = os.path.join(run, "results.json")
-        if not os.path.exists(path):
-            continue
-        for g in json.load(open(path))["games"]:
-            game = chess.pgn.read_game(open(g["pgn"]))
-            moves = list(game.mainline_moves())
-            ours = {m["ply"]: m for m in g["our_moves"] if not m["book"]}
-            b = game.board()
-            for i, mv in enumerate(moves, start=1):
-                if i in ours and b.legal_moves.count() >= 2:
-                    key = b.epd()
-                    if key not in seen:
-                        seen.add(key)
-                        pool.append({"fen": b.fen(), "run": os.path.basename(run.rstrip("/")),
-                                     "game": os.path.basename(g["pgn"]), "ply": i,
-                                     "phase": rust_client.game_phase(b), "played": mv.uci()})
-                b.push(mv)
+        for g, game in read_games(run):
+            if openings is not None and g["opening"] not in openings:
+                continue
+            for i, b, mv in our_positions(g, game):
+                key = b.epd()
+                if key not in seen:
+                    seen.add(key)
+                    pool.append({"fen": b.fen(), "run": os.path.basename(run.rstrip("/")),
+                                 "game": os.path.basename(g["pgn"]), "ply": i,
+                                 "phase": rust_client.game_phase(b), "played": mv.uci()})
     rng = random.Random(seed)
     pos = rng.sample(pool, min(n, len(pool)))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w") as f:
         json.dump({"runs": sorted(os.path.basename(r.rstrip("/")) for r in runs), "seed": seed,
-                   "pool": len(pool), "positions": pos}, f, indent=0)
+                   "pool": len(pool), **({"openings": openings} if half else {}),
+                   "positions": pos}, f, indent=0)
     print(f"{len(pos)} positions (of {len(pool)} distinct out-of-book positions where our engine "
           f"moved) -> {out}")
 
@@ -164,6 +234,8 @@ def main(argv=None):
     b.add_argument("--seed", type=int, default=1)
     b.add_argument("--out", default=DEFAULT_SET)
     b.add_argument("--exclude", nargs="*", default=[], help="position sets whose positions to leave out")
+    b.add_argument("--half", type=int, choices=(1, 2),
+                   help="only the games of half the openings (split by --seed)")
     r = sub.add_parser("run")
     r.add_argument("--positions", default=DEFAULT_SET)
     r.add_argument("--limit", type=int)
@@ -184,7 +256,7 @@ def main(argv=None):
     r.add_argument("--compare")
     args = ap.parse_args(argv)
     if args.cmd == "build":
-        return build(args.runs, args.n, args.seed, args.out, args.exclude)
+        return build(args.runs, args.n, args.seed, args.out, args.exclude, args.half)
     if not args.uci:
         rust_client.check_binary()
     pos = json.load(open(args.positions))["positions"][:args.limit]

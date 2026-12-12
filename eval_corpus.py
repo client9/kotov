@@ -14,7 +14,9 @@ positions, a root's leaves):
 
 Every source leaves out the positions of the benchmark sets (data/positions/*.json), and
 callers must not pass the sweep runs those sets come from (set C: sweep-20261207-c; set D:
-sweep-20261210-d): neighbouring positions of one game would leak into the test.
+sweep-20261210-d): neighbouring positions of one game would leak into the test. A set built
+from half of a run's openings (set E: sweep-20261211-ev2) records them; `games` leaves
+those games out and uses the rest.
 
 "Quiet": the engine's own test (not in check, no capture that wins material by SEE), as
 fit_weights.py uses.
@@ -82,6 +84,17 @@ def test_set_epds():
     return epds
 
 
+def held_out_openings():
+    """{run: openings whose games a benchmark set comes from}, for sets built from half of a
+    run's openings (bench_positions.py build --half)."""
+    held = {}
+    for path in glob.glob(os.path.join("data", "positions", "*.json")):
+        s = json.load(open(path))
+        for run in s["runs"] if "openings" in s else ():
+            held.setdefault(run, set()).update(s["openings"])
+    return held
+
+
 def _quiet(fen):
     """The FEN if the engine accepts the position and calls it quiet, else None."""
     try:
@@ -121,9 +134,17 @@ def from_lichess(path, limit):
 
 
 def from_games(runs):
-    fens = []
+    fens, held = [], held_out_openings()
     for run in runs:
+        test = held.get(os.path.basename(run.rstrip("/")), ())
+        skip = set()
+        if test:
+            games = json.load(open(os.path.join(run, "results.json")))["games"]
+            skip = {os.path.basename(g["pgn"]) for g in games if g["opening"] in test}
+            print(f"{run}: {len(skip)} of {len(games)} games left out (a benchmark set's openings)")
         for pgn in sorted(glob.glob(os.path.join(run, "*.pgn"))):
+            if os.path.basename(pgn) in skip:
+                continue
             game = chess.pgn.read_game(open(pgn))
             board = game.board()
             for ply, move in enumerate(game.mainline_moves()):

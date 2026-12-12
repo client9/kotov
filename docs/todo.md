@@ -7,20 +7,12 @@ The ordered backlog, open items only. Why each item matters is in `docs/status.m
 - the item leaves this list.
 
 How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D z ≥ 2 in play mode
-at 144k nodes (`make bench-positions`), then sets A + B pooled; puzzles for engine changes;
+at 144k nodes (`make bench-positions`), then set E; puzzles for engine changes;
 held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
 
 ## Now
 
-1. **Set E, from the new engine's sweep** (`sweep-20261211-ev2`, 480 games, 17,973 of our
-   moves).
-   - Split the games by opening first: half the openings for a confirmation set, the other
-     half for training positions (item 4). Do it before any refit uses these games.
-     `bench_positions.py build` can't select by opening yet.
-   - Why a larger confirmation set: sets A + B have 2,000 positions, so a true effect that
-     shows z 2 on set D shows about z 0.9 on them. Small real gains mostly fail there.
-   - Once it exists, update the keep rule in `CLAUDE.md` and `docs/status.md` section 3.
-2. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
+1. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
    terms it should say "king safety −1.8 (attack curve, shelter)".
    - Give each term a family in the data layer (the comments in `positional.rs`'s term list
      already group them: material, imbalance, mobility, placement, king safety, threats,
@@ -28,31 +20,29 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      Faithfulness stays 100% (`bench_explain.py`).
    - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
      rerun its report: which families misjudge the middlegame line ends.
-3. **Search: pruning on the new evaluation.** Chosen over the evaluation on 2026-12-11: twice
-   the nodes is worth 0.17 win% on set D (`docs/status.md`, log).
-   - Three runs, fixed in advance, set D in play mode at 144k:
-     - the bundle: `STAND_PAT_ESCAPES=False` (a plain capture search),
-       `AB_MARGIN_SCALE=0.31`, `AB_LMR_SF`, `AB_SEE`, `AB_FUTILITY`;
-     - `STAND_PAT_ESCAPES=False` alone (+0.74 ply);
-     - `AB_MARGIN_SCALE=0.31` alone (+0.50 ply).
-
-     The other three are worth 0.14–0.25 ply each, too little for set D to see alone.
-     Confirm the best on set E.
-   - `AB_MARGIN_SCALE`: the margins are centipawns set at win% scale 0.5. At 1.6 the same
-     margin is 3.2x wider in win%, and 0.31 undoes that.
-   - Left out: `AB_RFP_DEPTH=6` and `AB_NULL_SF`, worth under 0.1 ply. `AB_NULL_SF`'s 370 cp
-     step is also from scale 0.5; it would be about 116 now.
-   - A plain capture search suits play mode only: the explanations need the escapes. The two
-     modes would then decide differently, which needs the user's agreement.
-   - After that, tune the ~10 hand-set margins and reduction constants, by SPSA on games or
-     on positions outside set D.
+2. **Switch the confirmed pruning on in play mode.** `STAND_PAT_ESCAPES=False`, `AB_LMR_SF`,
+   `AB_SEE` and `AB_FUTILITY` together: set D z +3.4, set E z +2.8 (`docs/status.md`, log).
+   - **The user decides first:** the explanations need the escapes, so explained mode keeps
+     the current capture search and the two modes may choose different moves.
+   - Before switching it on: the engine's tests in play mode, won endings by hand (a benchmark
+     can't see a won position played badly), nodes per depth.
+   - Then new baselines for sets D and E, and a rating sweep paired with
+     `sweep-20261211-ev2`.
+   - Separately: do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it
+     on the puzzles.
+3. **Search: tune the constants.** About 10 margins and reduction constants are set by hand.
+   - Use SPSA on games, or positions outside sets D and E. One margin is known: x0.31 on both
+     futility margins was no better (z −1.7).
+   - `AB_NULL_SF`'s 370 cp step dates from win% scale 0.5; it would be about 116 now.
+   - Nodes are still worth 0.17 win% per doubling, so techniques we lack (aspiration windows,
+     history in the reductions, ProbCut, singular extensions) are the other route.
 
 ## Next
 
 4. **Evaluation, second round.** Misjudged line ends are still half of our losses of 5+.
-   - Training positions from the training half of the new games (item 1) and from the new
-     engine's search, then refit. Choose between fits by tests 1–2 only.
-   - New or refined terms for the families that item 2 shows misjudging middlegame line
+   - Training positions from the new sweep (`eval_corpus.py games` leaves set E's games out)
+     and from the new engine's search, then refit. Choose between fits by tests 1–2 only.
+   - New or refined terms for the families that item 1 shows misjudging middlegame line
      ends. The middlegame is 61% of set D's loss.
    - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
      pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
