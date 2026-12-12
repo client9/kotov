@@ -23,7 +23,11 @@ History is in git, not here:
   ends, with "escapes" (a piece left en prise may move away) and a mate-in-1 probe, so that
   no explained line ends in a hanging piece or a missed mate. The capture search is 69% of
   the nodes.
-- **Play mode** (`Explain=false`, the UCI default): all the time goes to the decision.
+- **Play mode** (`Explain=false`, the UCI default; `--set PLAY_MODE=True` in benchmarks;
+  `search::Options::play_mode`): all the time goes to the decision, and since 2026-12-12 the
+  search prunes more (a plain capture search without the escapes, Stockfish-11-style
+  reductions, SEE and futility pruning). Explained mode keeps the escapes, so the two modes
+  can choose different moves (decided by the user).
   **Explained mode** (the reports, the puzzle benchmarks): a threat search first, then the
   decision, then the generator's top 9 alternatives re-searched with full windows, so each
   rejected move has an exact score and a main line.
@@ -77,14 +81,16 @@ History is in git, not here:
 
 ## 2. The baseline
 
-The engine at aebce50 (`fitted_weights.json`, fit of 2026-12-11). Saved runs in
-`data/cache/`; compare a change against them with `--compare`.
+The evaluation of 2026-12-11 (aebce50, `fitted_weights.json`); play mode with the pruning of
+2026-12-12 (files `*_play2.json`). Explained mode is unchanged since aebce50 (files
+`*_ev2.json`). The games row was played before the pruning. Saved runs are in `data/cache/`;
+compare a change against them with `--compare`.
 
 | benchmark | result | file |
 |---|---|---|
-| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.99 win%: middlegame 2.47, late middlegame 1.68, endgame 1.22; 527 moves lose 10+, 59 lose 30+ | `posd_ev2.json` |
-| Set A / set B (1,000 each), same settings | 1.70 (42 / 5) / 1.73 (47 / 2) | `posa_ev2.json`, `posb_ev2.json` |
-| Set E (8,155; confirmation), same settings | 2.06: middlegame 2.57, late middlegame 1.61, endgame 0.93; 463 / 44 | `pose_ev2.json` |
+| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.85 win%: middlegame 2.25, late middlegame 1.61, endgame 1.18; 485 moves lose 10+, 40 lose 30+ (before the pruning: 1.99, 527 / 59) | `posd_play2.json` |
+| Set A / set B (1,000 each), same settings | 1.64 (43 / 7) / 1.63 (42 / 1) | `posa_play2.json`, `posb_play2.json` |
+| Set E (8,155; confirmation), same settings | 1.91: middlegame 2.39, late middlegame 1.48, endgame 0.87; 394 / 32 | `pose_play2.json` |
 | Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2% | `search_ev2.json` |
 | Puzzles 2,001–4,000 (held-out) | 96.7 / 98.8 / 99.3% | `heldout_ev2.json` |
 | Hard puzzles, dev / held-out (top-1) | 91.2% / 92.6% | `hard_ev2.json`, `hard_heldout_ev2.json` |
@@ -125,7 +131,7 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   - **Set C** (5,000) is spent as a dev set: about ten variants were chosen on it. It
     remains the home of offline tests 2–4.
   - Standard settings, the baseline's: play mode at 144k nodes, `--set
-    THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000`. A change that alters
+    PLAY_MODE=True --set AB_NODES=144000`. A change that alters
     speed is compared at equal time: scale its node count by its measured time ratio
     (time 40 positions at 200k nodes, as in the rebuild).
 - **Puzzles** (`bench_search.py`, explained mode at 50k nodes): the first 2,000 to choose,
@@ -312,10 +318,11 @@ What went wrong in the first fit, and why the settings are what they are:
 
 - **Game positions:**
   `bench_positions.py run --positions data/positions/game_positions_d.json --set
-  THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000 --jobs 9 --save out.json
-  --compare data/cache/posd_ev2.json`. Sets A / B: `game_positions.json` /
-  `game_positions_b.json` against `posa_ev2.json` / `posb_ev2.json`. Set E:
-  `game_positions_e.json` against `pose_ev2.json`.
+  PLAY_MODE=True --set AB_NODES=144000 --jobs 9 --save out.json --compare
+  data/cache/posd_play2.json`. Sets A / B: `game_positions.json` / `game_positions_b.json`
+  against `posa_play2.json` / `posb_play2.json`. Set E: `game_positions_e.json` against
+  `pose_play2.json`. The play mode before 2026-12-12 (the `*_ev2.json` runs): `--set
+  THREAT_SEARCH=False --set AB_EXPLAIN=0` in place of `PLAY_MODE`.
 - **Puzzles:** `bench_search.py data/puzzles_bench.csv --limit 2000 --jobs 9 --save
   out.json --compare data/cache/search_ev2.json`. Held-out: `--offset 2000 --limit 2000`
   against `heldout_ev2.json`. Hard: `data/puzzles_hard.csv`, `--limit 800`, then `--offset
@@ -324,7 +331,8 @@ What went wrong in the first fit, and why the settings are what they are:
   --positions 600 --jobs 9 --save out.json` (February: `broadcast_2024-02.pgn`).
 - **Explanations:** `bench_explain.py data/puzzles_bench.csv --limit 1000 --jobs 9`.
 - **Rating sweep, paired with the baseline:** `bench_play.py --play-mode --levels 1600 2000
-  2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 10 hours.
+  2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 2 hours
+  (the last one's game files span 1.7).
   Pair it with `sweep-20261211-ev2` by game index (same opening and colour).
 - **A candidate without rebuilding:** `HUMAN_CHESS_WEIGHTS=path` (any weights file
   version); `--set TERM_<key>=factor` scales one term; `HUMAN_CHESS_ENGINE=path` runs
@@ -337,7 +345,8 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Causes of losses** (line end misjudged or search error, with Stockfish 11's view):
   `loss_causes.py run <saved bench_positions run> --play --set AB_NODES=144000 --sf11
   <stockfish11> --save out.json`, then `loss_causes.py report out.json`.
-- **Search-shape switches** (off by default, for retesting): `AB_MARGIN_SCALE` (a factor on
+- **Search-shape switches** (off in explained mode; play mode turns on `AB_LMR_SF`,
+  `AB_FUTILITY`, `AB_SEE` and `STAND_PAT_ESCAPES=False`): `AB_MARGIN_SCALE` (a factor on
   the futility and reverse-futility margins), `AB_LMR_SF`, `AB_RFP_DEPTH`,
   `AB_NULL_SF`, `AB_FUTILITY`, `AB_SEE`, `AB_COUNTER`, `QS_ORDER`, `QS_SAFE_ESCAPES`,
   `QS_DELTA`, `STAND_PAT_ESCAPES=False` (a plain capture search, +0.8 ply).
@@ -469,7 +478,7 @@ in between the larger loss cause decides.
   on different sets and budgets, so it isn't a controlled comparison. Nor does it show that
   depth bought by pruning is worth as much as depth bought by nodes.
 
-### 2026-12-12: Pruning on the new evaluation: confirmed, not yet switched on
+### 2026-12-12: Pruning on the new evaluation: confirmed, on in play mode
 
 Three runs fixed in advance, set D in play mode at 144k nodes against `posd_ev2.json`.
 
@@ -502,9 +511,20 @@ Results:
 - Taking the margins out of the bundle gained 0.06 (standard error 0.04): not significant by
   itself, but it agrees with the margins' own run.
 - With the previous evaluation the same kind of bundle was neutral (z +0.9, set C).
-- Only play mode was tested. No engine default has changed. A plain capture search can't be
-  used in explained mode, so the two modes would decide differently: the user's decision
-  (`docs/todo.md`, item 2).
+- **Switched on in play mode only** (decided by the user). `search::Options::play_mode` is the
+  one definition, used by the UCI engine and by `--set PLAY_MODE=True`. Explained mode keeps
+  the escapes: without them a line can end with a piece silently left en prise.
+- **Checks of the switch:**
+  - sets D and E through `PLAY_MODE` reproduce the confirmed runs, every move;
+  - sets A and B: 1.70 → 1.64 and 1.73 → 1.63 (z +1.4 each);
+  - explained mode gives identical responses on 150 positions, and the UCI engine's moves
+    equal `PLAY_MODE`'s on the same 150.
+- **Won endings played out** against full-strength Stockfish (144k nodes against 100k; 10
+  textbook endings and 60 set D endings that Stockfish scores at +2.5 or more): the old search
+  won 56 of 70, the new one 58, and each lost 2. All the textbook wins were won except queen
+  against rook, which both drew by the 50-move rule. About a fifth of the game endings aren't
+  converted by either (`data/cache/won_endings/`).
+- Not tested: explained mode with the three switches that don't touch the escapes.
 
 ### 2026-12-12: Set E, a confirmation set
 

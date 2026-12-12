@@ -360,13 +360,10 @@ impl Engine {
             ..Options::default()
         };
         if options.alphabeta {
-            // Without explanations the move needs neither the threat nor the explained
-            // alternatives: the whole time goes to the decision.
             let nodes_per_ms = if self.explain {
                 NODES_PER_MS
             } else {
-                options.threat = false;
-                options.ab_explain = 0;
+                options = options.play_mode();
                 NODES_PER_MS_PLAY
             };
             Self::alphabeta_limits(&go, budget_ms, nodes_per_ms, &mut options);

@@ -88,12 +88,12 @@ bench-play: $(RUST_BIN)
 # Stockfish, judged by Stockfish (deterministic, paired). The keep test for changes aimed at
 # games. Default: set D (the dev set) in play mode at 144k nodes, the baseline's settings,
 # compared with the baseline. Sets A / B: POSITIONS=data/positions/game_positions.json
-# POS_BASE=data/cache/posa_ev2.json (B: game_positions_b.json, posb_ev2.json).
+# POS_BASE=data/cache/posa_play2.json (B: game_positions_b.json, posb_play2.json).
 #   make bench-positions SAVE=data/cache/posd_x.json
 POSITIONS ?= data/positions/game_positions_d.json
-POS_BASE ?= data/cache/posd_ev2.json
+POS_BASE ?= data/cache/posd_play2.json
 bench-positions: $(RUST_BIN)
-	$(PY) bench_positions.py run --positions $(POSITIONS) --set THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000 --jobs 9 $(if $(SAVE),--save $(SAVE)) --compare $(POS_BASE)
+	$(PY) bench_positions.py run --positions $(POSITIONS) --set PLAY_MODE=True --set AB_NODES=144000 --jobs 9 $(if $(SAVE),--save $(SAVE)) --compare $(POS_BASE)
 
 blunder-report: $(RUST_BIN)
 	$(PY) blunder_report.py $(RUN)

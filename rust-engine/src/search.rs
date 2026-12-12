@@ -123,7 +123,8 @@ pub struct Options {
     /// Alpha-beta, near the leaves (off the main line): skip quiet non-checking moves that
     /// can't reach alpha (futility), late quiet moves (move count), captures that lose
     /// material by static exchange. Move count (late-move pruning) is on since 2026-12-07
-    /// (set C z +3.1, A + B z +1.76, decided by the user); the other two are off.
+    /// (set C z +3.1, A + B z +1.76, decided by the user); the other two are on in play
+    /// mode only ([`Options::play_mode`]).
     pub ab_futility: bool,
     pub ab_lmp: bool,
     pub ab_see: bool,
@@ -328,6 +329,44 @@ mod read {
 }
 
 impl Options {
+    /// These settings in play mode: the UCI engine with `Explain` off, and `PLAY_MODE=True`
+    /// in the benchmarks. The whole time goes to the decision (no threat search, no explained
+    /// alternatives), and the search prunes more: a plain capture search at the line ends,
+    /// Stockfish 11's reductions, SEE and futility pruning (together, at 144k nodes, set D
+    /// z +3.4 and set E z +2.8, 2026-12-12). Explained mode keeps the stand-pat escapes, so
+    /// that no line it shows ends with a piece silently left en prise; the two modes can
+    /// therefore choose different moves (decided by the user, 2026-12-12).
+    pub fn play_mode(self) -> Self {
+        Self {
+            threat: false,
+            ab_explain: 0,
+            stand_pat_escapes: false,
+            ab_lmr_sf: true,
+            ab_see: true,
+            ab_futility: true,
+            ..self
+        }
+    }
+
+    /// Sets several switches by name. `PLAY_MODE` (true: [`Options::play_mode`]) comes first
+    /// whatever the order, so the other switches can change single settings of play mode.
+    pub fn set_all(
+        &mut self,
+        switches: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        if let Some(value) = switches.get("PLAY_MODE") {
+            let play =
+                read::flag(value).ok_or_else(|| format!("PLAY_MODE: unsupported value {value}"))?;
+            if play {
+                *self = self.play_mode();
+            }
+        }
+        for (name, value) in switches.iter().filter(|(name, _)| *name != "PLAY_MODE") {
+            self.set(name, value)?;
+        }
+        Ok(())
+    }
+
     fn extends(&self, after: &Chess, mate_threat: bool) -> bool {
         (self.extend_checks && after.is_check()) || (self.extend_threats && mate_threat)
     }

@@ -203,6 +203,25 @@ fn switches_are_set_by_name() {
 }
 
 #[test]
+fn play_mode_is_set_before_the_other_switches() {
+    let set = |switches: serde_json::Value| {
+        let mut options = Options::default();
+        let result = options.set_all(switches.as_object().unwrap());
+        result.map(|()| options)
+    };
+    let play = set(json!({"PLAY_MODE": true})).unwrap();
+    assert_eq!(play.switches(), Options::default().play_mode().switches());
+    assert!(!play.threat && !play.stand_pat_escapes);
+    assert_eq!(play.ab_explain, 0);
+    // AB_SEE sorts before PLAY_MODE, and still overrides it.
+    let without_see = set(json!({"AB_SEE": false, "PLAY_MODE": true})).unwrap();
+    assert!(!without_see.ab_see && without_see.ab_futility);
+    let off = set(json!({"PLAY_MODE": false})).unwrap();
+    assert_eq!(off.switches(), Options::default().switches());
+    assert!(set(json!({"PLAY_MODE": 1})).is_err());
+}
+
+#[test]
 fn every_switch_reads_back_what_was_set() {
     let defaults = Options::default().switches();
     assert_eq!(defaults.len(), SWITCHES.len());

@@ -240,7 +240,7 @@ def main(argv=None):
     r.add_argument("--jobs", type=int, default=10)
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a search switch")
     r.add_argument("--play", action="store_true",
-                   help="search as games do: no threat search, no explanation pass")
+                   help="search as games do (search::Options::play_mode)")
     p = sub.add_parser("report")
     p.add_argument("rows")
     args = ap.parse_args(argv)
@@ -259,8 +259,7 @@ def main(argv=None):
     switches = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in args.set)}
     search = {}
     if args.play:
-        search["threat"] = False
-        switches.setdefault("AB_EXPLAIN", 0)
+        switches.setdefault("PLAY_MODE", True)
     if switches:
         search["set"] = switches
     with Pool(args.jobs, initializer=init, initargs=(args.stockfish, args.nodes, args.sf11, search)) as pool:

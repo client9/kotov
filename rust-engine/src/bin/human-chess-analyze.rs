@@ -43,7 +43,8 @@ struct Request {
     /// A number in [0, 1) that picks a book move in proportion to its games (weighted play);
     /// leave out for the most popular accepted move.
     book_draw: Option<f64>,
-    /// Search switches by name, e.g. {"LEAF_MATE": false} (Options::set).
+    /// Search switches by name, e.g. {"LEAF_MATE": false} (Options::set_all; PLAY_MODE
+    /// selects the UCI engine's play mode).
     set: serde_json::Map<String, Value>,
     /// Search only these root moves (UCI, as `go searchmoves`); empty: every move.
     root_moves: Vec<String>,
@@ -317,9 +318,7 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
         fallback_all: request.fallback_all,
         ..Options::default()
     };
-    for (name, value) in &request.set {
-        options.set(name, value)?;
-    }
+    options.set_all(&request.set)?;
     if request.switches {
         return Ok(Value::Object(options.switches()));
     }

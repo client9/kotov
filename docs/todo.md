@@ -8,7 +8,8 @@ The ordered backlog, open items only. Why each item matters is in `docs/status.m
 
 How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D z ≥ 2 in play mode
 at 144k nodes (`make bench-positions`), then set E; puzzles for engine changes;
-held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
+held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play mode) and
+`*_ev2.json` (explained mode).
 
 ## Now
 
@@ -20,14 +21,11 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      Faithfulness stays 100% (`bench_explain.py`).
    - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
      rerun its report: which families misjudge the middlegame line ends.
-2. **Switch the confirmed pruning on in play mode.** `STAND_PAT_ESCAPES=False`, `AB_LMR_SF`,
-   `AB_SEE` and `AB_FUTILITY` together: set D z +3.4, set E z +2.8 (`docs/status.md`, log).
-   - **The user decides first:** the explanations need the escapes, so explained mode keeps
-     the current capture search and the two modes may choose different moves.
-   - Before switching it on: the engine's tests in play mode, won endings by hand (a benchmark
-     can't see a won position played badly), nodes per depth.
-   - Then new baselines for sets D and E, and a rating sweep paired with
-     `sweep-20261211-ev2`.
+2. **The rating at a real time control.** The sweep's "about Stockfish's 2500 setting" comes
+   from 0.2 s per move and lopsided scores. `UCI_Elo` is fitted to CCRL Blitz, 120 s + 1 s.
+   - The UCI clock first (item 6), then a game clock in `bench_play.py`, a pilot at 2400,
+     2600 and 2800, and 160 games at each level we score near 50% against.
+   - Then the 0.2 s sweep with the new play mode, paired with `sweep-20261211-ev2`.
    - Separately: do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it
      on the puzzles.
 3. **Search: tune the constants.** About 10 margins and reduction constants are set by hand.
@@ -46,6 +44,9 @@ held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
      ends. The middlegame is 61% of set D's loss.
    - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
      pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
+   - Won endings: played out against full-strength Stockfish, 12 of 70 weren't won (queen
+     against rook; mostly rook endings), by the old and the new search alike (`docs/status.md`,
+     log of 2026-12-12).
    - Look at the fitted middlegame pawn (22): the pawn's value is spread over the pawn
      terms, while the capture code uses 100.
 5. **Speed: profile, then decide on a pawn-structure cache.** The evaluation is 1.45x
