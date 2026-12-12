@@ -19,7 +19,7 @@ build of the engine (e.g. a development clone).
 
 Usage:
     python eval_checks.py lineends [--weights FILE] [--engine PATH]
-    python eval_checks.py bands [--weights FILE] [--control TERM_mobility_knight=0.67] [--n 2500] [--jobs 8]
+    python eval_checks.py bands [--weights FILE] [--control TERM_knight_mobility=0.67] [--n 2500] [--jobs 8]
 """
 
 import argparse
@@ -118,7 +118,7 @@ def main(argv=None):
     ap.add_argument("check", choices=["lineends", "bands"])
     ap.add_argument("--weights")
     ap.add_argument("--engine")
-    ap.add_argument("--control", help="a switch for test 4, e.g. TERM_mobility_knight=0.67")
+    ap.add_argument("--control", help="a switch for test 4, e.g. TERM_knight_mobility=0.67 (a term with weight: an unweighted term changes nothing)")
     ap.add_argument("--n", type=int, default=2500)
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--save")

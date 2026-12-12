@@ -84,11 +84,16 @@ bench-play: $(RUST_BIN)
 	$(PY) bench_play.py --levels 1320 1600 2000 --openings 10
 
 # Blunder report for a match run: make blunder-report RUN=data/played/<run>
-# Game-position benchmark: 1,000 fixed positions from our games vs Stockfish, judged by
-# Stockfish (deterministic, paired). The keep test for changes aimed at games.
-#   make bench-positions SAVE=data/cache/pos_x.json COMPARE=data/cache/pos_head.json
+# Game-position benchmark (docs/status.md, section 3): fixed positions from our games vs
+# Stockfish, judged by Stockfish (deterministic, paired). The keep test for changes aimed at
+# games. Default: set D (the dev set) in play mode at 144k nodes, the baseline's settings,
+# compared with the baseline. Sets A / B: POSITIONS=data/positions/game_positions.json
+# POS_BASE=data/cache/posa_ev2.json (B: game_positions_b.json, posb_ev2.json).
+#   make bench-positions SAVE=data/cache/posd_x.json
+POSITIONS ?= data/positions/game_positions_d.json
+POS_BASE ?= data/cache/posd_ev2.json
 bench-positions: $(RUST_BIN)
-	$(PY) bench_positions.py run --jobs 10 $(if $(SAVE),--save $(SAVE)) $(if $(COMPARE),--compare $(COMPARE))
+	$(PY) bench_positions.py run --positions $(POSITIONS) --set THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000 --jobs 9 $(if $(SAVE),--save $(SAVE)) --compare $(POS_BASE)
 
 blunder-report: $(RUST_BIN)
 	$(PY) blunder_report.py $(RUN)

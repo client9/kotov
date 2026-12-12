@@ -1,0 +1,398 @@
+# Where the engine stands (2026-12-11)
+
+A self-contained account of the engine as it is now, the numbers any change is measured
+against, how changes are tested, what limits the engine, and what has already been tried.
+Read it before changing the search or the evaluation. The ordered backlog is
+`docs/todo.md`.
+
+History is in git, not here:
+- `git show aebce50:docs/plateau.md`: why progress stopped on 2026-12-10, the comparison
+  with Stockfish 11 and Clockwork, and the full log of the evaluation rebuild (steps 0–7,
+  the withdrawn first keep run, the keep run).
+- `git show cc9485d:docs/experiments.md` and `git show cc9485d:docs/experiments-archive.md`:
+  every experiment before 2026-12-10.
+- `docs/plan-eval-rebuild.md`: the rebuild's plan (done). Where it cites
+  `docs/plateau.md`, read the version in git above.
+
+## 1. The engine
+
+- **Search** (`rust-engine/src/search/alphabeta.rs`): alpha-beta over every legal move,
+  with iterative deepening within a node budget. It uses principal-variation search, a
+  transposition table, killers and history, null move, late-move reductions, reverse
+  futility, late-move pruning and a check extension. A capture search runs at the line
+  ends, with "escapes" (a piece left en prise may move away) and a mate-in-1 probe, so that
+  no explained line ends in a hanging piece or a missed mate. The capture search is 69% of
+  the nodes.
+- **Play mode** (`Explain=false`, the UCI default): all the time goes to the decision.
+  **Explained mode** (the reports, the puzzle benchmarks): a threat search first, then the
+  decision, then the generator's top 9 alternatives re-searched with full windows, so each
+  rejected move has an exact score and a main line.
+- **Evaluation** (`rust-engine/src/positional.rs`, weights in `fitted_weights.json`,
+  version 2; rebuilt 2026-12-11):
+  - Named chess concepts, each a term with one or more fitted parameters (a table by rank,
+    count or kind) and a middlegame/endgame pair per parameter, tapered by phase (0–24).
+  - 52 fitted terms, 190 parameters, plus `promotion_next` (a pawn that queens next move;
+    hand-set at 700, outside the fit).
+  - Families:
+    - material (fitted values per piece) and imbalance (knights / rooks with many pawns,
+      the rook pair, the bishop pair);
+    - mobility tables per piece by safe squares;
+    - piece placement by named rules (centralised and rim knights, centralised bishops,
+      long diagonals, outposts, advanced centre and wing pawns);
+    - king safety: an attack curve (danger units, squared in the middlegame), the pawn
+      shelter by file and rank, pawn storms;
+    - threats by attacker and target, hanging pieces, safe pawn pushes that attack;
+    - passed pawns by rank (free path, safe advance, king distances, blockade);
+    - pawn structure (isolated, doubled, backward on open files, connected, islands,
+      holes);
+    - pieces (rook on open files and the 7th, rook behind a passer, minor behind a pawn,
+      trapped rook, bad bishop);
+    - king activity and the endgame terms (centre distance, passer race, rule of the
+      square).
+  - 20 defined terms carry no weight: the old linear terms the tables replaced
+    (`mobility_*`, `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
+    `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`), terms the fit
+    set to zero (`king_corner`, `passed_supported`, `backward_pawns`, `space`,
+    `material_lead`) and `endgame_scaling` (dropped, section 6).
+  - Score in win%: Lichess's curve on `scale × cp`, scale 1.6. The fitted piece values
+    stay near the textbook ones (endgame pawn 86, knight 296, bishop 328, rook 506, queen
+    934). This matters because the search's capture code still uses textbook values (delta
+    pruning, a piece en prise at a line's end, the candidate generator).
+  - Fitted jointly (`fit_eval.py`, `make fit`) to Stockfish 19 at 50k nodes on 241k
+    positions: our own game positions (11k), positions sampled inside our search (110k) and
+    the first 120k Lichess positions. Held-out error 14.0 win%.
+- **Explanations:** every main line ends in a position whose named terms add up to the
+  score (100% faithful on 8,537 lines). The report still lists terms one by one; grouping
+  the 190 parameters by family is open (`docs/todo.md`).
+- **Speed:**
+  - The evaluation takes about 815 ns, 1.45x the previous one's 562 ns.
+  - A search takes 1.2–1.4x the previous engine's time per node: 1.39x in play mode at
+    200k nodes, 1.23x at 2M.
+  - Nodes per depth are unchanged. On 300 set C positions, the median nodes to complete
+    depth 7 / 10 / 13 are 44,810 / 325,481 / 973,923, against 45,397 / 331,625 before.
+  - The UCI engine still turns time into nodes at the previous engine's rate
+    (`NODES_PER_MS_PLAY` 1,900). With `go movetime` a deadline stops the search first, so
+    0.2 s per move is still 0.2 s. With a game clock, the node budget plans about 1.4x the
+    intended time, up to the hard limit (`docs/todo.md`).
+
+## 2. The baseline
+
+The engine at aebce50 (`fitted_weights.json`, fit of 2026-12-11). Saved runs in
+`data/cache/`; compare a change against them with `--compare`.
+
+| benchmark | result | file |
+|---|---|---|
+| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.99 win%: middlegame 2.47, late middlegame 1.68, endgame 1.22; 527 moves lose 10+, 59 lose 30+ | `posd_ev2.json` |
+| Set A / set B (1,000 each), same settings | 1.70 (42 / 5) / 1.73 (47 / 2) | `posa_ev2.json`, `posb_ev2.json` |
+| Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2% | `search_ev2.json` |
+| Puzzles 2,001–4,000 (held-out) | 96.7 / 98.8 / 99.3% | `heldout_ev2.json` |
+| Hard puzzles, dev / held-out (top-1) | 91.2% / 92.6% | `hard_ev2.json`, `hard_heldout_ev2.json` |
+| Endgame puzzles, dev / held-out (top-1) | 93.2% / 93.8% | `endgame_ev2.json`, `endgame_heldout_ev2.json` |
+| Masters January 2024, moves 9–40 (600 positions): Stockfish loss, ours vs the masters' | 2.63 vs 1.20; our move loses 20+ in 2.0% (masters 1.0%); master's move our top-1 / top-5 45.3 / 78.2% | `sf_jan_ev2.json` |
+| Masters February 2024 | 2.55 vs 1.83; 2.2% (1.8%); 49.7 / 80.0% | `sf_feb_ev2.json` |
+| Explanations (1,000 puzzles) | 8,537 / 8,537 lines faithful | |
+| Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
+| Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
+| Games vs Stockfish, play mode, 0.2 s per move, 160 games per level | 1600 93.1%; 2000 86.6% (+324 Elo); 2400 67.2% (+124, 95% +77 .. +177): about Stockfish's 2500 setting. Our moves lose 1.8 win% (middlegame 2.4, late middlegame 1.4, endgame 1.0); 53 blunders (30+) in 17,973 moves | `data/played/sweep-20261211-ev2` |
+
+Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
+- set D 2.25 → 1.99 (z +4.1); A + B pooled z +2.2;
+- puzzles z +3.1, held-out +1.3; hard +2.6 / +1.3; endgame +2.4 / +1.5;
+- masters top-5 73.0 → 78.2% / 78.2 → 80.0%;
+- the same 480 sweep openings: 2000 75.9 → 86.6%, 2400 45.0 → 67.2%; paired by game 131
+  better, 66 worse (z +4.6), about +140 Elo.
+
+Not re-measured since the rebuild: the masters' opening slice (moves 1–12, with the book:
+loss 1.6 against the masters' 0.3 before).
+
+## 3. How a change is tested
+
+The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
+
+- **Game positions** (`bench_positions.py`): our move in fixed positions from our games
+  against Stockfish, judged by Stockfish 19, paired with `--compare`. The sign test counts
+  positions whose loss changed by more than 2 win%.
+  - **Set D** (`game_positions_d.json`, 10,000 positions from a 480-game sweep of the
+    previous engine) is the dev set. It should resolve about 0.07 win% of mean loss at z 2
+    (set C's 0.1 at half the size, scaled by √2; not measured directly). A run
+    takes 10–20 minutes, mostly Stockfish judging the changed moves (cached in
+    `data/cache/stockfish.sqlite`).
+  - **Sets A and B** (1,000 each) confirm, pooled.
+  - **Set C** (5,000) is spent as a dev set: about ten variants were chosen on it. It
+    remains the home of offline tests 2–4.
+  - Standard settings, the baseline's: play mode at 144k nodes, `--set
+    THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000`. A change that alters
+    speed is compared at equal time: scale its node count by its measured time ratio
+    (time 40 positions at 200k nodes, as in the rebuild).
+- **Puzzles** (`bench_search.py`, explained mode at 50k nodes): the first 2,000 to choose,
+  the held-out 2,001–4,000 only after acceptance. Hard and endgame sets the same way.
+- **Masters** (`bench_stockfish.py`) at milestones only.
+- **Evaluation changes have offline tests too** (`eval_checks.py`, `fit_eval.py`); they
+  cost minutes, not hours:
+  1. held-out fit error in win% (`fit_eval.py fit` prints it);
+  2. line-end R² (`eval_checks.py lineends [--weights FILE]`): how much of Stockfish's
+     deep evaluation at our search's line ends the static evaluation explains,
+     scale-free;
+  3. near-ties (`eval_checks.py bands`): the share of positions with 2+ moves within 5
+     win% of the best, by our own scores;
+  4. control stability (`bands --control TERM_knight_mobility=0.67`; the control must scale
+     a term that carries weight, or it changes nothing): the share of chosen
+     moves a small irrelevant change flips.
+
+  Tests 1 and 2 choose between fits; set D decides.
+- **Rating sweeps** (`bench_play.py --play-mode`) are a rating check, not a keep test: the
+  unchanged engine replayed a 60-game sweep 27.5 after 31.5. Two sweeps of the same openings
+  and seed pair game by game, which makes a sweep a test of large effects (2026-12-11:
+  z +4.6). Run with `--jobs 4` or fewer, alone on the machine. More parallel games starve
+  the engines: at 10 games on 10 cores each searched a quarter of its nodes.
+
+**Pitfalls learned:**
+- **Never test by order agreement with Stockfish** (decided by the user, 2026-12-10).
+  Picking a different move, or ranking near-equal moves in a different order, isn't wrong
+  in itself. Test by Stockfish's loss on the move we play.
+- **Churn is large.** A control change that should do nothing (knight mobility x0.67)
+  changes about 22% of the chosen moves (21.8% now, 22.7% with the previous evaluation),
+  with as many better as worse. A real gain must exceed that churn, which is why set D is
+  10,000 positions.
+- **Selected positions flatter any change.** Positions chosen because the engine blundered
+  there improve under any perturbation (regression to the mean): 6–8 of 31 sweep blunders
+  were "fixed" by neutral changes. Use the control on selected positions.
+- **Benchmarks can't see a won position played badly.** A move that keeps a win loses
+  almost nothing by Stockfish's measure. The first rebuild passed every benchmark while
+  refusing to promote in K+P v K (section 6). Check won endings by hand (the tests in
+  `rust-engine/tests/` now do) after any evaluation change.
+- **Build from the commit being measured.** An engine built from a stale branch once
+  overstated a gap 2–3x. `rust_client.py` refuses a stale build of the main tree, but not
+  an engine passed with `HUMAN_CHESS_ENGINE`.
+- **Don't rebuild while a benchmark runs:** later steps of a chained run load the new
+  binary.
+
+## 4. What limits the engine now
+
+- **Middlegame choices.** The middlegame is now most of the loss:
+  - set D: middlegame 2.47 against endgame 1.22;
+  - sweep: 37 of the 53 blunders are middlegame moves;
+  - masters: our moves lose 2.6 against the masters' 1.2–1.8.
+
+  Before the rebuild, half of our losses of 5+ were misjudged line ends and half search
+  errors (`loss_causes.py --play`, set C, 2026-12-08). Not yet re-measured with the new
+  evaluation: it tells whether the next step is search or evaluation.
+- **Search efficiency.** Measured with the previous evaluation (2026-12-10, `uci_depths.py`,
+  the same 300 set C positions, median nodes to complete a depth):
+
+  | depth | 4 | 7 | 10 |
+  |---|---|---|---|
+  | ours (now) | 4,590 | 44,810 | 325,481 |
+  | Stockfish 11 | 413 | 3,430 | 23,802 |
+  | Clockwork | 297 | 2,558 | 16,751 |
+
+  - Ours needs about 14x Stockfish 11's nodes and 20x Clockwork's per depth.
+  - Move quality at equal nodes (set A): Stockfish 11 loses 2.01 at 13k nodes and 1.33 at
+    50k; Clockwork the same, 2.04 / 1.32.
+  - Ours: 1.70 at 144k nodes, Stockfish 11's quality at about 24k (6x the nodes). With the
+    previous evaluation, our 200k matched their 11.5k (17x).
+  - So the evaluation closed much of the gap; the search is the larger part of what is
+    left.
+  - Raw speed (`bench`, one thread): Stockfish 11 5.1M nodes per second, the previous
+    engine 2.0M (now about 1.4x slower per node), Clockwork 0.95M (an ARM build without
+    its SIMD).
+  - Where our nodes go: the capture search is 69% (3.05 nodes per line end, 0.95 of them
+    escapes, plus 2.9 uncounted mate probes). A plain capture search costs 1.5 per line
+    end. Pruning is light: 0.37 reduced moves per interior node, no aspiration windows,
+    ProbCut, razoring or singular extensions, no history in the reductions.
+  - Untested hypothesis: pruning is only as safe as the static evaluation it trusts.
+    Futility, reverse futility, null move and late-move pruning all trust the static
+    score. With the previous evaluation, everything beyond late-move pruning gained
+    0.1–0.8 ply and no play. Those switches still exist (section 7), and the evaluation is
+    now at Stockfish 11's static quality on our line ends. Retesting them is the cheapest
+    next experiment (`docs/todo.md`).
+- **Near-ties.** Before the rebuild, 79% of positions had 2+ moves within 5 win% of our
+  best. Stockfish's own top two moves are that close in 79% of game positions, so a band
+  this wide is mostly real. What was wrong was inside the band:
+  - our pick lost 2.87, a random pick from the band 4.87, the band's best by Stockfish
+    0.75;
+  - Stockfish's spread over the same moves was 1.5x ours.
+
+  The rebuild improved the choice inside the band (set D) but hardly narrowed it (76.6%),
+  and the choice is still about as easy to flip (test 4: 21.8% against 22.7%).
+- **Known evaluation oddities:**
+  - `promotion_next` (700) is outside the fit and the promotion cap. With the pawn on a7
+    in K+P v K, the candidate generator lists king moves before a8=Q (the search plays
+    a8=Q).
+  - The fitted middlegame pawn is worth 22: the pawn's value is spread over the pawn
+    terms (centre, advance, connected). The capture code uses 100.
+  - Endgame scaling is dropped. Drawish endings (opposite bishops, rook endings with
+    pawns on one wing) have no term.
+- **Leaving the book:** before the rebuild, moves 9–12 were as weak as before the book
+  existed. Not re-measured.
+
+## 5. Comparison with Stockfish 11 and Clockwork
+
+Stockfish 11 (2020) has the last hand-written Stockfish evaluation. Clockwork
+(`/Users/nickg/projects/Clockwork`, github.com/official-clockwork/Clockwork, AGPL-3.0) is a
+collaborative engine aiming to pass Stockfish 11 with a hand-crafted evaluation.
+- **Licences:** Clockwork is AGPL-3.0 and Stockfish GPL-3.0. Study them for ideas and
+  structure; never copy their code or tuned values.
+
+| | ours | Stockfish 11 | Clockwork |
+|---|---|---|---|
+| Evaluation parameters | 190 fitted (middlegame/endgame pairs) | on the order of 1,000 | ~1,350 (670 pairs) |
+| Piece placement | named rules | piece-square tables | piece-square tables (368 pairs) |
+| King safety | danger units, squared; shelter and storm tables | danger units, squared | ring attacks, shelter and storm tables, through a sigmoid |
+| Endgame scaling | none (dropped) | scale factors | "winnable" plus scaling |
+| Tuning | jointly, to Stockfish 19's evaluations (projected Adam, in win%) | SPSA in games over years | jointly, to its own self-play game results (autograd, AdamW) |
+| Search constants | ~10, set by hand, never tuned | many, SPSA-tuned | 104, SPSA-tuned |
+| Pruning | PVS, TT, null move, reductions, reverse futility (depth ≤ 3), late-move pruning | adds aspiration, razoring, futility, ProbCut, singular extensions, history in reductions, SEE pruning | adds the same, plus multicut and double / triple extensions |
+| Capture search | captures + escapes + mate probe (3.05 nodes per line end) | captures (+ checks at its first ply) | captures |
+| Set A loss at equal nodes | 1.70 at 144k | 1.33 at 50k, ~1.70 at ~24k | 1.32 at 50k |
+
+Builds used for the measurements are in scratch space: Stockfish 11 at
+`/tmp/claude-501/sf11/stockfish11`, Clockwork 4194bd6 at
+`/tmp/claude-501/clockwork/src-4194bd6/clockwork`. Section 7 says how to rebuild them if
+the scratch space was cleared.
+
+## 6. Refitting the evaluation: what the rebuild taught
+
+`make fit` reproduces the bundled weights:
+1. `fit_eval.py export` counts every parameter for both sides (`human-chess-analyze
+   --export-params`, cached in `data/cache/fit/`).
+2. `fit_eval.py fit` fits them by Adam with projection after each step:
+   - each parameter keeps its chess sign;
+   - tables stay monotone where chess says so;
+   - the mobility tables are anchored;
+   - passed-pawn bonuses are capped.
+
+The training data: `eval_corpus.py` builds the corpora (`data/cache/corpus/`); labels are
+in `data/cache/labels.sqlite`, Stockfish 19 at 50k nodes, 1.13M positions.
+
+What went wrong in the first fit, and why the settings are what they are:
+- **Mates and big scores must be in the training** (`--all-labels`). The loss is in win%,
+  which saturates in won positions, and the first fit never saw one: a pawn on a7 was
+  worth more than a queen, and the engine didn't promote.
+- **Anchor the mobility tables** (`fit_eval.ANCHORS`: knight 4, bishop 6, rook 7, queen 13
+  squares at 0). A piece is in exactly one entry of its table, so unanchored tables absorb
+  the piece values (an endgame bishop came out at 45).
+- **Cap the passer bonuses** (`fit_eval.PASSER_BONUSES`): a 7th-rank passer's bonuses stay
+  below queen minus pawn minus 100.
+- **Keep the scale near 1.6**, so the fitted piece values stay near the textbook values the
+  capture code uses. At scale 0.5 they came out 2.5x larger, and a hanging piece was
+  undercharged 2.5x.
+- **Don't drown our positions in Lichess positions.** Line-end R² by the number of Lichess
+  positions in the fit: 0.488 with 60k or 120k, 0.485 with 300k, 0.475 with all 1M.
+  Lichess positions come from human games, ours from our search.
+- **Endgame scaling** (6 features, code kept, weight 0): it scaled K+Q v K to a sixth.
+  Restricted to small leads, it put its weight on "few pawns" and K+R v K scored +282.
+  It was neutral on the endgame puzzles. A version that only scales known drawish endings
+  is open.
+- **Choosing fits:** tests 1 and 2 only. Set D decides once, at the end; puzzles never
+  choose.
+- Line-end R² by family (fit of 162k positions; the step numbers are `fit_eval.STEPS`):
+  - the previous evaluation 0.227;
+  - its terms refit to Stockfish 0.336;
+  - adding material, mobility tables and placement 0.371;
+  - the king attack curve, shelter and storm 0.426;
+  - threats, passed pawns, structure and pieces 0.489;
+  - space and endgame scaling 0.488.
+
+## 7. Tools and reproduction
+
+- **Game positions:**
+  `bench_positions.py run --positions data/positions/game_positions_d.json --set
+  THREAT_SEARCH=False --set AB_EXPLAIN=0 --set AB_NODES=144000 --jobs 9 --save out.json
+  --compare data/cache/posd_ev2.json`. Sets A / B: `game_positions.json` /
+  `game_positions_b.json` against `posa_ev2.json` / `posb_ev2.json`.
+- **Puzzles:** `bench_search.py data/puzzles_bench.csv --limit 2000 --jobs 9 --save
+  out.json --compare data/cache/search_ev2.json`. Held-out: `--offset 2000 --limit 2000`
+  against `heldout_ev2.json`. Hard: `data/puzzles_hard.csv`, `--limit 800`, then `--offset
+  800 --limit 800`. Endgame: `data/puzzles_endgame.csv`, 2,000 + 2,000.
+- **Masters:** `bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast
+  --positions 600 --jobs 9 --save out.json` (February: `broadcast_2024-02.pgn`).
+- **Explanations:** `bench_explain.py data/puzzles_bench.csv --limit 1000 --jobs 9`.
+- **Rating sweep, paired with the baseline:** `bench_play.py --play-mode --levels 1600 2000
+  2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 10 hours.
+  Pair it with `sweep-20261211-ev2` by game index (same opening and colour).
+- **A candidate without rebuilding:** `HUMAN_CHESS_WEIGHTS=path` (any weights file
+  version); `--set TERM_<key>=factor` scales one term; `HUMAN_CHESS_ENGINE=path` runs
+  another engine build (e.g. a clone with a code change) under every Python tool.
+- **Nodes per depth and where nodes go:** `search_stats.py --positions
+  data/positions/game_positions_c.json --n 300 --set AB_NODES=2000000 --set
+  THREAT_SEARCH=False` (9 minutes). The same for another UCI engine: `uci_depths.py ENGINE`.
+- **Another engine on the game positions:** `bench_positions.py run --uci PATH --go
+  nodes=N`.
+- **Causes of losses** (line end misjudged or search error, with Stockfish 11's view):
+  `loss_causes.py run <saved bench_positions run> --play --set AB_NODES=144000 --sf11
+  <stockfish11> --save out.json`, then `loss_causes.py report out.json`.
+- **Search-shape switches** (off by default, for retesting): `AB_LMR_SF`, `AB_RFP_DEPTH`,
+  `AB_NULL_SF`, `AB_FUTILITY`, `AB_SEE`, `AB_COUNTER`, `QS_ORDER`, `QS_SAFE_ESCAPES`,
+  `QS_DELTA`, `STAND_PAT_ESCAPES=False` (a plain capture search, +0.8 ply).
+  `rust_client.switches()` lists them all.
+- **Building Clockwork** (commit 4194bd6, natively on Apple Silicon, without `cmake`):
+  1. `git archive 4194bd6` into a scratch folder.
+  2. Clone `github.com/87flowers/lps` at the commit in `vendor/lps_commit.txt` into
+     `vendor/lps`.
+  3. Delete the unused x86 includes at the top of `src/movepick.cpp`.
+  4. Write `gen/util/version.cpp` from `src/util/version.cpp.in`.
+  5. Compile with `clang++ -std=c++20 -O3 -DNDEBUG -mcpu=native -flto -Isrc
+     -Ivendor/lps/include -Ivendor/Pyrrhic`: every `src/*.cpp` except `evaltune_main.cpp`,
+     plus `src/tuning/{graph,value}.cpp`, `gen/util/version.cpp` and
+     `vendor/Pyrrhic/tbprobe.cpp`.
+  6. Check: `clockwork bench` must print 11,536,935 nodes.
+- **Stockfish 11:** build from the `sf_11` tag. Check: `bench` prints 5,156,767 nodes.
+
+## 8. Tried and not kept
+
+Details are in the git history above. Items marked † were tried only with the previous
+evaluation. They may deserve a retest now, since the reasons they failed (an evaluation
+that couldn't separate moves) no longer hold to the same degree.
+
+- **Search, kept:**
+  - alpha-beta over every move (replaced a candidate tree of 3–5 moves per ply);
+  - late-move pruning;
+  - play mode;
+  - exact capture-search speed-ups;
+  - check extension, repetition as a draw, the opening book;
+  - stand-pat escapes and the leaf mate probe (needed by the explanations).
+- **Search, neutral:**
+  - futility pruning †, SEE pruning †, margins x2 †;
+  - Stockfish-11-style reductions †, null move †, reverse futility to depth 6 †;
+  - counter-move and continuation history †;
+  - a plain capture search † (+0.8 ply, z +0.2);
+  - captures before escapes †, SEE-safe escapes †, delta pruning in the capture search †;
+  - an evaluation cache † (1.04x);
+  - deepening close calls; generator order inside alpha-beta.
+- **Evaluation, before the rebuild:** single new linear terms (double attack, fork threat,
+  loose pieces, passer with the king in front, hunted queen, restrained passers) and
+  reweightings of the old terms. They reshuffled near-ties. Four reweighting methods found
+  a flat optimum: a static fit, a line-end fit, coordinate descent on games, and
+  `tune_eval.py` with Stockfish's value of every move. The rebuild replaced this line of
+  work: refined concepts, fitted jointly.
+- **Rebuild variants:**
+  - endgame scaling (above);
+  - all 1M Lichess positions (worse on our line ends);
+  - scale 0.5 (piece values off the textbook scale).
+
+## 9. Log since 2026-12-11
+
+Record every experiment here, including negative results. Write what was changed, what was
+decided in advance, the numbers (mean loss, 10+ / 30+, better / worse, z) and the verdict.
+Update section 2 when a change is kept.
+
+### 2026-12-11: Baseline re-measured for this document
+
+- Nodes per depth with the new evaluation (300 set C positions, 2M nodes): unchanged from
+  the previous engine. Depth 7 / 10 / 13 median 44,810 / 325,481 / 973,923.
+- Time per node: 1.23x the previous weights at 2M nodes (100 positions; 164 s against
+  202 s, run side by side).
+- Line-end R² of the bundled weights: 0.480 (Stockfish 11's static evaluation 0.491; the
+  previous evaluation 0.227).
+- Tests 3 and 4 on the bundled weights (set C's even half, explained mode at 50k nodes,
+  `data/cache/bands_ev2.json`):
+  - near-ties: 76.6% of 2,495 positions have 2+ moves within 5 win% of the best (3.46
+    moves in the band); the previous evaluation had 79.0% (3.55);
+  - control: knight mobility x0.67 changes 21.8% of 2,500 moves (previously 22.7%).
+  - The old control, `TERM_mobility_knight=0.67`, now changes 0.0%: it scales a replaced
+    term that carries no weight. The new control scales the knight mobility table. The two
+    perturbations are not identical: the table is anchored at 0 for four squares, so the
+    same factor moves fewer centipawns.
+  - Reading: the choice among near-equal moves is better (set D) but no more stable. A
+    perturbation of one term still flips one move in five.

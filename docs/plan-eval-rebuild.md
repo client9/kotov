@@ -3,10 +3,12 @@
 Status (2026-12-11): done and kept. Steps 0–7 ran; the bundled evaluation is step 5's terms
 without endgame scaling (dropped: it scaled won pawnless endings down, and it was neutral on
 the endgame puzzles), with the fixes the first keep run showed were needed (mobility anchors,
-a promotion cap, scale 1.6, mates in the training). Open: explanations grouped by family in
-the report, a pawn-structure cache, `promotion_next` outside the fit, the old terms' code. Results: `docs/plateau.md`, "Log
-since 2026-12-10". Why: `docs/plateau.md` (section 2.1 near-ties, section 3.1 the
-evaluation, section 4 the comparison with Stockfish 11 and Clockwork).
+a promotion cap, scale 1.6, mates in the training). The engine as it is now, and the open
+items: `docs/status.md` and `docs/todo.md`. This plan is kept as a record. Its references to
+`docs/plateau.md` mean the version in git, `git show aebce50:docs/plateau.md`: the results
+of every step ("Log since 2026-12-10") and why the rebuild was chosen (section 2.1
+near-ties, section 3.1 the evaluation, section 4 the comparison with Stockfish 11 and
+Clockwork).
 
 Tools: `eval_corpus.py` (training positions and their Stockfish labels), `fit_eval.py` (the
 joint fit; `--step N` fits step N's terms), `eval_checks.py` (tests 2-4), set D

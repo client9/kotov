@@ -1,54 +1,90 @@
 # To do
 
-Since 2026-12-10 the work is the evaluation rebuild, `docs/plan-eval-rebuild.md` (decided by
-the user; why: `docs/plateau.md`). The items below come from before that decision. Read the
-plan before starting any of them.
+The ordered backlog, open items only. Why each item matters is in `docs/status.md`
+(section 4: what limits the engine; section 8: what was tried). When an item is done:
+- its results go to `docs/status.md` ("Log since 2026-12-11");
+- if kept, the baseline goes to `docs/status.md` section 2 and to `CLAUDE.md`;
+- the item leaves this list.
 
-Open work only, in order. When an item is done: results go to `docs/plateau.md` ("Log since 2026-12-10"), the
-current state to `CLAUDE.md`, and the item leaves this list. Don't rebuild the engine
-(`make rust`, or a make target that rebuilds it) while a benchmark runs: later steps of a
-chained run would load the new binary.
-
-How a change is judged (CLAUDE.md, "Rule for keeping a change"): game-position set C
-(5,000, the dev set) z >= 2, then sets A + B pooled; puzzles 1-2,000 for engine changes;
-held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
+How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D z ≥ 2 in play mode
+at 144k nodes (`make bench-positions`), then sets A + B pooled; puzzles for engine changes;
+held-out sets only after acceptance. Baselines: `data/cache/*_ev2.json`.
 
 ## Now
 
-1. **Trim the capture search further.** Done 2026-12-07: exact speed-ups (decision
-   1.41 -> 2.01M nodes/s, play mode 1,900 nodes per ms); captures before escapes
-   (`QS_ORDER`) neutral. Left (each a few %): `gives_check` from per-position check
-   squares (7%), the evaluation's `side_counts` (20%), position copies (9%); the
-   capture search is still ~74% of nodes. `QS_DELTA` z -0.7, `QS_SAFE_ESCAPES` z +0.8.
-2. **New evaluation knowledge, not weights.** Reweighting the existing terms is done: four
-   ways (static fit, line-end fit, search-tuned on the old tree, search-tuned with a
-   Stockfish table of every move, `tune_eval.py`, 2026-12-08) found nothing; the weights
-   are on a flat optimum for the search's choices, and per-position effects of a weight
-   change are chaotic (sign flips between search modes). Next: new terms for what the
-   evaluation lacks, each tested with `tune_eval.py score` in both modes (`--explained`),
-   trials fixed in advance, then the benchmark: the SF11-style terms built at weight 0
-   (`threat_by_pawn`, `threat_by_lesser`, `hanging`, `king_danger`, `restricted_pieces`),
-   nonlinear mobility, and the line-end misjudgments found before (passer with the enemy
-   king in front, fork threats, loose pieces).
-3. **Endgame judgement.** Our weakest puzzle themes; near-ties in endgames are misjudged
-   line ends. Concepts: opposition / key squares, zugzwang, outside passed pawn, rook
-   behind a passer, wrong-coloured bishop, opposite-coloured bishops, knight vs passers.
-   Test on the endgame puzzle sets and set C's endgame positions.
-4. **Rating sweep**: done 2026-12-08 in play mode (`bench_play.py --play-mode --levels 1600
-   2000 2400 --openings 40 --seed 7`, ~50 min): 93.8 / 76.9 / 50.6%, about Stockfish's 2400
-   setting. Repeat at milestones.
+1. **Retest the search's pruning on the new evaluation.**
+   - With the previous evaluation, every pruning beyond late-move pruning gained 0.1–0.8
+     ply and no play. The untested reason: pruning trusts the static score, and that score
+     couldn't separate moves. It can now (line-end R² 0.227 → 0.480).
+   - The switches exist; fix the list before running, one set D run each, play mode at
+     144k:
+     - `STAND_PAT_ESCAPES=False`: a plain capture search, +0.8 ply. Play mode only: the
+       explanations need the escapes;
+     - `AB_FUTILITY`;
+     - `AB_SEE`;
+     - `AB_LMR_SF`;
+     - `AB_NULL_SF`;
+     - `AB_RFP_DEPTH=6`.
+   - Six variants on one set: a single z just above 2 may be chance, so confirm on A + B
+     before keeping. If two help, test them together.
+2. **Measure what the middlegame losses are now.** `loss_causes.py --play` on set D's
+   losses of 5+: misjudged line ends against search errors (before the rebuild: about half
+   each). This decides between items 1 / 6 and 5 / 7 for the next round.
+3. **Recalibrate the UCI time-to-nodes rates** (`NODES_PER_MS_PLAY` 1,900 and
+   `NODES_PER_MS` 450 in `rust-engine/src/bin/human-chess-uci.rs`). They were measured on
+   the previous evaluation. With a game clock the engine plans about 1.4x its intended
+   time, up to the hard limit (`go movetime` is unaffected: its deadline stops the
+   search). Measure nodes per ms in both modes; update the constants and the unit test.
+4. **Pawn-structure cache.** The evaluation is 1.45x slower than before (815 ns against
+   562). Cache the pawn-only terms (passed-pawn shape, isolated, doubled, backward,
+   connected, islands, holes, shelter and storm files) by pawn hash. The scores must be
+   identical (golden fixtures unchanged). Then set D at equal time.
+5. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
+   terms it should say "king safety −1.8 (attack curve, shelter)". Give each term a
+   family in the data layer (the comments in `positional.rs`'s term list already group
+   them: material, imbalance, mobility, placement, king safety, threats, passed pawns,
+   structure, pieces) and present the families in `report.rs`. Faithfulness stays 100%
+   (`bench_explain.py`).
+6. **Search constants tuned against our evaluation.** About 10 margins and reduction
+   constants are set by hand, some after Stockfish 11, never tuned. Tune them on set D
+   positions or by SPSA on games; confirm on A + B. After item 1.
+
+## Next
+
+7. **Evaluation, second round:**
+   - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
+     pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
+   - Scaling for drawish endings only (opposite bishops, rook endings with all pawns on
+     one wing, wrong-coloured bishop). The general endgame scaling scaled won pawnless
+     endings down (`docs/status.md`, section 6).
+   - Fresh training positions from the new engine's games (`sweep-20261211-ev2`, 17,973
+     of our moves) and its search, then refit. Choose between fits by tests 1–2 only.
+   - Look at the fitted middlegame pawn (22): the pawn's value is spread over the pawn
+     terms, while the capture code uses 100.
+8. **Remove the replaced terms' code.** 15 old linear terms carry no weight: `mobility_*`,
+   `king_shield`, `king_zone_attacks`, `king_open_files`, `passed_pawns`,
+   `passed_advance`, `threat_by_*`, `king_danger`, `restricted_pieces`, `material_lead`.
+   - Some are still read: the old candidate tree's mechanics test runs with
+     `tests/fixtures/weights_v1.json`, and the material-mode explanation reads the king
+     terms. Retire or adapt those first.
+   - Also retire `fit_weights.py`, which reads only version-1 files.
+9. **A new dev set when set D is spent.** Build set E from the new engine's sweep
+   (`bench_positions.py build`) after about ten variants have been chosen on set D.
 
 ## Later
 
-- **Explained play at less cost.** The explanation pass takes 61% of a move's time and
-  doesn't improve the move; play mode (`Explain=false`) gives the decision 3x the nodes.
-  An explanation pass at a fraction of the decision's cost would let explained play lose
-  less.
+- **Explained play at less cost.** The explanation pass takes about 60% of a move's time
+  and doesn't improve the move. An explanation pass at a fraction of the decision's cost
+  would let explained play lose less.
+- **Refresh `docs/chess-concepts.md`:** its puzzle accuracy per theme and the concepts'
+  statuses predate alpha-beta and the rebuilt evaluation (threats, passed pawns, king
+  safety and structure are now fitted terms). Re-run the per-theme accuracy on the current
+  engine.
 - **Tactics we don't name** (`docs/chess-concepts.md`): pins and skewers, overloaded
   defender / removing the defender, back-rank weakness, batteries aimed at the king. First
   measure how often they appear after the refutation in our big losses.
-- **Quiet-move concepts:** backward pawn, weak squares, pawn majority, space, blockade.
-- **Leaving the book** (moves 9-12 are as weak as before the book).
+- **Leaving the book** (moves 9–12 were as weak as before the book; re-measure with
+  `bench_stockfish.py --plies 0-23`).
 - **Salience rules for the feature report** (imbalance, urgency, actionability,
   sensitivity), and the waiting side's threats when in check.
 - **Play games** (`docs/plan-games.md`): export to Lichess / a web page, optional Lichess
@@ -56,9 +92,6 @@ held-out sets only after acceptance. Baselines: `data/cache/*_lmp.json`.
 
 ## Parked
 
-- Win% scale is compressed (EVAL_SCALE 0.5), so "roughly equal" covers bigger real gaps.
-  Decided: leave it (`gap_study.py`, 2026-12-07: Stockfish calls 79% of set A equal too;
-  rescaling lowers agreement).
 - Ideas from the old candidate tree (double attack, quiet moves never generated, reply
   ordering oddities): the alpha-beta search searches every move, so they no longer apply
-  as diagnosed; see `docs/plateau.md` section 8 (and `git show cc9485d:docs/experiments.md`, section 3) before reviving one.
+  as diagnosed (`git show cc9485d:docs/experiments.md`, section 3).
