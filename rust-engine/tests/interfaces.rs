@@ -310,3 +310,18 @@ fn the_text_report_shows_the_structure_and_plans() {
         "{text}"
     );
 }
+
+#[test]
+fn a_timed_move_in_play_mode_still_plays_the_book() {
+    // Checking the book moves must end before the hard time limit, or the book's choice is
+    // lost. The info line after the book's choice names the move played.
+    let mut engine = Engine::new();
+    for go in ["go movetime 500", "go wtime 10000 btime 10000"] {
+        let started = Instant::now();
+        engine.send("position startpos moves e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4");
+        engine.send(go);
+        let lines = engine.until("bestmove");
+        assert!(started.elapsed() < Duration::from_millis(1000), "{lines:?}");
+        assert_eq!(lines.last().unwrap(), "bestmove g8f6", "{lines:?}");
+    }
+}

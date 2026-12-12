@@ -35,9 +35,11 @@ const MIN_NODES: usize = 5_000;
 const MAX_NODES: usize = 30_000_000;
 
 /// When play mode's decision stops: the time the move should take, less a little for
-/// finishing and sending it.
-fn decision_time(budget_ms: u64) -> Duration {
-    Duration::from_millis(budget_ms - (budget_ms / 10).min(5))
+/// finishing and sending it. In a book position a third of that: checking the book moves
+/// takes about as long again, and running into the hard limit would lose the book's choice.
+fn decision_time(budget_ms: u64, in_book: bool) -> Duration {
+    let time = Duration::from_millis(budget_ms - (budget_ms / 10).min(5));
+    if in_book { time / 3 } else { time }
 }
 
 enum Event {
@@ -370,9 +372,10 @@ impl Engine {
         }
         let started = Instant::now();
         let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
+        let in_book = self.use_book && Book::bundled().lookup(self.game.position()).is_some();
         let decide_by = budget_ms
             .filter(|_| !self.explain && go.nodes.is_none())
-            .and_then(|ms| started.checked_add(decision_time(ms)));
+            .and_then(|ms| started.checked_add(decision_time(ms, in_book)));
         let id = self.next_id;
         self.next_id += 1;
         let stop = Arc::new(AtomicBool::new(false));
@@ -426,7 +429,7 @@ impl Engine {
                 }),
                 root_moves: root_moves.as_deref(),
                 cancelled: Some(&cancelled),
-                time_up: Some(&time_up),
+                time_up: decide_by.is_some().then_some(&time_up),
                 on_depth: Some(&mut on_depth),
             };
             let result = analyze_with(&game, weights, options, extras);
@@ -620,7 +623,11 @@ mod tests {
         let go = Go::parse(&["movetime", "100"]);
         Engine::alphabeta_limits(&go, Some(100), false, &mut options);
         assert_eq!(options.ab_nodes, MAX_NODES);
-        assert_eq!(decision_time(100), Duration::from_millis(95));
-        assert_eq!(decision_time(8), Duration::from_millis(8));
+        assert_eq!(decision_time(100, false), Duration::from_millis(95));
+        assert_eq!(decision_time(8, false), Duration::from_millis(8));
+        assert_eq!(
+            decision_time(100, true),
+            Duration::from_micros(31_666) + Duration::from_nanos(666)
+        );
     }
 }

@@ -1038,10 +1038,10 @@ fn apply_book(
     let mut accepted = Vec::new();
     let mut rejected = Vec::new();
     for candidate in &position.moves {
-        let row = ranked
-            .iter()
-            .find(|row| row.mv == candidate.mv)
-            .expect("searched book move");
+        // A book move the clock left no time to search is neither accepted nor rejected.
+        let Some(row) = ranked.iter().find(|row| row.mv == candidate.mv) else {
+            continue;
+        };
         let loss = best - row.win;
         if loss <= max_loss {
             accepted.push((candidate.mv, candidate.games));

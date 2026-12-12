@@ -548,6 +548,30 @@ Results:
   (2400); one rating fitted to all three is 2436 and fits them badly. Lopsided scores don't
   rate us; the levels must be near 50%.
 
+### 2026-12-12: Rating pilot at 120 s + 1 s, and the book under a clock
+
+`data/played/pilot-20261212-120+1` (194521c, 20 games per level, 82 minutes, no time losses):
+
+| level | W-D-L | score |
+|---|---|---|
+| 2400 | 19-0-1 | 95.0% |
+| 2600 | 12-7-1 | 77.5% |
+| 2800 | 4-7-9 | 37.5% |
+
+- One rating fitted to all three: 2777 (95% 2700 .. 2854). It only chooses the levels for
+  the full run: 2700 and 2800 are nearest 50%. It isn't comparable with the sweep's 2436:
+  the time control, the pruning and the clock handling all changed.
+- Our moves lose 1.1 win% (middlegame 1.4), 4 blunders (30+) in 2,554 moves.
+- **A fault it showed:** 72 of our moves took 7 to 12.8 s against a plan of at most 6.8. In a
+  book position the decision is followed by a check of each book move, each with the
+  decision's whole budget. That ran into the hard time limit, which also discards the book's
+  choice, so timed play-mode games (the earlier sweeps too) mostly didn't play the book.
+- **Fixed:** in book positions the decision gets a third of the time, and the book moves
+  together as many nodes as it took. On the pilot's 10 openings the engine now plays a book
+  move every time, in 0.08 s of 0.2 and 3.6 s of 6.8. Fixed-node results are unchanged.
+- Still open: explained mode has the same fault under a clock (12.3 s of a planned 6.8 in book
+  positions).
+
 ### 2026-12-12: Set E, a confirmation set
 
 `data/positions/game_positions_e.json`: 8,155 positions from `sweep-20261211-ev2`, all the

@@ -40,6 +40,8 @@ use crate::{
 
 /// No check extensions past this ply (keeps perpetual-check lines finite).
 const MAX_EXTENSION_PLY: i32 = 40;
+/// The least an alternative is searched when the clock ended the decision.
+const MIN_ALTERNATIVE_NODES: u64 = 1_000;
 /// Reverse futility margin per ply of depth, in centipawns.
 const FUTILITY_MARGIN: i32 = 120;
 
@@ -796,8 +798,16 @@ pub(super) fn analyze(
                 alternatives.push(root.mv);
             }
         }
+        // Each alternative may use the decision's node budget. When the clock ended the
+        // decision there is none: the alternatives (play mode's book moves) then share as
+        // many nodes as the decision took.
+        let each = if time_up.is_some() {
+            (stats.decision_nodes / alternatives.len().max(1) as u64).max(MIN_ALTERNATIVE_NODES)
+        } else {
+            budget
+        };
         for mv in alternatives {
-            if let Some(line) = search.single(position, mv, explain_depth, budget)? {
+            if let Some(line) = search.single(position, mv, explain_depth, each)? {
                 ranked.push(row(position, &roots, mv, line, scale));
             }
         }
