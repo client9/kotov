@@ -377,6 +377,12 @@ impl<'a> AlphaBeta<'a> {
             Vec::new()
         };
         let best_move = entry.and_then(|entry| entry.mv);
+        let depth = if self.options.ab_iir && best_move.is_none() && depth >= 4 {
+            self.stats.iir += 1;
+            depth - 1
+        } else {
+            depth
+        };
         let mut moves: Vec<(i32, Move)> = legal
             .iter()
             .map(|&mv| {
@@ -459,7 +465,16 @@ impl<'a> AlphaBeta<'a> {
                     } else {
                         reduction(depth, index)
                     };
-                    r = (table - i32::from(pv)).clamp(0, depth - 2);
+                    let history = if self.options.ab_lmr_history > 0 {
+                        let mut h = self.history[Self::history_index(position, mv)];
+                        if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
+                            h += self.continuation[prev * PIECE_TO + piece_to(position, mv)];
+                        }
+                        (h / self.options.ab_lmr_history).clamp(-2, 2)
+                    } else {
+                        0
+                    };
+                    r = (table - i32::from(pv) - history).clamp(0, depth - 2);
                 }
                 let zero = Window {
                     alpha: -window.alpha - 1,
@@ -526,18 +541,18 @@ impl<'a> AlphaBeta<'a> {
         Ok(line)
     }
 
-    /// One iteration over the root moves (best first; the new best moves to the front).
+    /// One iteration over the root moves (best first; the new best moves to the front)
+    /// within `window`: a score at or below its alpha is an upper bound, at or above its beta
+    /// a lower bound (the iteration stops there).
     fn root(
         &mut self,
         position: &Chess,
         depth: i32,
         moves: &mut [Move],
+        mut window: Window,
     ) -> Result<Line, Cancelled> {
         self.path.clear();
-        let mut window = Window {
-            alpha: -INF,
-            beta: INF,
-        };
+        let (alpha, beta) = (window.alpha, window.beta);
         let mut best: Option<(Line, usize)> = None;
         for index in 0..moves.len() {
             let mv = moves[index];
@@ -564,14 +579,69 @@ impl<'a> AlphaBeta<'a> {
             let score = -line.score;
             if best.as_ref().is_none_or(|(best, _)| score > best.score) {
                 let line = line.with_parent(Ply::Move(mv));
-                self.partial = Some(line.clone());
+                // Only an exact score is a decision if the budget runs out.
+                if score > alpha && score < beta {
+                    self.partial = Some(line.clone());
+                }
                 best = Some((line, index));
-                window.alpha = score;
+                window.alpha = window.alpha.max(score);
+            }
+            if window.alpha >= beta {
+                break;
             }
         }
         let (line, index) = best.expect("root moves");
         moves[..=index].rotate_right(1);
         Ok(line)
+    }
+
+    /// One iteration, first within an aspiration window around `previous` (the last
+    /// iteration's score), widened until the score falls inside it.
+    fn root_aspirated(
+        &mut self,
+        position: &Chess,
+        depth: i32,
+        moves: &mut [Move],
+        previous: Option<i32>,
+    ) -> Result<Line, Cancelled> {
+        let full = Window {
+            alpha: -INF,
+            beta: INF,
+        };
+        let half = self.options.ab_aspiration;
+        let Some(previous) =
+            previous.filter(|&score| half > 0 && depth >= 4 && !is_mate_score(score))
+        else {
+            return self.root(position, depth, moves, full);
+        };
+        let mut delta = half;
+        let mut window = Window {
+            alpha: previous - delta,
+            beta: previous + delta,
+        };
+        loop {
+            let line = self.root(position, depth, moves, window)?;
+            // After four failures the window opens fully on that side.
+            let open = |delta: i32| delta > 8 * half;
+            if line.score <= window.alpha {
+                self.stats.aspiration_fails += 1;
+                delta *= 2;
+                window.alpha = if open(delta) {
+                    -INF
+                } else {
+                    line.score - delta
+                };
+            } else if line.score >= window.beta {
+                self.stats.aspiration_fails += 1;
+                delta *= 2;
+                window.beta = if open(delta) { INF } else { line.score + delta };
+            } else {
+                return Ok(line);
+            }
+            if window.alpha == -INF && window.beta == INF {
+                return self.root(position, depth, moves, full);
+            }
+        }
     }
 
     /// The score for the side to move at the root after `mv` and then the opponent's
@@ -718,7 +788,8 @@ pub(super) fn analyze(
     if !moves.is_empty() {
         for depth in 1..=options.ab_depth.max(1) {
             search.partial = None;
-            match search.root(position, i32::from(depth), &mut moves) {
+            let previous = decision.as_ref().map(|line| line.score);
+            match search.root_aspirated(position, i32::from(depth), &mut moves, previous) {
                 Ok(line) => {
                     completed = depth;
                     // From here there is a searched move to play.

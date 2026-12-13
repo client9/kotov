@@ -181,6 +181,15 @@ pub struct Options {
     pub ab_null_base: i32,
     pub ab_null_div: i32,
     pub ab_null_step: i32,
+    /// Aspiration windows: from depth 4 each iteration first searches this half-width
+    /// around the previous score (doubled on each failure); 0 = off (a full window).
+    pub ab_aspiration: i32,
+    /// Internal iterative reduction: a node at depth 4+ without a best move from the
+    /// transposition table is searched a ply shallower.
+    pub ab_iir: bool,
+    /// History in the reductions: a late quiet move is reduced `history / ab_lmr_history`
+    /// plies less (at most 2 either way); 0 = off.
+    pub ab_lmr_history: i32,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
     /// search results); 1 = as fitted.
     pub term_scales: [f64; TERM_COUNT],
@@ -245,6 +254,9 @@ impl Default for Options {
             ab_null_base: 3,
             ab_null_div: 4,
             ab_null_step: 370,
+            ab_aspiration: 0,
+            ab_iir: false,
+            ab_lmr_history: 0,
             term_scales: [1.0; TERM_COUNT],
         }
     }
@@ -348,6 +360,9 @@ switches! {
     "AB_NULL_BASE" => ab_null_base: int,
     "AB_NULL_DIV" => ab_null_div: positive,
     "AB_NULL_STEP" => ab_null_step: positive,
+    "AB_ASPIRATION" => ab_aspiration: int,
+    "AB_IIR" => ab_iir: flag,
+    "AB_LMR_HISTORY" => ab_lmr_history: int,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -584,6 +599,9 @@ pub struct SearchStats {
     pub futility_cutoffs: u64,
     /// Moves skipped near the leaves: futility, move count, losing captures.
     pub futility_pruned: u64,
+    /// Internal iterative reductions, and aspiration windows that failed.
+    pub iir: u64,
+    pub aspiration_fails: u64,
     pub move_count_pruned: u64,
     pub see_pruned: u64,
     pub null_tries: u64,
