@@ -75,7 +75,8 @@ The baseline: the evaluation rebuilt on 2026-12-11, play mode's pruning of 2026-
 
 | benchmark | result |
 |---|---|
-| Games vs Stockfish (play mode as a GUI plays it, 0.2 s per move each, 160 games per level, `data/played/sweep-20261211-ev2`) | 1600 93.1%; 2000 86.6% (+324 Elo); **2400 67.2%** (+124, 95% +77 .. +177): about Stockfish's 2500 setting (`UCI_Elo` scale, not a human rating). Our moves lose 1.8 win% (middlegame 2.4, endgame 1.0); 53 blunders (30+) in 17,973 moves. Previous engine on the same openings: 93.1 / 75.9 / 45.0% (paired z +4.6) |
+| **Rating** (play mode, 120 s + 1 s, 160 games each against Stockfish 2700 and 2800, 2026-12-12) | **2813 on Stockfish's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10; not a human rating |
+| Games vs Stockfish before play mode's pruning and the clock fix (0.2 s per move each, 160 games per level, `data/played/sweep-20261211-ev2`) | 1600 93.1%; 2000 86.6% (+324 Elo); **2400 67.2%** (+124, 95% +77 .. +177): about Stockfish's 2500 setting (`UCI_Elo` scale, not a human rating). Our moves lose 1.8 win% (middlegame 2.4, endgame 1.0); 53 blunders (30+) in 17,973 moves. Previous engine on the same openings: 93.1 / 75.9 / 45.0% (paired z +4.6) |
 | Game positions, play mode at 144k nodes | set D (dev, 10,000) mean loss 1.85 (middlegame 2.25, endgame 1.18), 485 losing 10+, 40 losing 30+; set E (confirmation) 1.91; set A 1.64; set B 1.63 |
 | Puzzles, first 2,000, explained at 50k nodes (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2%; held-out 2,001–4,000: 96.7 / 98.8 / 99.3% |
 | Hard / endgame puzzles (top-1, dev / held-out) | 91.2 / 92.6%; 93.2 / 93.8% |

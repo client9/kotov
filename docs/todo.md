@@ -21,16 +21,15 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play 
      Faithfulness stays 100% (`bench_explain.py`).
    - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
      rerun its report: which families misjudge the middlegame line ends.
-2. **The rating at a real time control.** The sweep's "about Stockfish's 2500 setting" comes
-   from 0.2 s per move and lopsided scores. `UCI_Elo` is fitted to CCRL Blitz, 120 s + 1 s.
-   - The pilot scored 95 / 77.5 / 37.5% against 2400 / 2600 / 2800, so: 160 games each at 2700
-     and 2800, `bench_play.py --play-mode --clock 120+1 --openings 80 --jobs 4` (about 7
-     hours, the machine idle).
+2. **Follow-ups of the pruning and the rating** (2813 at 120 s + 1 s, `docs/status.md`).
+   - The 0.2 s sweep with the new play mode, paired with `sweep-20261211-ev2` (about 2 hours):
+     how much the pruning, clock and book fixes gained together.
    - Explained mode under a clock overruns its plan in book positions and loses the book's
      choice (fixed in play mode, `docs/status.md`, log of 2026-12-12).
-   - Then the 0.2 s sweep with the new play mode, paired with `sweep-20261211-ev2`.
-   - Separately: do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it
-     on the puzzles.
+   - Do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it on the
+     puzzles.
+   - Optional: games against full-strength engines with published CCRL Blitz ratings near
+     2800, an independent check of the scale.
 3. **Search: tune the constants.** About 10 margins and reduction constants are set by hand.
    - Use SPSA on games, or positions outside sets D and E. One margin is known: x0.31 on both
      futility margins was no better (z −1.7).

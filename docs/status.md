@@ -99,7 +99,8 @@ compare a change against them with `--compare`.
 | Explanations (1,000 puzzles) | 8,537 / 8,537 lines faithful | |
 | Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
-| Games vs Stockfish, play mode, 0.2 s per move, 160 games per level | 1600 93.1%; 2000 86.6% (+324 Elo); 2400 67.2% (+124, 95% +77 .. +177): about Stockfish's 2500 setting. Our moves lose 1.8 win% (middlegame 2.4, late middlegame 1.4, endgame 1.0); 53 blunders (30+) in 17,973 moves | `data/played/sweep-20261211-ev2` |
+| **Rating**, play mode at 120 s + 1 s, 160 games per level (20a1494, 2026-12-12) | **2813 on Stockfish 19's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10: 66.9% against 2700, 50.6% against 2800. Our moves lose 1.1 win% (middlegame 1.3, late middlegame 0.9, endgame 0.8); 13 blunders (30+) in 14,734 judged moves | `data/played/rating-20261212-120+1` |
+| Games vs Stockfish before the pruning and the clock fix, play mode, 0.2 s per move, 160 games per level | 1600 93.1%; 2000 86.6% (+324 Elo); 2400 67.2% (+124, 95% +77 .. +177): about Stockfish's 2500 setting. Our moves lose 1.8 win% (middlegame 2.4, late middlegame 1.4, endgame 1.0); 53 blunders (30+) in 17,973 moves | `data/played/sweep-20261211-ev2` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
 - set D 2.25 → 1.99 (z +4.1); A + B pooled z +2.2;
@@ -571,6 +572,27 @@ Results:
   move every time, in 0.08 s of 0.2 and 3.6 s of 6.8. Fixed-node results are unchanged.
 - Still open: explained mode has the same fault under a clock (12.3 s of a planned 6.8 in book
   positions).
+
+### 2026-12-12: The rating at 120 s + 1 s
+
+`bench_play.py --play-mode --clock 120+1 --levels 2700 2800 --openings 80 --seed 11 --jobs 4`
+at 20a1494 (7.8 hours), `data/played/rating-20261212-120+1`:
+
+| level | W-D-L | score | rating it implies |
+|---|---|---|---|
+| 2700 | 83-48-29 | 66.9% | 2822 |
+| 2800 | 46-70-44 | 50.6% | 2804 |
+
+- **2813 (95% 2782 .. 2843)**, about Skill Level 10 (10.0 .. 10.9). Resampling whole openings
+  gives the same range. The two levels agree, unlike the old sweep's.
+- No time losses; no move over its plan (longest 6.8 s): the clock and book fixes hold.
+- We score 66% with White and 52% with Black over both levels.
+- **What it isn't:** a human or Lichess rating. `UCI_Elo` approximates the CCRL Blitz list,
+  and all the opponents are weakened Stockfish. The range covers chance only. Four games at
+  once cost each engine 13% of its speed (909 nodes per ms against 1,045), which makes it
+  slightly low if anything.
+- It doesn't say how much today's changes gained: the sweep's 2436 was at 0.2 s per move, with
+  the old pruning and the book mostly lost. The paired 0.2 s sweep would.
 
 ### 2026-12-12: Set E, a confirmation set
 
