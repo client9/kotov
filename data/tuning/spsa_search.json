@@ -1,0 +1,11 @@
+{
+  "AB_RFP_MARGIN": {"start": 120, "min": 40, "max": 300, "c_end": 12, "r_end": 0.002},
+  "AB_FUT_BASE": {"start": 100, "min": 0, "max": 400, "c_end": 20, "r_end": 0.002},
+  "AB_FUT_SLOPE": {"start": 150, "min": 30, "max": 400, "c_end": 15, "r_end": 0.002},
+  "AB_LMP_BASE": {"start": 5, "min": 1, "max": 15, "c_end": 1, "r_end": 0.002},
+  "AB_SEE_SLOPE": {"start": 100, "min": 20, "max": 300, "c_end": 12, "r_end": 0.002},
+  "AB_LMR_BASE": {"start": 0.5, "min": 0.0, "max": 1.5, "c_end": 0.08, "r_end": 0.002, "int": false},
+  "AB_LMR_DIV": {"start": 1.65, "min": 1.0, "max": 3.5, "c_end": 0.1, "r_end": 0.002, "int": false},
+  "AB_NULL_BASE": {"start": 3, "min": 1, "max": 5, "c_end": 0.6, "r_end": 0.002},
+  "AB_NULL_DIV": {"start": 4, "min": 2, "max": 8, "c_end": 0.6, "r_end": 0.002}
+}

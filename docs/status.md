@@ -673,3 +673,28 @@ bundle was).
   `AB_ASPIRATION=30`, `AB_IIR` and `AB_LMR_HISTORY=40` cost 0.997-1.004x per node.
 - A transposition table hashed by the Zobrist key itself (no SipHash) was exact and 0.5%
   faster: not kept.
+- **Second screening, on top of `AB_COUNTER`** (50k nodes):
+
+  | B adds | pairs | Elo (95%) | verdict |
+  |---|---|---|---|
+  | `AB_ASPIRATION=30` | 239 | +46 (+23 .. +70) | gain |
+  | `QS_DELTA` | 1,600 | +10.5 (+1 .. +20) | undecided again (LLR +2.26); with the first run, 3,200 pairs at about +10.6 |
+  | `AB_LMR_HISTORY=40` | 1,600 | +8.9 (−1 .. +19) | undecided |
+  | `AB_IIR` | 1,600 | +1 (−9 .. +11) | no gain |
+
+- **Third screening.** Aspiration at 150k nodes (on top of `AB_COUNTER`): +79 (+47 .. +112)
+  in 132 pairs, so the gain grows with the nodes. The window, on top of `AB_COUNTER`,
+  `AB_ASPIRATION=30` and `QS_DELTA`: 15 −12 (−27 .. +3), 60 −13.5 (−29 .. +2); 30 stays.
+  `AB_LMR_HISTORY=40` on that base +4 (−5 .. +14) in 1,600 pairs: dropped.
+- Aspiration's gain is larger than its depth (+0.19 ply at 144k, about a tenth of a doubling
+  against the half doubling +79 Elo implies). Not yet explained.
+- **Bundle so far:** `AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA`; 1.023x time per node (40
+  set C positions at 200k). Set D at equal time (140,800 nodes against 144k):
+
+  | run | mean loss | middlegame / late / endgame | 10+ / 30+ | better / worse | z |
+  |---|---|---|---|---|---|
+  | set D | 1.85 → 1.74 | 2.25 → 2.17 / 1.61 → 1.44 / 1.18 → 1.06 | 485 → 440 / 40 → 34 | 693 / 563 | +3.7 |
+  | set E (the one confirmation run) | 1.91 → 1.85 | 2.39 → 2.29 / 1.48 → 1.42 / 0.87 → 0.92 | 394 → 388 / 32 → 29 | 584 / 520 | +1.9 |
+
+  **Not confirmed:** set E falls just short of z 2, so the bundle isn't switched on. Next:
+  SPSA on the constants over this bundle, then the larger bundle on sets D and E.
