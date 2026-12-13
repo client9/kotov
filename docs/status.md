@@ -340,6 +340,10 @@ What went wrong in the first fit, and why the settings are what they are:
 - **A candidate without rebuilding:** `HUMAN_CHESS_WEIGHTS=path` (any weights file
   version); `--set TERM_<key>=factor` scales one term; `HUMAN_CHESS_ENGINE=path` runs
   another engine build (e.g. a clone with a code change) under every Python tool.
+- **Self-play** (search changes, screening): `selfplay.py match --a SETTINGS --b SETTINGS
+  --nodes 50000 --pairs 1600 --sprt 0 10 --jobs 10` (switches as `NAME=VALUE,...`; at most
+  an hour). Tuning: `selfplay.py spsa --params FILE --steps N`. Openings:
+  `data/cache/selfplay_openings.json` (`selfplay.py openings`, 14 minutes).
 - **Nodes per depth and where nodes go:** `search_stats.py --positions
   data/positions/game_positions_c.json --n 300 --set AB_NODES=2000000 --set
   THREAT_SEARCH=False` (9 minutes). The same for another UCI engine: `uci_depths.py ENGINE`.
@@ -633,3 +637,39 @@ out-of-book positions of 39 of its 80 openings that aren't in sets A–D. Baseli
   shared.
 - It has more middlegame than set D (57% against 49%), so its mean loss is higher. Compare
   only within a set.
+
+### 2026-12-13: Search round: self-play as the instrument, first screening
+
+Item 3 of `docs/todo.md`. Set D resolves about 0.07 win%, about 0.4 of a node doubling; single
+search constants and techniques are usually worth less. So changes are screened by self-play
+first (`selfplay.py`) and confirmed together, as a bundle, on sets D and E (as the pruning
+bundle was).
+
+- **Tools:** the search's constants are switches (`AB_RFP_MARGIN`, `AB_FUT_BASE`,
+  `AB_FUT_SLOPE`, `AB_FUT_DEPTH`, `AB_PRUNE_DEPTH`, `AB_LMP_BASE`, `AB_SEE_SLOPE`,
+  `AB_LMR_BASE`, `AB_LMR_DIV`, `AB_LMR_MIN_DEPTH`, `AB_NULL_BASE`, `AB_NULL_DIV`,
+  `AB_NULL_STEP`; defaults the old constants: fixtures and set D's first 1,000 moves
+  unchanged). The UCI option `Set` (`NAME=VALUE,...`) applies switches over play mode.
+  `selfplay.py`: our engine against itself at a fixed node count per move (the same games
+  whatever the load, so all 10 cores play), 1,658 balanced openings of 8-10 plies, each
+  played with both colours (a pair); Elo with a 95% interval from the pairs, an SPRT, and
+  SPSA. New switches, off by default: `AB_ASPIRATION` (half-width; aspiration windows from
+  depth 4), `AB_IIR`, `AB_LMR_HISTORY` (divisor: a late quiet move is reduced history /
+  divisor plies less, at most 2 either way).
+- **Calibration:** 100k against 50k nodes per move, 600 pairs: **+160 Elo per doubling**
+  (95% +143 .. +179). A 1,000-pair match resolves about ±15 Elo, a tenth of a doubling.
+  Equal time: 1% more time per node costs about 2.3 Elo.
+- **Screening at 50k nodes, against play mode** (SPRT 0 against +10 Elo, at most 1,600 pairs;
+  time per node from 40 set C positions at 200k, idle machine):
+
+  | B (switch) | pairs | Elo (95%) | verdict | time per node |
+  |---|---|---|---|---|
+  | `AB_NULL_SF` with `AB_NULL_STEP=116` | 476 | −21 (−40 .. −3) | worse | |
+  | `AB_NULL_SF` (step 370) | 468 | −22 (−40 .. −3) | worse | |
+  | `AB_RFP_DEPTH=6` | 621 | −2 (−11 .. +7) | no gain | |
+  | `AB_COUNTER` | 1,097 | +16.5 (+4 .. +29) | gain | 1.015x (about −3.5 Elo) |
+  | `QS_DELTA` | 1,600 | +10.8 (+1 .. +20) | undecided (LLR +2.32) | 1.010x |
+
+  `AB_ASPIRATION=30`, `AB_IIR` and `AB_LMR_HISTORY=40` cost 0.997-1.004x per node.
+- A transposition table hashed by the Zobrist key itself (no SipHash) was exact and 0.5%
+  faster: not kept.
