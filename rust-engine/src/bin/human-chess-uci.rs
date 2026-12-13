@@ -119,6 +119,9 @@ struct Engine {
     weighted: bool,
     explain: bool,
     depth: u8,
+    /// Search switches set by the `Set` option (`NAME=VALUE,NAME=VALUE`; for tuning and
+    /// experiments), applied over the mode's settings at each `go`.
+    overrides: Vec<(String, serde_json::Value)>,
     full_depth_times: VecDeque<Duration>,
     next_id: u64,
     active: Option<Job>,
@@ -133,6 +136,7 @@ impl Default for Engine {
             // Play mode by default (2026-12-07): the time goes to the decision.
             explain: false,
             depth: DEFAULT_DEPTH,
+            overrides: Vec::new(),
             full_depth_times: VecDeque::new(),
             next_id: 0,
             active: None,
@@ -230,6 +234,7 @@ impl Engine {
                     "option name Book type check default true",
                     "option name BookChoice type combo default popular var popular var weighted",
                     "option name Explain type check default false",
+                    "option name Set type string default none",
                     "uciok",
                 ] {
                     send(out, message)?;
@@ -240,7 +245,11 @@ impl Engine {
                 self.stop(out)?;
                 self.game = Game::default();
             }
-            ["setoption", "name", name, "value", value] => self.option(name, value),
+            ["setoption", "name", name, "value", value] => {
+                if let Some(problem) = self.option(name, value) {
+                    send(out, &format!("info string {problem}"))?;
+                }
+            }
             ["position", args @ ..] => {
                 self.stop(out)?;
                 match parse_position(args) {
@@ -267,7 +276,8 @@ impl Engine {
         Ok(true)
     }
 
-    fn option(&mut self, name: &str, value: &str) {
+    /// Applies a `setoption`; a problem with its value is returned for an `info string`.
+    fn option(&mut self, name: &str, value: &str) -> Option<String> {
         let value = value.to_ascii_lowercase();
         match name.to_ascii_lowercase().as_str() {
             "depth" => {
@@ -288,8 +298,35 @@ impl Engine {
                     self.explain = enabled;
                 }
             }
+            "set" => return self.set_overrides(&value).err(),
             _ => {}
         }
+        None
+    }
+
+    /// The `Set` option: `NAME=VALUE` pairs separated by commas (`none` clears them), each a
+    /// switch of `Options::set` with a JSON value. All or nothing: on any bad pair the
+    /// previous overrides stay.
+    fn set_overrides(&mut self, value: &str) -> Result<(), String> {
+        let mut overrides = Vec::new();
+        let mut check = Options::default();
+        for pair in value
+            .split(',')
+            .filter(|pair| !pair.is_empty() && *pair != "none")
+        {
+            let (name, raw) = pair
+                .split_once('=')
+                .ok_or_else(|| format!("Set: {pair} is not NAME=VALUE"))?;
+            let name = name.to_ascii_uppercase();
+            let value: serde_json::Value =
+                serde_json::from_str(raw).map_err(|_| format!("Set: {pair}: not a JSON value"))?;
+            check
+                .set(&name, &value)
+                .map_err(|problem| format!("Set: {problem}"))?;
+            overrides.push((name, value));
+        }
+        self.overrides = overrides;
+        Ok(())
     }
 
     /// The tree's depth, the hard time limit, and the time the move should take (ms).
@@ -367,6 +404,9 @@ impl Engine {
         if options.alphabeta {
             if !self.explain {
                 options = options.play_mode();
+            }
+            for (name, value) in &self.overrides {
+                options.set(name, value).expect("checked by set_overrides");
             }
             Self::alphabeta_limits(&go, budget_ms, self.explain, &mut options);
         }
@@ -581,6 +621,25 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_option_overrides_switches_all_or_nothing() {
+        let mut engine = Engine::default();
+        assert_eq!(engine.option("Set", "AB_NULL_STEP=116,ab_lmr_div=1.8"), None);
+        assert_eq!(
+            engine.overrides,
+            vec![
+                ("AB_NULL_STEP".to_owned(), serde_json::json!(116)),
+                ("AB_LMR_DIV".to_owned(), serde_json::json!(1.8)),
+            ]
+        );
+        // A bad pair keeps the previous overrides.
+        assert!(engine.option("Set", "AB_NULL_DIV=0").is_some());
+        assert!(engine.option("Set", "NO_SUCH_SWITCH=1").is_some());
+        assert_eq!(engine.overrides.len(), 2);
+        assert_eq!(engine.option("Set", "none"), None);
+        assert!(engine.overrides.is_empty());
+    }
 
     #[test]
     fn increment_cannot_spend_time_that_has_not_been_added_to_the_clock() {

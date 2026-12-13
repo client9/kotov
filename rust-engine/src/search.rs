@@ -157,6 +157,30 @@ pub struct Options {
     /// Alpha-beta: null move from depth 2, reduced by a further ply per 370 cp (Stockfish
     /// 11's 185 in our centipawns) the static evaluation is above beta, at most 3.
     pub ab_null_sf: bool,
+    /// Alpha-beta's tunable constants (centipawns, plies, move counts). Reverse futility:
+    /// skip a node whose static evaluation is `ab_rfp_margin` per ply above beta.
+    pub ab_rfp_margin: i32,
+    /// Futility pruning up to `ab_fut_depth`: a quiet move is skipped when the static
+    /// evaluation plus `ab_fut_base + ab_fut_slope x depth` can't reach alpha.
+    pub ab_fut_base: i32,
+    pub ab_fut_slope: i32,
+    pub ab_fut_depth: u8,
+    /// Move-count, futility and SEE pruning apply up to this depth.
+    pub ab_prune_depth: u8,
+    /// Move-count pruning: quiet moves after `ab_lmp_base + depth²` are skipped.
+    pub ab_lmp_base: i32,
+    /// SEE pruning: captures losing more than `ab_see_slope x depth` are skipped.
+    pub ab_see_slope: i32,
+    /// `AB_LMR_SF`'s reductions: `ab_lmr_base + ln(depth) x ln(index) / ab_lmr_div`, from
+    /// `ab_lmr_min_depth`.
+    pub ab_lmr_base: f64,
+    pub ab_lmr_div: f64,
+    pub ab_lmr_min_depth: u8,
+    /// Null move: reduced by `ab_null_base + depth / ab_null_div` (and with `AB_NULL_SF` a
+    /// ply per `ab_null_step` above beta, at most 3).
+    pub ab_null_base: i32,
+    pub ab_null_div: i32,
+    pub ab_null_step: i32,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
     /// search results); 1 = as fitted.
     pub term_scales: [f64; TERM_COUNT],
@@ -208,6 +232,19 @@ impl Default for Options {
             ab_lmr_sf: false,
             ab_rfp_depth: 3,
             ab_null_sf: false,
+            ab_rfp_margin: 120,
+            ab_fut_base: 100,
+            ab_fut_slope: 150,
+            ab_fut_depth: 2,
+            ab_prune_depth: 3,
+            ab_lmp_base: 5,
+            ab_see_slope: 100,
+            ab_lmr_base: 0.5,
+            ab_lmr_div: 1.65,
+            ab_lmr_min_depth: 3,
+            ab_null_base: 3,
+            ab_null_div: 4,
+            ab_null_step: 370,
             term_scales: [1.0; TERM_COUNT],
         }
     }
@@ -298,6 +335,19 @@ switches! {
     "AB_LMR_SF" => ab_lmr_sf: flag,
     "AB_RFP_DEPTH" => ab_rfp_depth: small,
     "AB_NULL_SF" => ab_null_sf: flag,
+    "AB_RFP_MARGIN" => ab_rfp_margin: int,
+    "AB_FUT_BASE" => ab_fut_base: int,
+    "AB_FUT_SLOPE" => ab_fut_slope: int,
+    "AB_FUT_DEPTH" => ab_fut_depth: small,
+    "AB_PRUNE_DEPTH" => ab_prune_depth: small,
+    "AB_LMP_BASE" => ab_lmp_base: int,
+    "AB_SEE_SLOPE" => ab_see_slope: int,
+    "AB_LMR_BASE" => ab_lmr_base: number,
+    "AB_LMR_DIV" => ab_lmr_div: number,
+    "AB_LMR_MIN_DEPTH" => ab_lmr_min_depth: small,
+    "AB_NULL_BASE" => ab_null_base: int,
+    "AB_NULL_DIV" => ab_null_div: positive,
+    "AB_NULL_STEP" => ab_null_step: positive,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -313,6 +363,15 @@ mod read {
 
     pub fn small(value: &Value) -> Option<u8> {
         value.as_u64().and_then(|n| u8::try_from(n).ok())
+    }
+
+    pub fn int(value: &Value) -> Option<i32> {
+        value.as_i64().and_then(|n| i32::try_from(n).ok())
+    }
+
+    /// A divisor: an integer of at least 1.
+    pub fn positive(value: &Value) -> Option<i32> {
+        int(value).filter(|&n| n >= 1)
     }
 
     pub fn width(value: &Value) -> Option<usize> {

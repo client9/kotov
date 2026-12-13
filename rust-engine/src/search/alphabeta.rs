@@ -42,25 +42,6 @@ use crate::{
 const MAX_EXTENSION_PLY: i32 = 40;
 /// The least an alternative is searched when the clock ended the decision.
 const MIN_ALTERNATIVE_NODES: u64 = 1_000;
-/// Reverse futility margin per ply of depth, in centipawns.
-const FUTILITY_MARGIN: i32 = 120;
-
-/// Futility pruning: a quiet move at `depth` (1-2) is skipped when the static evaluation
-/// plus this can't reach alpha.
-fn futility_margin(depth: i32) -> i32 {
-    100 + 150 * depth
-}
-
-/// Move-count pruning: quiet moves after this many at `depth` (1-3) are skipped.
-fn move_count_limit(depth: i32) -> usize {
-    (5 + depth * depth) as usize
-}
-
-/// Losing captures (by static exchange) worse than this at `depth` (1-3) are skipped.
-fn see_limit(depth: i32) -> i32 {
-    -100 * depth
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
     Exact,
@@ -126,9 +107,10 @@ fn reduction(depth: i32, index: usize) -> i32 {
     (0.75 + f64::from(depth).ln() * (index as f64).ln() / 2.25) as i32
 }
 
-/// `AB_LMR_SF`: Stockfish 11's reduction table (about 0.6 x ln(depth) x ln(move number)).
-fn reduction_sf(depth: i32, index: usize) -> i32 {
-    (0.5 + f64::from(depth).ln() * (index as f64).ln() / 1.65) as i32
+/// `AB_LMR_SF`: Stockfish 11's reduction table (about 0.6 x ln(depth) x ln(move number);
+/// `AB_LMR_BASE` 0.5, `AB_LMR_DIV` 1.65).
+fn reduction_sf(options: &Options, depth: i32, index: usize) -> i32 {
+    (options.ab_lmr_base + f64::from(depth).ln() * (index as f64).ln() / options.ab_lmr_div) as i32
 }
 
 /// A move's piece and destination, for the counter-move and continuation tables.
@@ -332,7 +314,8 @@ impl<'a> AlphaBeta<'a> {
         if quiet_node {
             let stand = self.searcher.evaluate(position).score;
             static_eval = Some(stand);
-            let margin = (f64::from(FUTILITY_MARGIN * depth) * self.options.ab_margin_scale) as i32;
+            let margin = (f64::from(self.options.ab_rfp_margin * depth)
+                * self.options.ab_margin_scale) as i32;
             if self.options.ab_rfp
                 && depth <= i32::from(self.options.ab_rfp_depth)
                 && stand - margin >= window.beta
@@ -348,10 +331,11 @@ impl<'a> AlphaBeta<'a> {
                 && has_pieces(position)
                 && let Some(after) = pass(position)
             {
+                let base = self.options.ab_null_base + depth / self.options.ab_null_div;
                 let r = if self.options.ab_null_sf {
-                    3 + depth / 4 + ((stand - window.beta) / 370).min(3)
+                    base + ((stand - window.beta) / self.options.ab_null_step).min(3)
                 } else {
-                    3 + depth / 4
+                    base
                 };
                 self.stats.null_tries += 1;
                 self.path.push(Some(key));
@@ -411,7 +395,7 @@ impl<'a> AlphaBeta<'a> {
             // Near the leaves, off the main line, once a move has a score that isn't a
             // mate against us: skip moves that can't matter.
             let prunable = index > 0
-                && depth <= 3
+                && depth <= i32::from(self.options.ab_prune_depth)
                 && best
                     .as_ref()
                     .is_some_and(|(line, _)| !(is_mate_score(line.score) && line.score < 0));
@@ -419,7 +403,7 @@ impl<'a> AlphaBeta<'a> {
                 if self.options.ab_see
                     && mv.is_capture()
                     && !mv.is_promotion()
-                    && static_exchange_legal(position, mv) < see_limit(depth)
+                    && static_exchange_legal(position, mv) < -self.options.ab_see_slope * depth
                 {
                     self.stats.see_pruned += 1;
                     continue;
@@ -428,15 +412,16 @@ impl<'a> AlphaBeta<'a> {
                     let mut next = position.clone();
                     next.play_unchecked(mv);
                     if !next.is_check() {
-                        if self.options.ab_lmp && index >= move_count_limit(depth) {
+                        if self.options.ab_lmp
+                            && index >= (self.options.ab_lmp_base + depth * depth).max(0) as usize
+                        {
                             self.stats.move_count_pruned += 1;
                             continue;
                         }
+                        let margin = self.options.ab_fut_base + self.options.ab_fut_slope * depth;
                         if self.options.ab_futility
-                            && depth <= 2
-                            && stand
-                                + (f64::from(futility_margin(depth)) * self.options.ab_margin_scale)
-                                    as i32
+                            && depth <= i32::from(self.options.ab_fut_depth)
+                            && stand + (f64::from(margin) * self.options.ab_margin_scale) as i32
                                 <= window.alpha
                         {
                             self.stats.futility_pruned += 1;
@@ -462,7 +447,7 @@ impl<'a> AlphaBeta<'a> {
                 let mut r = 0;
                 let first_reduced = if self.options.ab_lmr_sf && !pv { 1 } else { 3 };
                 if self.options.ab_lmr
-                    && depth >= 3
+                    && depth >= i32::from(self.options.ab_lmr_min_depth)
                     && index >= first_reduced
                     && quiet
                     && !in_check
@@ -470,7 +455,7 @@ impl<'a> AlphaBeta<'a> {
                     && !self.is_killer(ply, mv)
                 {
                     let table = if self.options.ab_lmr_sf {
-                        reduction_sf(depth, index)
+                        reduction_sf(&self.options, depth, index)
                     } else {
                         reduction(depth, index)
                     };
