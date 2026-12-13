@@ -22,8 +22,6 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play 
    - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
      rerun its report: which families misjudge the middlegame line ends.
 2. **Follow-ups of the pruning and the rating** (2813 at 120 s + 1 s, `docs/status.md`).
-   - The 0.2 s sweep with the new play mode, paired with `sweep-20261211-ev2` (about 2 hours):
-     how much the pruning, clock and book fixes gained together.
    - Explained mode under a clock overruns its plan in book positions and loses the book's
      choice (fixed in play mode, `docs/status.md`, log of 2026-12-12).
    - Do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it on the

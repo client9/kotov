@@ -100,7 +100,7 @@ compare a change against them with `--compare`.
 | Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
 | **Rating**, play mode at 120 s + 1 s, 160 games per level (20a1494, 2026-12-12) | **2813 on Stockfish 19's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10: 66.9% against 2700, 50.6% against 2800. Our moves lose 1.1 win% (middlegame 1.3, late middlegame 0.9, endgame 0.8); 13 blunders (30+) in 14,734 judged moves | `data/played/rating-20261212-120+1` |
-| Games vs Stockfish before the pruning and the clock fix, play mode, 0.2 s per move, 160 games per level | 1600 93.1%; 2000 86.6% (+324 Elo); 2400 67.2% (+124, 95% +77 .. +177): about Stockfish's 2500 setting. Our moves lose 1.8 win% (middlegame 2.4, late middlegame 1.4, endgame 1.0); 53 blunders (30+) in 17,973 moves | `data/played/sweep-20261211-ev2` |
+| Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e9ff378, 2026-12-12) | 1600 98.4%; 2000 88.8% (+359 Elo); 2400 70.6% (+152, 95% +104 .. +206); one rating fitted to all three 2498 (95% 2452 .. 2544). Our moves lose 1.6 win% (middlegame 2.0, late middlegame 1.2, endgame 1.1); 55 blunders (30+) in 16,956 moves. Before the pruning and the clock and book fixes (`sweep-20261211-ev2`): 93.1 / 86.6 / 67.2%, 2436; paired by game 96 better, 72 worse (z +1.85) | `data/played/sweep-20261212-play2` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
 - set D 2.25 → 1.99 (z +4.1); A + B pooled z +2.2;
@@ -333,7 +333,7 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Rating sweep, paired with the baseline:** `bench_play.py --play-mode --levels 1600 2000
   2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 2 hours
   (the last one's game files span 1.7).
-  Pair it with `sweep-20261211-ev2` by game index (same opening and colour).
+  Pair it with `sweep-20261212-play2` by game index (same opening and colour).
 - **A rating:** `bench_play.py --play-mode --clock 120+1 --levels L1 L2 --openings 80 --jobs 4`,
   at levels we score near 50% against. The machine has 4 fast cores: no more than 4 games at
   once, and nothing else running.
@@ -592,7 +592,31 @@ at 20a1494 (7.8 hours), `data/played/rating-20261212-120+1`:
   once cost each engine 13% of its speed (909 nodes per ms against 1,045), which makes it
   slightly low if anything.
 - It doesn't say how much today's changes gained: the sweep's 2436 was at 0.2 s per move, with
-  the old pruning and the book mostly lost. The paired 0.2 s sweep would.
+  the old pruning and the book mostly lost. The paired 0.2 s sweep (next entry) does.
+
+### 2026-12-12: The 0.2 s sweep after the pruning, clock and book fixes
+
+`bench_play.py --play-mode --levels 1600 2000 2400 --openings 80 --seed 11 --jobs 4` at e9ff378
+(engine as 20a1494), `data/played/sweep-20261212-play2`, paired by game index with
+`sweep-20261211-ev2` (all 480 games: same colour, same opening moves):
+
+| level | before | after | games better / worse | sign z |
+|---|---|---|---|---|
+| 1600 | 93.1% | 98.4% | 13 / 2 | +2.84 |
+| 2000 | 86.6% | 88.8% | 30 / 25 | +0.67 |
+| 2400 | 67.2% | 70.6% | 53 / 45 | +0.81 |
+| all | 82.3% | 85.9% | 96 / 72 | +1.85 |
+
+- One rating fitted to all three levels: 2436 → 2498 (95% 2452 .. 2544); to 2000 and 2400
+  only: 2470 → 2504. About +35 to +60, short of z 2 overall; only the 1600 games alone pass.
+- Our moves' loss 1.8 → 1.6 win% (middlegame 2.4 → 2.0, late middlegame 1.4 → 1.2, endgame
+  1.0 → 1.1); blunders (30+) 53 → 55, endgame 8 → 12. These are different games, so
+  the per-move numbers aren't paired.
+- Consistent with the game positions (set D z +3.4, set E z +2.8 for the pruning): a gain, but
+  480 games at these levels can't resolve one this size. Not a keep test; the change was kept on
+  the game positions.
+- At 0.2 s per move we rate about 2500; at 120 s + 1 s, 2813. The limited levels pick their
+  move within 0.2 s either way, so the extra time helps only us.
 
 ### 2026-12-12: Set E, a confirmation set
 
