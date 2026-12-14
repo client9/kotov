@@ -686,8 +686,10 @@ bundle was).
   in 132 pairs, so the gain grows with the nodes. The window, on top of `AB_COUNTER`,
   `AB_ASPIRATION=30` and `QS_DELTA`: 15 −12 (−27 .. +3), 60 −13.5 (−29 .. +2); 30 stays.
   `AB_LMR_HISTORY=40` on that base +4 (−5 .. +14) in 1,600 pairs: dropped.
-- Aspiration's gain is larger than its depth (+0.19 ply at 144k, about a tenth of a doubling
-  against the half doubling +79 Elo implies). Not yet explained.
+- Aspiration's gain is larger than its depth. Mean completed depth on 200 set C positions
+  (play mode): 72k 8.55, 144k 9.68, 288k 10.83 (a doubling is +1.14 ply); at 144k `AB_COUNTER`
+  9.71, with `AB_ASPIRATION=30` 9.87 (+0.16 ply, about 0.14 of a doubling, ~+22 Elo, against
+  the +46 .. +79 measured), with `QS_DELTA` too 9.93. Not yet explained.
 - **Bundle so far:** `AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA`; 1.023x time per node (40
   set C positions at 200k). Set D at equal time (140,800 nodes against 144k):
 
@@ -698,3 +700,41 @@ bundle was).
 
   **Not confirmed:** set E falls just short of z 2, so the bundle isn't switched on. Next:
   SPSA on the constants over this bundle, then the larger bundle on sets D and E.
+- **SPSA over the bundle** (`selfplay.py spsa --params data/tuning/spsa_search.json --fixed
+  AB_COUNTER=true,AB_ASPIRATION=30,QS_DELTA=true --steps 15000 --nodes 50000`, 9.3 hours,
+  `data/played/spsa-20261213-search1`): nine constants, 15,000 pairs. Most moved little; the
+  steady drifts were the null move's base reduction (3 → 2.35, rounded to 2) and the reverse
+  futility margin (120 → 108):
+
+  | constant | before | tuned |
+  |---|---|---|
+  | `AB_RFP_MARGIN` | 120 | 108 |
+  | `AB_FUT_BASE` / `AB_FUT_SLOPE` | 100 / 150 | 94 / 146 |
+  | `AB_LMP_BASE` | 5 | 5 (4.80) |
+  | `AB_SEE_SLOPE` | 100 | 99 |
+  | `AB_LMR_BASE` / `AB_LMR_DIV` | 0.5 / 1.65 | 0.558 / 1.587 |
+  | `AB_NULL_BASE` / `AB_NULL_DIV` | 3 / 4 | 2 (2.35) / 4 (4.11) |
+
+  Tuned against the bundle (self-play, SPRT 0 against +10; a match has at most 1,658 pairs,
+  one per opening): at 150k nodes **+16 Elo (+4 .. +28)**, H1 after 923 pairs; at 50k +6.8
+  (−2.9 .. +16.6) in 1,658 pairs, undecided; the same with `AB_NULL_BASE=3` +6.3 (−3.3 ..
+  +15.9), so the null move's 2 or 3 makes no measurable difference (2 kept, as tuned).
+  Time per node (40 set C positions at 200k, idle): bundle 1.025x, bundle with the tuned
+  constants 1.018x.
+- **The larger bundle** (`AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA` and the tuned constants)
+  at equal time, 141,450 nodes against 144k (`data/cache/posd_bundle3.json`,
+  `pose_bundle3.json`):
+
+  | run | mean loss | middlegame / late / endgame | 10+ / 30+ | better / worse | z |
+  |---|---|---|---|---|---|
+  | set D | 1.85 → 1.73 | 2.25 → 2.15 / 1.61 → 1.40 / 1.18 → 1.22 | 485 → 439 / 40 → 39 | 693 / 539 | +4.4 |
+  | set E (confirmation) | 1.91 → 1.82 | 2.39 → 2.28 / 1.48 → 1.40 / 0.87 → 0.82 | 394 → 365 / 32 → 24 | 585 / 548 | +1.1 |
+
+  **Not confirmed by the rule** (set E z +1.1). Set E's mean loss fell more than with the
+  smaller bundle (−0.09 against −0.06), and the sign test depends on where it cuts: positions
+  whose loss changed by 5+ win% 316 / 259 (z +2.4), by 10+ 139 / 97 (z +2.7); 2-5 win%
+  269 / 289. Paired t on the loss: set D −3.4, set E −2.2. These thresholds were looked at
+  after the run, so they are not the test.
+- **The whole bundle against play mode in self-play at equal time** (50k against 49,116
+  nodes, 1,658 pairs, `data/played/selfplay-20261213-total-eqtime`): **+61 Elo (+52 .. +71)**,
+  about 0.4 of a node doubling. The bundle stays off (switches) until the user decides.
