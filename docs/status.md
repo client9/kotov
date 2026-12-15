@@ -750,3 +750,25 @@ bundle was).
   - The test, run once: the bundle (`AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA` and the
     tuned constants) at 141,450 nodes, the usual sign test (positions whose loss changed by
     more than 2 win%). Kept if z ≥ 2; otherwise not kept. No other variant is run on set F.
+  - The sweep (`data/played/sweep-20261214-f`, 2026-12-14): 1600 97.2%, 2000 89.4%, 2400
+    68.8%; one rating 2483 (2437 .. 2530; the last sweep, other openings, 2498). Our moves
+    lose 1.5 win%; 30 blunders in 17,240 moves.
+  - Set F: 16,613 positions (all the sweep's, none in sets A-E).
+  - Baseline `posf_play2.json`: mean loss 1.81 (middlegame 2.13, late middlegame 1.50, endgame
+    1.13), 810 losing 10+, 53 losing 30+.
+
+  | run | mean loss | middlegame / late / endgame | 10+ / 30+ | better / worse | z |
+  |---|---|---|---|---|---|
+  | **set F, the bundle (the one run)** | 1.81 → 1.74 | 2.13 → 2.09 / 1.50 → 1.36 / 1.13 → 1.08 | 810 → 745 / 53 → 48 | 1,076 / 1,006 | **+1.5** |
+
+  **Not kept**, by the rule fixed above: the switches stay off and play mode is unchanged.
+  For information only (not the test): paired t on the loss −2.7 (−0.072, standard error
+  0.027); changes of 2-5 win% 508 / 511, of 5+ 568 / 495, of 10+ 248 / 190.
+- **Reading.** Three sets, one pattern: the mean loss falls (D −0.12, E −0.09, F −0.07; paired
+  t −3.4, −2.2, −2.7) and the bigger changes favour the bundle, but the changes of 2-5 win%
+  split evenly, and they are about half of the sign test's count. Self-play gives +61 Elo at
+  equal time. The gain is real in self-play; against Stockfish's judgement it is at most about
+  0.4 of a node doubling, which the sign test resolves only on 10,000+ positions, and not
+  reliably. Whether to test future changes with a different statistic (the paired mean, or
+  a sign test from 5 win%) is the user's decision, to be made before the next test, not
+  applied to this one.
