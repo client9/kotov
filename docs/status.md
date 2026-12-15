@@ -738,3 +738,15 @@ bundle was).
 - **The whole bundle against play mode in self-play at equal time** (50k against 49,116
   nodes, 1,658 pairs, `data/played/selfplay-20261213-total-eqtime`): **+61 Elo (+52 .. +71)**,
   about 0.4 of a node doubling. The bundle stays off (switches) until the user decides.
+- **Decided with the user (2026-12-14): a fresh confirmation set, set F**, instead of
+  accepting on the evidence above. Fixed before any game is played:
+  - Source: a new 480-game sweep made the same way as set D's and set E's (play mode, 0.2 s per
+    move, Stockfish 1600 / 2000 / 2400, 80 openings, `--jobs 4`) but with opening seed 23
+    (earlier sweeps used 7 and 11), played by the current play mode (the bundle off):
+    `data/played/sweep-20261214-f`.
+  - Set F (`data/positions/game_positions_f.json`): every position of that sweep that
+    `bench_positions.py build` takes, leaving out those in sets A-E (`--exclude`).
+  - Baseline `data/cache/posf_play2.json`: play mode at 144k nodes.
+  - The test, run once: the bundle (`AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA` and the
+    tuned constants) at 141,450 nodes, the usual sign test (positions whose loss changed by
+    more than 2 win%). Kept if z ≥ 2; otherwise not kept. No other variant is run on set F.
