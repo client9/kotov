@@ -48,3 +48,20 @@ def test_a_half_set_and_the_training_games_share_no_position(tmp_path, monkeypat
     assert len(test) == 8
     assert len({group for _, group in train}) == 2
     assert not test & {chess.Board(fen).epd() for fen, _ in train}
+
+
+def test_compare_reports_the_paired_t():
+    def row(fen, ours, loss):
+        return {"fen": fen, "ours": ours, "best": "a", "loss": loss, "phase": 24}
+    # 300 changed moves, each 1 win% better except every third, 1 win% worse: mean -1/3.
+    old = [row(str(i), "a", 5.0) for i in range(600)]
+    new = [row(str(i), "b", 4.0 if i % 3 else 6.0) if i < 300 else row(str(i), "a", 5.0)
+           for i in range(600)]
+    pairs = list(zip(old, new))
+    mean, se, t = bench_positions.paired_t(pairs)
+    assert abs(mean - (-100 / 600)) < 1e-9
+    assert t > 2
+    assert "better" in bench_positions.compare(old, new)
+    # A few changed moves: no verdict from the t.
+    few = [row(str(i), "b", 0.0) if i < 10 else row(str(i), "a", 5.0) for i in range(600)]
+    assert "too few changed moves" in bench_positions.compare(old, few)

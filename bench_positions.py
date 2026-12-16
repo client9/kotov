@@ -17,8 +17,10 @@ against bots (unlike master games): mostly middlegames, out of book.
   run:   our top move per position; loss = Stockfish's win% for its best move minus
          win% for ours (side to move, Lichess curve), as in bench_stockfish.py, with
          the same Stockfish cache (data/cache/stockfish.sqlite): reruns analyse only
-         new moves. --compare: paired comparison with an earlier --save, sign test on
-         positions where the loss changed by more than 2 win%.
+         new moves. --compare: paired comparison with an earlier --save: the paired
+         mean of the loss change with its t (the keep test since 2026-12-15, from
+         MIN_CHANGED changed moves), and the sign test on positions where the loss changed
+         by more than 2 win% (reported, not the test).
 
 Usage:
     python bench_positions.py build data/played/sweep-* [--n 1000] [--seed 1]
@@ -49,6 +51,7 @@ _SEARCH = {}      # extra analyze arguments (--depth, --eval), set in each worke
 _CONSTS = {}      # --set switches, sent to the Rust engine with each request
 _UCI = {}         # --uci: another engine picks the move instead of ours ("engine", "limit")
 CHANGE = 2.0      # win%: a loss difference larger than this counts as better / worse
+MIN_CHANGED = 200  # fewer changed moves: the paired t's standard error is unreliable
 
 
 def read_games(run):
@@ -203,6 +206,16 @@ def summary(rows):
     return "\n".join(L)
 
 
+def paired_t(pairs):
+    """(mean, standard error, t) of the loss change new - old over the pairs; t > 0 when the
+    new moves lose less."""
+    d = [b["loss"] - a["loss"] for a, b in pairs]
+    mean = sum(d) / len(d)
+    var = sum((x - mean) ** 2 for x in d) / (len(d) - 1) if len(d) > 1 else 0.0
+    se = math.sqrt(var / len(d))
+    return mean, se, (-mean / se if se else 0.0)
+
+
 def compare(old_rows, rows):
     old = {r["fen"]: r for r in old_rows}
     pairs = [(old[r["fen"]], r) for r in rows if r["fen"] in old]
@@ -216,6 +229,11 @@ def compare(old_rows, rows):
          f"   (z = {z:+.1f}{': noise' if abs(z) < 2 else ''})",
          f"  mean loss {sum(a['loss'] for a, _ in pairs) / len(pairs):.2f} -> "
          f"{sum(b['loss'] for _, b in pairs) / len(pairs):.2f} ({d:+.2f})"]
+    mean, se, t = paired_t(pairs)
+    verdict = (f"too few changed moves (< {MIN_CHANGED}) for the t" if len(changed) < MIN_CHANGED
+               else "better" if t >= 2 else "worse" if t <= -2 else "noise")
+    L.append(f"  paired mean {mean:+.3f} (standard error {se:.3f}): t = {t:+.2f}: {verdict}"
+             f"   [keep test: t >= 2]")
     for title, xs in (("biggest gains", sorted(better, key=lambda p: p[1]["loss"] - p[0]["loss"])),
                       ("biggest losses", sorted(worse, key=lambda p: p[0]["loss"] - p[1]["loss"]))):
         if xs:

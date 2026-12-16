@@ -117,15 +117,24 @@ loss 1.6 against the masters' 0.3 before).
 The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
 
 - **Game positions** (`bench_positions.py`): our move in fixed positions from our games
-  against Stockfish, judged by Stockfish 19, paired with `--compare`. The sign test counts
-  positions whose loss changed by more than 2 win%.
+  against Stockfish, judged by Stockfish 19, paired with `--compare`.
+  - **The test (since 2026-12-15): the paired mean** of the loss change over all positions,
+    t = mean / standard error ≥ 2, on set D, then one run on set F. It needs 200+ changed
+    moves (`MIN_CHANGED`). Calibrated on null changes (log, 2026-12-15): on set D its
+    standard error (about 0.03 win% for 2,000 changed moves) matches the spread of null
+    runs' means, so it resolves about 0.06 win%. The sign test (positions whose loss changed
+    by more than 2 win%) is still printed but no longer decides: changes of 2-5 win% are
+    mostly swaps among near-equal moves, half its count, and they dilute it.
   - **Set D** (`game_positions_d.json`, 10,000 positions from a 480-game sweep of the
-    previous engine) is the dev set. It should resolve about 0.07 win% of mean loss at z 2
-    (set C's 0.1 at half the size, scaled by √2; not measured directly). A run
+    previous engine) is the dev set. A run
     takes 10–20 minutes, mostly Stockfish judging the changed moves (cached in
     `data/cache/stockfish.sqlite`).
+  - **Set F** (`game_positions_f.json`, 16,613 positions from `sweep-20261214-f`, opening
+    seed 23, none in sets A-E) confirms, since 2026-12-15. Use it once per change, never to
+    choose. Baseline `posf_play2.json`. The first run on it takes hours (Stockfish judges
+    every position once); later runs take about as long as set D's.
   - **Set E** (`game_positions_e.json`, 8,155 positions from the rebuilt engine's sweep)
-    confirms, since 2026-12-12. Use it once per accepted change, never to choose.
+    confirmed from 2026-12-12 to 2026-12-14 (twice, for bundles not kept).
   - **Sets A and B** (1,000 each) confirmed before that, pooled. They are small: a true effect
     at z 2 on set D shows about z 0.9 on them.
   - **Set C** (5,000) is spent as a dev set: about ten variants were chosen on it. It
@@ -772,3 +781,39 @@ bundle was).
   reliably. Whether to test future changes with a different statistic (the paired mean, or
   a sign test from 5 win%) is the user's decision, to be made before the next test, not
   applied to this one.
+
+### 2026-12-15: The keep test becomes the paired mean (decided with the user)
+
+The sign test missed the search bundle on sets E and F although the mean loss fell on all
+three sets. Before switching, the paired t was checked on changes that should do nothing
+(`bench_positions.py --compare` now prints it; the sign test is still printed).
+
+- **Node-count nulls** (play mode at 142k, 143k, 145k, 146k against 144k): only 11-56 of
+  10,000 moves changed. Both statistics misfire on so few: t −2.0 and −2.3 (142k, 143k),
+  sign z −1.7 and −2.7. Hence the minimum of 200 changed moves.
+- **High-churn nulls** (evaluation terms scaled: knight mobility x0.85, x1.15, x0.67,
+  bishop mobility x0.85, x1.15; about 2,000 moves changed each, as many better as worse):
+
+  | against the baseline | changed | paired mean | t | sign z |
+  |---|---|---|---|---|
+  | knight mobility x0.85 | 1,982 | +0.021 | −0.66 | −0.2 |
+  | knight mobility x1.15 | 1,921 | −0.043 | +1.36 | +1.5 |
+  | bishop mobility x0.85 | 2,209 | −0.011 | +0.37 | −0.4 |
+  | bishop mobility x1.15 | 2,212 | +0.008 | −0.27 | +1.7 |
+  | knight mobility x0.67 | 2,000 | −0.048 | +1.59 | +0.8 |
+
+  None reaches |t| 2. The five means spread by 0.030 win%, the size of the standard error t
+  uses (0.030-0.032): the t is calibrated for changes that swap many moves. Among the 15
+  pairs of runs, two reach t 2.0 and 2.3 (knight mobility x0.85 against x1.15 and x0.67;
+  sign z 1.5 and 1.9), about what chance gives over 15 correlated comparisons. Capping each
+  change at ±20 win% changed little either way; the plain mean stays.
+- **Earlier changes under both tests:** the pruning bundle (2026-12-12) set D t +3.8 (sign z
+  +3.4), set E t +3.4 (+2.8); a node doubling t +5.6 (+5.6). They agree when few near-equal
+  moves are swapped. The search bundle swapped more (1,232 moves changed by more than 2 win%
+  on set D, against 863 for a doubling) and the sign test fell behind on sets E and F (t +2.2
+  against z +1.1, t +2.7 against +1.5), though not on set D (t +3.4, z +4.4).
+- **The rule** (`CLAUDE.md`): paired mean t ≥ 2 on set D, then one run on set F at t ≥ 2;
+  at least 200 changed moves. It applies from here on; the bundle's runs stay judged by
+  the sign test, under which it was not kept. Re-testing it under the new rule would need a
+  fresh set (sets D, E and F have all seen it).
+
