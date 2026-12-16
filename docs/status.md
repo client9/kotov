@@ -103,7 +103,7 @@ compare a change against them with `--compare`.
 | Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
 | **Rating**, play mode at 120 s + 1 s, 160 games per level (20a1494, 2026-12-12) | **2813 on Stockfish 19's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10: 66.9% against 2700, 50.6% against 2800. Our moves lose 1.1 win% (middlegame 1.3, late middlegame 0.9, endgame 0.8); 13 blunders (30+) in 14,734 judged moves | `data/played/rating-20261212-120+1` |
-| Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e9ff378, 2026-12-12) | 1600 98.4%; 2000 88.8% (+359 Elo); 2400 70.6% (+152, 95% +104 .. +206); one rating fitted to all three 2498 (95% 2452 .. 2544). Our moves lose 1.6 win% (middlegame 2.0, late middlegame 1.2, endgame 1.1); 55 blunders (30+) in 16,956 moves. Before the pruning and the clock and book fixes (`sweep-20261211-ev2`): 93.1 / 86.6 / 67.2%, 2436; paired by game 96 better, 72 worse (z +1.85) | `data/played/sweep-20261212-play2` |
+| Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e688908, 2026-12-16) | 1600 97.5%; 2000 89.1% (+364 Elo); 2400 75.9% (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576). Our moves lose 1.5 win% (middlegame 1.8, late middlegame 1.1, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round (`sweep-20261212-play2`): 98.4 / 88.8 / 70.6%, 2498; paired by game 74 better, 60 worse (z +1.2) | `data/played/sweep-20261216-play3` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
 - set D 2.25 → 1.99 (z +4.1); A + B pooled z +2.2;
@@ -349,7 +349,7 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Rating sweep, paired with the baseline:** `bench_play.py --play-mode --levels 1600 2000
   2400 --openings 80 --seed 11 --jobs 4 --out data/played/<run>`. It takes about 2 hours
   (the last one's game files span 1.7).
-  Pair it with `sweep-20261212-play2` by game index (same opening and colour).
+  Pair it with `sweep-20261216-play3` by game index (same opening and colour).
 - **A rating:** `bench_play.py --play-mode --clock 120+1 --levels L1 L2 --openings 80 --jobs 4`,
   at levels we score near 50% against. The machine has 4 fast cores: no more than 4 games at
   once, and nothing else running.
@@ -850,4 +850,13 @@ three sets. Before switching, the paired t was checked on changes that should do
 - **New baselines at 144k nodes** (`*_play3.json`, paired t against `*_play2.json`): set D
   1.85 → 1.73 (t +3.5), E 1.91 → 1.83 (+2.0), F 1.81 → 1.74 (+2.8), G 1.76 → 1.67 (+2.9),
   A 1.64 → 1.39 (+2.2), B 1.63 → 1.47 (+1.6). Not a test (sets D-G have seen the bundle).
+
+### 2026-12-16: Ratings after the search round
+
+- **0.2 s sweep** (`data/played/sweep-20261216-play3`, e688908, the same 80 openings as
+  `sweep-20261212-play2`): 1600 97.5%, 2000 89.1%, 2400 75.9% (was 98.4 / 88.8 / 70.6%); one
+  rating 2527 (2479 .. 2576; was 2498). Paired by game: 74 better, 60 worse (z +1.2; at 2400
+  48 / 36). Our moves lose 1.5 win% (was 1.6); blunders 35 in 16,762 moves (was 55 in
+  16,956). In the expected direction; 480 games can't resolve a gain of this size (the
+  pruning's sweep reached z +1.85).
 
