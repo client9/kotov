@@ -410,6 +410,10 @@ impl Options {
     /// z +3.4 and set E z +2.8, 2026-12-12). Explained mode keeps the stand-pat escapes, so
     /// that no line it shows ends with a piece silently left en prise; the two modes can
     /// therefore choose different moves (decided by the user, 2026-12-12).
+    ///
+    /// Since 2026-12-16 also counter-move history, aspiration windows (±30), delta pruning in
+    /// the capture search, and search constants tuned by SPSA in self-play (together +61 Elo
+    /// in self-play at equal time; at 141,450 nodes set D paired t +3.4, set G t +2.5).
     pub fn play_mode(self) -> Self {
         Self {
             threat: false,
@@ -418,6 +422,16 @@ impl Options {
             ab_lmr_sf: true,
             ab_see: true,
             ab_futility: true,
+            ab_counter: true,
+            ab_aspiration: 30,
+            qs_delta: true,
+            ab_rfp_margin: 108,
+            ab_fut_base: 94,
+            ab_fut_slope: 146,
+            ab_see_slope: 99,
+            ab_lmr_base: 0.5581,
+            ab_lmr_div: 1.5868,
+            ab_null_base: 2,
             ..self
         }
     }

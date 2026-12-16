@@ -28,12 +28,15 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play 
      puzzles.
    - Optional: games against full-strength engines with published CCRL Blitz ratings near
      2800, an independent check of the scale.
-3. **Search: tune the constants.** About 10 margins and reduction constants are set by hand.
-   - Use SPSA on games, or positions outside sets D and E. One margin is known: x0.31 on both
-     futility margins was no better (z −1.7).
-   - `AB_NULL_SF`'s 370 cp step dates from win% scale 0.5; it would be about 116 now.
-   - Nodes are still worth 0.17 win% per doubling, so techniques we lack (aspiration windows,
-     history in the reductions, ProbCut, singular extensions) are the other route.
+3. **Search, second round.** Done on 2026-12-16: counter-move history, aspiration windows,
+   delta pruning and SPSA-tuned constants (+61 Elo in self-play; `docs/status.md`, log of
+   2026-12-13 to 2026-12-16). Tried and dropped: `AB_NULL_SF` (with either step), RFP to
+   depth 6, IIR, history in the reductions. Left:
+   - ProbCut and singular extensions, screened by self-play (`selfplay.py match`) and
+     confirmed as a bundle on set D, then set F.
+   - Why aspiration gains more than its depth (+0.16 ply, about +22 Elo, against +46 .. +79).
+   - A second SPSA pass after any new technique; matches have at most 1,658 pairs (one per
+     opening), so more openings would let a match resolve smaller gains.
 
 ## Next
 

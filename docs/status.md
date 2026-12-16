@@ -81,15 +81,18 @@ History is in git, not here:
 ## 2. The baseline
 
 The evaluation of 2026-12-11 (aebce50, `fitted_weights.json`); play mode with the pruning of
-2026-12-12 (files `*_play2.json`). Explained mode is unchanged since aebce50 (files
+2026-12-12 and the search round of 2026-12-16 (files `*_play3.json`; `*_play2.json` before the
+search round). Explained mode is unchanged since aebce50 (files
 `*_ev2.json`). The games row was played before the pruning. Saved runs are in `data/cache/`;
 compare a change against them with `--compare`.
 
 | benchmark | result | file |
 |---|---|---|
-| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.85 win%: middlegame 2.25, late middlegame 1.61, endgame 1.18; 485 moves lose 10+, 40 lose 30+ (before the pruning: 1.99, 527 / 59) | `posd_play2.json` |
-| Set A / set B (1,000 each), same settings | 1.64 (43 / 7) / 1.63 (42 / 1) | `posa_play2.json`, `posb_play2.json` |
-| Set E (8,155; confirmation), same settings | 1.91: middlegame 2.39, late middlegame 1.48, endgame 0.87; 394 / 32 | `pose_play2.json` |
+| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.73 win%: middlegame 2.15, late middlegame 1.38, endgame 1.22; 438 moves lose 10+, 39 lose 30+ (before the search round: 1.85, 485 / 40; before the pruning: 1.99, 527 / 59) | `posd_play3.json` |
+| Set F (16,613; confirmation), same settings | 1.74: middlegame 2.09, late middlegame 1.36, endgame 1.09; 748 / 48 (before: 1.81) | `posf_play3.json` |
+| Set G (16,072), same settings | 1.67: middlegame 1.96, late middlegame 1.39, endgame 1.14; 676 / 55 (before: 1.76) | `posg_play3.json` |
+| Set E (8,155), same settings | 1.83: middlegame 2.29, late middlegame 1.41, endgame 0.82; 366 / 24 (before: 1.91) | `pose_play3.json` |
+| Set A / set B (1,000 each), same settings | 1.39 (26 / 3) / 1.47 (36 / 1) (before: 1.64 / 1.63) | `posa_play3.json`, `posb_play3.json` |
 | Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2% | `search_ev2.json` |
 | Puzzles 2,001–4,000 (held-out) | 96.7 / 98.8 / 99.3% | `heldout_ev2.json` |
 | Hard puzzles, dev / held-out (top-1) | 91.2% / 92.6% | `hard_ev2.json`, `hard_heldout_ev2.json` |
@@ -328,9 +331,13 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Game positions:**
   `bench_positions.py run --positions data/positions/game_positions_d.json --set
   PLAY_MODE=True --set AB_NODES=144000 --jobs 9 --save out.json --compare
-  data/cache/posd_play2.json`. Sets A / B: `game_positions.json` / `game_positions_b.json`
-  against `posa_play2.json` / `posb_play2.json`. Set E: `game_positions_e.json` against
-  `pose_play2.json`. The play mode before 2026-12-12 (the `*_ev2.json` runs): `--set
+  data/cache/posd_play3.json`. Set F (the confirmation): `game_positions_f.json` against
+  `posf_play3.json`; sets E / G likewise. Sets A / B: `game_positions.json` /
+  `game_positions_b.json` against `posa_play3.json` / `posb_play3.json`. Play mode before the
+  search round of 2026-12-16 (`*_play2.json`): add `--set AB_COUNTER=False --set
+  AB_ASPIRATION=0 --set QS_DELTA=False --set AB_RFP_MARGIN=120 --set AB_FUT_BASE=100 --set
+  AB_FUT_SLOPE=150 --set AB_SEE_SLOPE=100 --set AB_LMR_BASE=0.5 --set AB_LMR_DIV=1.65 --set
+  AB_NULL_BASE=3`. The play mode before 2026-12-12 (the `*_ev2.json` runs): `--set
   THREAT_SEARCH=False --set AB_EXPLAIN=0` in place of `PLAY_MODE`.
 - **Puzzles:** `bench_search.py data/puzzles_bench.csv --limit 2000 --jobs 9 --save
   out.json --compare data/cache/search_ev2.json`. Held-out: `--offset 2000 --limit 2000`
@@ -824,4 +831,23 @@ three sets. Before switching, the paired t was checked on changes that should do
   (`game_positions_g.json`); baseline `posg_play2.json` (play mode at 144k); one bundle run at
   141,450 nodes. Kept if the paired t ≥ 2 with 200+ changed moves; otherwise not kept. No
   other variant is run on set G.
+  - The sweep (`data/played/sweep-20261215-g`): 1600 98.4%, 2000 88.1%, 2400 76.6%; one
+    rating 2532 (2481 .. 2582). Our moves lose 1.5 win%; 43 blunders in 16,800 moves.
+  - Set G: 16,072 positions (all the sweep's, none in sets A-F). Baseline `posg_play2.json`:
+    mean loss 1.76 (middlegame 2.02, late middlegame 1.55, endgame 1.16), 752 losing 10+, 61
+    losing 30+.
+
+  | run | mean loss | middlegame / late / endgame | 10+ / 30+ | changed | paired t | sign z |
+  |---|---|---|---|---|---|---|
+  | **set G, the bundle (the one run)** | 1.76 → 1.69 | 2.02 → 1.97 / 1.55 → 1.41 / 1.16 → 1.15 | 752 → 685 / 61 → 56 | 4,321 | **+2.49** | +1.0 (1,038 / 994) |
+
+  **Kept** (paired mean −0.072, standard error 0.029). On in play mode since 2026-12-16
+  (`Options::play_mode`): `AB_COUNTER`, `AB_ASPIRATION=30`, `QS_DELTA`, `AB_RFP_MARGIN=108`,
+  `AB_FUT_BASE=94`, `AB_FUT_SLOPE=146`, `AB_SEE_SLOPE=99`, `AB_LMR_BASE=0.5581`,
+  `AB_LMR_DIV=1.5868`, `AB_NULL_BASE=2` (`AB_LMP_BASE` 5 and `AB_NULL_DIV` 4 stay). Explained
+  mode is unchanged (fixtures unchanged); plain `PLAY_MODE` at 141,450 nodes plays the
+  bundle run's moves on set D's first 300 positions exactly.
+- **New baselines at 144k nodes** (`*_play3.json`, paired t against `*_play2.json`): set D
+  1.85 → 1.73 (t +3.5), E 1.91 → 1.83 (+2.0), F 1.81 → 1.74 (+2.8), G 1.76 → 1.67 (+2.9),
+  A 1.64 → 1.39 (+2.2), B 1.63 → 1.47 (+1.6). Not a test (sets D-G have seen the bundle).
 
