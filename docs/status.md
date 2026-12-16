@@ -816,4 +816,12 @@ three sets. Before switching, the paired t was checked on changes that should do
   at least 200 changed moves. It applies from here on; the bundle's runs stay judged by
   the sign test, under which it was not kept. Re-testing it under the new rule would need a
   fresh set (sets D, E and F have all seen it).
+- **The bundle re-tested under the new rule (decided with the user, 2026-12-15).** Fixed
+  before any game is played. Set D already passes the new test (t +3.4, 2,694 changed moves);
+  the confirmation is a fresh set G, made like set F: a 480-game play-mode sweep (0.2 s per
+  move, Stockfish 1600 / 2000 / 2400, 80 openings, `--jobs 4`) with opening seed 29 (earlier:
+  7, 11, 23), `data/played/sweep-20261215-g`; set G = its positions not in sets A-F
+  (`game_positions_g.json`); baseline `posg_play2.json` (play mode at 144k); one bundle run at
+  141,450 nodes. Kept if the paired t ≥ 2 with 200+ changed moves; otherwise not kept. No
+  other variant is run on set G.
 
