@@ -77,7 +77,8 @@ def make_openings(n, seed, referee_nodes):
 
 
 def level_spec(level):
-    return level if ":" in str(level) else f"stockfish:{level}"
+    """A UCI_Elo level ("2800") as a player spec; other specs ("stockfish", "sfnodes:4000") as given."""
+    return f"stockfish:{level}" if str(level).isdigit() else str(level)
 
 
 def play_one(job):
@@ -188,7 +189,7 @@ def summary(results, levels):
         if not g:
             continue
         x = level_report(g)
-        name = f"SF {lv}" if ":" not in str(lv) else str(lv)
+        name = f"SF {lv}" if str(lv).isdigit() else str(lv)
         lines.append(f"{name:<12} {x['n']:>5}  {x['w']:>3}-{x['d']}-{x['l']:<3}  {x['pct']:5.1f}%  "
                      f"{x['elo_diff']:+6.0f} ({x['elo_lo']:+.0f} .. {x['elo_hi']:+.0f})")
     fit = rating(results)

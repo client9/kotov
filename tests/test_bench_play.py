@@ -54,3 +54,9 @@ def test_a_clock_counts_down_adds_the_increment_and_flags(monkeypatch):
     assert game.headers["TerminationDetail"] == "Black loses on time"
     assert game.headers["TimeControl"] == "10+1"
     assert len(records) == 7
+
+
+def test_level_spec():
+    assert bench_play.level_spec("2800") == "stockfish:2800"
+    assert bench_play.level_spec("stockfish") == "stockfish"
+    assert bench_play.level_spec("sfnodes:4000") == "sfnodes:4000"
