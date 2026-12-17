@@ -84,3 +84,16 @@ def test_draw_rule_adjudicates_quiet_positions():
     game, records = play.play_game(us, us, moves="e4 e5", max_plies=40, referee=FakeReferee(),
                                    draw_rule=(0, 20, 6))
     assert game.headers["Result"] == "1/2-1/2" and len(records) == 6
+
+
+def test_fixed_node_stockfish_keeps_its_node_limit_under_a_clock():
+    sf = play.make_player("sfnodes:1", None)
+    seen = []
+    real = sf.engine.play
+    sf.engine.play = lambda board, limit: seen.append(limit) or real(board, limit)
+    try:
+        game, records = play.play_game(sf, sf, max_plies=2, clock=(60, 1))
+    finally:
+        sf.close()
+    assert len(records) == 2
+    assert all(l.nodes == 1 and l.white_clock is None for l in seen)

@@ -90,15 +90,20 @@ class Ours:
 
 
 class UCIPlayer:
-    def __init__(self, command, options=None, movetime=0.2, name=None):
+    """A UCI engine. `limit` is its time per move, replaced by the game clock when there is
+    one; `nodes` instead fixes its nodes per move, with or without a clock."""
+
+    def __init__(self, command, options=None, movetime=0.2, name=None, nodes=None):
         self.engine = chess.engine.SimpleEngine.popen_uci(command)
         if options:
             self.engine.configure(options)
         self.limit = chess.engine.Limit(time=movetime)
+        self.nodes = nodes
         self.name = name or self.engine.id.get("name", command)
 
     def play(self, board):
-        return self.engine.play(board, self.limit).move, None
+        limit = chess.engine.Limit(nodes=self.nodes) if self.nodes else self.limit
+        return self.engine.play(board, limit).move, None
 
     def close(self):
         self.engine.quit()
@@ -149,6 +154,10 @@ def make_player(spec, args):
         elo = int(spec.split(":")[1])
         return UCIPlayer("stockfish", {"UCI_LimitStrength": True, "UCI_Elo": elo},
                          movetime=args.movetime, name=f"Stockfish Elo {elo}")
+    if spec.startswith("sfnodes:"):
+        # Full strength (no handicap), limited only by its nodes per move.
+        n = int(spec.split(":")[1])
+        return UCIPlayer("stockfish", nodes=n, name=f"Stockfish {n} nodes")
     if spec.startswith("skill:"):
         lvl = int(spec.split(":")[1])
         return UCIPlayer("stockfish", {"Skill Level": lvl}, movetime=args.movetime,
