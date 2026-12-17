@@ -76,7 +76,7 @@ The baseline: the evaluation rebuilt on 2026-12-11, play mode's pruning of 2026-
 
 | benchmark | result |
 |---|---|
-| **Rating** (play mode, 120 s + 1 s, 160 games each against Stockfish 2700 and 2800, 2026-12-12) | **2813 on Stockfish's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10; not a human rating |
+| **Rating** (play mode, 120 s + 1 s, 160 games each against Stockfish 2700 and 2800, 2026-12-16) | **2877 on Stockfish's `UCI_Elo` scale (95% 2845 .. 2909)**, about Skill Level 11; not a human rating. Before the search round of 2026-12-16, same openings: 2813 (paired by game 113 better, 77 worse, z +2.6) |
 | Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level, 2026-12-16 (`data/played/sweep-20261216-play3`) | 1600 97.5%; 2000 89.1% (+364 Elo); **2400 75.9%** (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576; `UCI_Elo` scale, not a human rating). Our moves lose 1.5 win% (middlegame 1.8, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round of 2026-12-16, same openings: 98.4 / 88.8 / 70.6%, 2498 (paired by game 74 better, 60 worse, z +1.2) |
 | Game positions, play mode at 144k nodes | set D (dev, 10,000) mean loss 1.73 (middlegame 2.15, endgame 1.22), 438 losing 10+, 39 losing 30+; set F (confirmation) 1.74; set E 1.83; set G 1.67; set A 1.39; set B 1.47. Before the search round of 2026-12-16: set D 1.85, F 1.81 |
 | Puzzles, first 2,000, explained at 50k nodes (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2%; held-out 2,001–4,000: 96.7 / 98.8 / 99.3% |

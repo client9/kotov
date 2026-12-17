@@ -102,7 +102,7 @@ compare a change against them with `--compare`.
 | Explanations (1,000 puzzles) | 8,537 / 8,537 lines faithful | |
 | Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
-| **Rating**, play mode at 120 s + 1 s, 160 games per level (20a1494, 2026-12-12) | **2813 on Stockfish 19's `UCI_Elo` scale (95% 2782 .. 2843)**, about Skill Level 10: 66.9% against 2700, 50.6% against 2800. Our moves lose 1.1 win% (middlegame 1.3, late middlegame 0.9, endgame 0.8); 13 blunders (30+) in 14,734 judged moves | `data/played/rating-20261212-120+1` |
+| **Rating**, play mode at 120 s + 1 s, 160 games per level (e688908, 2026-12-16) | **2877 on Stockfish 19's `UCI_Elo` scale (95% 2845 .. 2909)**, about Skill Level 11: 72.5% against 2700, 61.9% against 2800. Our moves lose 1.0 win% (middlegame 1.2, late middlegame 0.8, endgame 0.5); 8 blunders (30+) in 15,482 judged moves. Before the search round (20a1494, 2026-12-12): 2813 (2782 .. 2843); paired by game 113 better, 77 worse (z +2.6) | `data/played/rating-20261216-120+1` |
 | Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e688908, 2026-12-16) | 1600 97.5%; 2000 89.1% (+364 Elo); 2400 75.9% (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576). Our moves lose 1.5 win% (middlegame 1.8, late middlegame 1.1, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round (`sweep-20261212-play2`): 98.4 / 88.8 / 70.6%, 2498; paired by game 74 better, 60 worse (z +1.2) | `data/played/sweep-20261216-play3` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
@@ -859,4 +859,21 @@ three sets. Before switching, the paired t was checked on changes that should do
   48 / 36). Our moves lose 1.5 win% (was 1.6); blunders 35 in 16,762 moves (was 55 in
   16,956). In the expected direction; 480 games can't resolve a gain of this size (the
   pruning's sweep reached z +1.85).
+- **Rating at 120 s + 1 s** (`data/played/rating-20261216-120+1`, e688908, about 8 hours, the same
+  command and openings as `rating-20261212-120+1`):
+
+  | level | W-D-L before | W-D-L after | score | games better / worse | sign z |
+  |---|---|---|---|---|---|
+  | 2700 | 83-48-29 | 93-46-21 | 66.9% → 72.5% | 52 / 41 | +1.14 |
+  | 2800 | 46-70-44 | 65-68-27 | 50.6% → 61.9% | 61 / 36 | +2.54 |
+  | all | | | 58.8% → 67.2% | 113 / 77 | +2.61 |
+
+  - **2813 → 2877 (95% 2845 .. 2909)**, +64, about Skill Level 11 (10.9 .. 12.0). The levels
+    agree (2700 implies 2868, 2800 implies 2884).
+  - Our moves lose 1.0 win% (was 1.1; middlegame 1.3 → 1.2, late middlegame 0.9 → 0.8, endgame
+    0.8 → 0.5); 10+ losses 287 → 240; blunders (30+) 13 → 8. No time losses.
+  - White 65.9% → 70.3%, Black 51.6% → 64.1%: most of the gain is with Black.
+  - Unlike the 0.2 s sweep (z +1.2), the paired games pass z 2 here, mostly from the 2800
+    games, where more games were close. Consistent with self-play (+61 at equal time). Not a keep test (the bundle was
+    kept on the game positions).
 
