@@ -90,10 +90,20 @@ def test_fixed_node_stockfish_keeps_its_node_limit_under_a_clock():
     sf = play.make_player("sfnodes:1", None)
     seen = []
     real = sf.engine.play
-    sf.engine.play = lambda board, limit: seen.append(limit) or real(board, limit)
+    sf.engine.play = lambda board, limit, **kw: seen.append(limit) or real(board, limit, **kw)
     try:
         game, records = play.play_game(sf, sf, max_plies=2, clock=(60, 1))
     finally:
         sf.close()
     assert len(records) == 2
     assert all(l.nodes == 1 and l.white_clock is None for l in seen)
+
+
+def test_a_uci_engine_at_fixed_nodes_and_its_reported_nodes_are_recorded():
+    sf = play.make_player("nodes:50:stockfish", None)
+    assert sf.name == "stockfish 50 nodes"
+    try:
+        game, records = play.play_game(sf, sf, max_plies=2)
+    finally:
+        sf.close()
+    assert all(r["nodes"] and r["nodes"] >= 50 for r in records)

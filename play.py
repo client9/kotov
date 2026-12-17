@@ -99,11 +99,14 @@ class UCIPlayer:
             self.engine.configure(options)
         self.limit = chess.engine.Limit(time=movetime)
         self.nodes = nodes
+        self.last_nodes = None      # the nodes its last move reported (`info nodes`), if any
         self.name = name or self.engine.id.get("name", command)
 
     def play(self, board):
         limit = chess.engine.Limit(nodes=self.nodes) if self.nodes else self.limit
-        return self.engine.play(board, limit).move, None
+        result = self.engine.play(board, limit, info=chess.engine.INFO_BASIC)
+        self.last_nodes = result.info.get("nodes")
+        return result.move, None
 
     def close(self):
         self.engine.quit()
@@ -158,6 +161,10 @@ def make_player(spec, args):
         # Full strength (no handicap), limited only by its nodes per move.
         n = int(spec.split(":")[1])
         return UCIPlayer("stockfish", nodes=n, name=f"Stockfish {n} nodes")
+    if spec.startswith("nodes:"):
+        # Another UCI engine at fixed nodes per move: nodes:N:PATH.
+        _, n, path = spec.split(":", 2)
+        return UCIPlayer(path, nodes=int(n), name=f"{os.path.basename(path)} {n} nodes")
     if spec.startswith("skill:"):
         lvl = int(spec.split(":")[1])
         return UCIPlayer("stockfish", {"Skill Level": lvl}, movetime=args.movetime,
@@ -330,7 +337,8 @@ def play_game(white, black, fen=None, moves=None, max_plies=300, referee=None, l
         if info:
             add_variations(parent, before, info, mv)
         records.append({"ply": len(board.move_stack), "san": san, "side": "white" if before.turn else "black",
-                        "player": player.name, "seconds": secs, "referee_cp": cp, "fen_before": before.fen(),
+                        "player": player.name, "seconds": secs, "nodes": getattr(player, "last_nodes", None),
+                        "referee_cp": cp, "fen_before": before.fen(),
                         "analysis": info["analysis"] if info else None})
         log(f"{san_ply} {san:<7} {secs:5.1f}s" + (f"  ref {cp:+d}" if cp is not None else "")
             + (f"  {{{comment(info)}}}" if info else ""))

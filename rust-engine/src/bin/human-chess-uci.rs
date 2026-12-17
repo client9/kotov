@@ -56,6 +56,8 @@ enum Event {
         book_info: Option<String>,
         explanation: Option<String>,
         elapsed: Duration,
+        /// The search's nodes (reported as `info nodes`, so a match can count them).
+        nodes: u64,
     },
 }
 
@@ -191,6 +193,7 @@ impl Engine {
                     book_info,
                     explanation,
                     elapsed,
+                    nodes,
                 } => {
                     if let Some(active) = &mut self.active
                         && active.id == job
@@ -204,6 +207,12 @@ impl Engine {
                         }
                         if let Some(info) = book_info {
                             send(out, &info)?;
+                        }
+                        if nodes > 0 {
+                            send(
+                                out,
+                                &format!("info nodes {nodes} time {}", elapsed.as_millis()),
+                            )?;
                         }
                         if let Some(explanation) = explanation {
                             send(out, &format!("info string {explanation}"))?;
@@ -496,6 +505,7 @@ impl Engine {
                 book_info,
                 explanation,
                 elapsed: started.elapsed(),
+                nodes: analysis.nodes,
             });
         });
     }

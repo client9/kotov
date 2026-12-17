@@ -18,6 +18,7 @@ Usage:
     python bench_play.py --play-mode --clock 120+1 --levels 2400 2600 2800 --openings 80 --jobs 4   # a rating
     python bench_play.py --levels skill:3 --openings 5 --depth 2     # Stockfish Skill Level 3
     python bench_play.py --play-mode --clock 120+1 --levels sfnodes:20000 stockfish --openings 10   # full strength: 20k nodes per move / on the clock
+    python bench_play.py --play-mode --clock 120+1 --levels nodes:20000:path/to/stockfish11 --openings 10   # another UCI engine at 20k nodes
 --clock is the time control Stockfish's UCI_Elo scale approximates (CCRL Blitz, 2 min + 1 s). Up to
 about 2600 its limited levels pick their move within 0.2 s, so more time helps only us; from 2800
 0.2 s per move is too short for them. Rate against levels we score near 50% against.
@@ -115,7 +116,7 @@ def play_one(job):
             if w is not None and prev_w is not None:
                 loss = (prev_w - w) if r["side"] == "white" else (w - prev_w)
             a = r["analysis"] or {}     # None in play mode (the UCI engine reports no analysis)
-            moves.append({"ply": r["ply"], "san": r["san"], "seconds": r["seconds"],
+            moves.append({"ply": r["ply"], "san": r["san"], "seconds": r["seconds"], "nodes": r.get("nodes"),
                           "phase": rust_client.game_phase(chess.Board(r["fen_before"])),
                           "book": bool(a.get("book") and a["book"]["chosen"]),
                           "kind": a.get("classification", {}).get("kind", "unknown (play mode)"),
@@ -219,6 +220,10 @@ def summary(results, levels):
         c = lambda t, u=None: sum(1 for x in ls if x >= t and (u is None or x < u))
         lines.append(f"  {ph:<26} {len(ms):>6} {sum(m['seconds'] for m in ms) / len(ms):8.1f} {mean:9.1f} "
                      f"{c(10, 20):>7} {c(20, 30):>6} {c(30):>7}")
+    nodes = sorted(m["nodes"] for m in allm if m.get("nodes"))
+    if nodes:
+        lines.append(f"Our nodes per move (searched moves, {len(nodes)}): median {nodes[len(nodes) // 2]:,}, "
+                     f"mean {sum(nodes) / len(nodes):,.0f}")
     lines.append("")
     lines.append("Our blunders (loss >= 30) by our classification of the move:")
     kinds = {}

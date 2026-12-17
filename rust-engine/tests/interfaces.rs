@@ -95,6 +95,12 @@ fn handshake_replay_and_mate_score() {
             .any(|line| line.contains("score mate 1") && line.ends_with("pv d8h4"))
     );
     assert!(lines.iter().any(|line| line.starts_with("info string ")));
+    let nodes = lines
+        .iter()
+        .find_map(|line| line.strip_prefix("info nodes "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse::<u64>().ok());
+    assert!(nodes.is_some_and(|n| n > 0), "{lines:?}");
     engine.send("quit");
     assert!(engine.child.wait().unwrap().success());
 }
