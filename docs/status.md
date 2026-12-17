@@ -103,7 +103,7 @@ compare a change against them with `--compare`.
 | Line-end R², test 2 (1,229 line ends) | 0.480 (Stockfish 11's static evaluation 0.491) | |
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
 | **Rating**, play mode at 120 s + 1 s, 160 games per level (e688908, 2026-12-16) | **2877 on Stockfish 19's `UCI_Elo` scale (95% 2845 .. 2909)**, about Skill Level 11: 72.5% against 2700, 61.9% against 2800. Our moves lose 1.0 win% (middlegame 1.2, late middlegame 0.8, endgame 0.5); 8 blunders (30+) in 15,482 judged moves. Before the search round (20a1494, 2026-12-12): 2813 (2782 .. 2843); paired by game 113 better, 77 worse (z +2.6) | `data/played/rating-20261216-120+1` |
-| **Against full-strength Stockfish 19** limited by nodes per move, play mode at 120 s + 1 s, 160 games per count (e688908, 2026-12-17) | 65.3% against 2,000 nodes, 45.3% against 4,000: **even at about 3,400 nodes per move** (95% about 3,000 .. 4,100), against our ~2.7M. On the clock at full strength: 1 draw, 39 losses in 40 games | `data/played/sfnodes-20261217-120+1`, `sffull-20261216-120+1` |
+| **Against full-strength Stockfish 19** limited by nodes per move, play mode at 120 s + 1 s, 160 games per count (e688908, 2026-12-17) | 65.3% against 2,000 nodes, 45.3% against 4,000: **even at about 3,400 nodes per move** (95% about 3,000 .. 4,100), against our ~2.4M (measured). On the clock at full strength: 1 draw, 39 losses in 40 games | `data/played/sfnodes-20261217-120+1`, `sffull-20261216-120+1` |
 | Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e688908, 2026-12-16) | 1600 97.5%; 2000 89.1% (+364 Elo); 2400 75.9% (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576). Our moves lose 1.5 win% (middlegame 1.8, late middlegame 1.1, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round (`sweep-20261212-play2`): 98.4 / 88.8 / 70.6%, 2498; paired by game 74 better, 60 worse (z +1.2) | `data/played/sweep-20261216-play3` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
@@ -280,7 +280,7 @@ collaborative engine aiming to pass Stockfish 11 with a hand-crafted evaluation.
 | Set A loss at equal nodes | 1.70 at 144k | 1.33 at 50k, ~1.70 at ~24k | 1.32 at 50k |
 
 Builds used for the measurements are in scratch space: Stockfish 11 at
-`/tmp/claude-501/sf11/stockfish11`, Clockwork 4194bd6 at
+`data/cache/engines/stockfish11` (git-ignored, since 2026-12-17), Clockwork 4194bd6 at
 `/tmp/claude-501/clockwork/src-4194bd6/clockwork`. Section 7 says how to rebuild them if
 the scratch space was cleared.
 
@@ -386,7 +386,12 @@ What went wrong in the first fit, and why the settings are what they are:
      plus `src/tuning/{graph,value}.cpp`, `gen/util/version.cpp` and
      `vendor/Pyrrhic/tbprobe.cpp`.
   6. Check: `clockwork bench` must print 11,536,935 nodes.
-- **Stockfish 11:** build from the `sf_11` tag. Check: `bench` prints 5,156,767 nodes.
+- **Stockfish 11:** build from the `sf_11` tag (the source tarball from
+  `codeload.github.com/official-stockfish/Stockfish/tar.gz/refs/tags/sf_11`, unpacked in
+  `data/cache/engines/src/sf11`): `make -C src all ARCH=general-64 COMP=clang arch=arm64
+  EXTRACXXFLAGS="-DUSE_POPCNT -mcpu=native"` (`all`, not `build`: its sanity check doesn't
+  know arm64), then copy `src/stockfish` to `data/cache/engines/stockfish11`. Check: `bench`
+  prints 5,156,767 nodes (5.2M nodes per second).
 
 ## 8. Tried and not kept
 
@@ -884,7 +889,7 @@ three sets. Before switching, the paired t was checked on changes that should do
 The `UCI_Elo` levels weaken Stockfish by choosing worse moves at random. A different measure:
 full-strength Stockfish 19 (one thread, 16 MB hash) limited only by its nodes per move
 (`bench_play.py --levels sfnodes:N`, since fdf729b), against our play mode at 120 s + 1 s
-(about 3 s and some 3M nodes per move), the rating's openings (`--seed 11`), e688908.
+(about 3 s and 2.4M nodes per move, measured later), the rating's openings (`--seed 11`), e688908.
 
 | Stockfish | games | our W-D-L | score | Elo vs it (95%) |
 |---|---|---|---|---|
@@ -898,7 +903,7 @@ full-strength Stockfish 19 (one thread, 16 MB hash) limited only by its nodes pe
 
 (`data/played/sfnodes-scout-20261216`, `sfnodes-scout2-20261216`, `sffull-20261216-120+1`.)
 - **Stockfish matches us somewhere between 2,000 and 4,000 nodes per move**, against our
-  3M or so (the match in the next entry: 3,400). Its evaluation (a network) and its search
+  2.4M (the match in the next entry: 3,400). Its evaluation (a network) and its search
   both count; this doesn't separate them.
 - From 16k nodes on it wins nearly every game; 20 games can't tell 16k from 256k there.
 - Against full strength: one draw (threefold repetition) in 40 games. The referee (Stockfish
@@ -921,9 +926,9 @@ full-strength Stockfish 19 (one thread, 16 MB hash) limited only by its nodes pe
 
 - **We score 50% against Stockfish at about 3,400 nodes per move** (95% about 3,000 ..
   4,100; Elo linear in log nodes between the two counts, resampling whole openings). Our
-  play mode searches about 2.7M nodes per move here (3.0 s at about 900 nodes per ms with
-  four games at once): **Stockfish 19 gets the same result from about 800 times fewer
-  nodes.** Its doubling from 2k to 4k is worth 143 Elo against us.
+  play mode searches 2.4M nodes per move here (mean of the searched moves, median 2.3M;
+  measured in the Stockfish 11 games of the next entries, same clock and four games at
+  once): **Stockfish 19 gets the same result from about 700 times fewer nodes.** Its doubling from 2k to 4k is worth 143 Elo against us.
 - For scale: at 3,400 nodes Stockfish reaches depth 10 (median; mean 9.8 on 300 set D
   positions); our play mode reaches 9.7 at 144k nodes, 40x more. It measures evaluation and
   search together and can't separate them.
@@ -932,3 +937,30 @@ full-strength Stockfish 19 (one thread, 16 MB hash) limited only by its nodes pe
 - Ties to the `UCI_Elo` rating (2877, same openings and clock): full Stockfish at 3,400 nodes
   per move plays about as well as its `UCI_Elo` 2877 setting on the clock. Not an independent
   check of that scale: both are Stockfish.
+
+### 2026-12-17: Stockfish 11 at fixed nodes, bracketing and a 40-game sample
+
+The same test against Stockfish 11 (the last hand-written Stockfish evaluation, no network),
+to see how much of Stockfish 19's lead is search and how much evaluation. Since 89cc725 our
+UCI engine reports its nodes (`info nodes` before `bestmove`), and `bench_play.py` plays any
+UCI engine at fixed nodes (`--levels nodes:N:PATH`) and summarizes our nodes per move.
+Play mode at 120 s + 1 s, the rating's openings, engine as e688908:
+
+| Stockfish 11 | games | our W-D-L | score | Elo vs it (95%) |
+|---|---|---|---|---|
+| 8,000 nodes | 20 | 19-1-0 | 97.5% | |
+| 32,000 nodes | 20 | 11-8-1 | 75.0% | +191 (+85 .. +346) |
+| 128,000 nodes | 20 | 0-6-14 | 15.0% | −301 (−513 .. −190) |
+| 512,000 nodes | 20 | 0-3-17 | 7.5% | |
+| 2,000,000 nodes | 20 | 0-0-20 | 0.0% | |
+| on the clock, 120 s + 1 s | 40 | 0-1-39 | 1.2% | about −760 or worse |
+
+(`data/played/sf11nodes-scout-20261217`, `sf11full-20261217-120+1`.)
+- **Our nodes per move, measured:** mean 2.47M, median 2.31M (searched moves, 4,669 in the
+  scouting); 2.42M / 2.27M in the full-strength games. The earlier estimate of 2.7M was a
+  little high.
+- Stockfish 11 matches us between 32k and 128k nodes per move: 10 to 40 times what
+  Stockfish 19 needs (3,400), and still 20 to 70 times fewer than ours. The match at 40k
+  and 80k nodes, 160 games each, measures it (next entry).
+- Full-strength Stockfish 11 on the same clock (one thread, 5.2M nodes per second, about
+  5x our speed) wins as surely as Stockfish 19: one draw in 40 games.
