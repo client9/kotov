@@ -877,3 +877,32 @@ three sets. Before switching, the paired t was checked on changes that should do
     games, where more games were close. Consistent with self-play (+61 at equal time). Not a keep test (the bundle was
     kept on the game positions).
 
+
+### 2026-12-16: Against full-strength Stockfish 19
+
+The `UCI_Elo` levels weaken Stockfish by choosing worse moves at random. A different measure:
+full-strength Stockfish 19 (one thread, 16 MB hash) limited only by its nodes per move
+(`bench_play.py --levels sfnodes:N`, since fdf729b), against our play mode at 120 s + 1 s
+(about 3 s and some 3M nodes per move), the rating's openings (`--seed 11`), e688908.
+
+| Stockfish | games | our W-D-L | score | Elo vs it (95%) |
+|---|---|---|---|---|
+| 1,000 nodes | 20 | 13-6-1 | 80.0% | +241 (+125 .. +444) |
+| 2,000 nodes | 20 | 9-9-2 | 67.5% | +127 (+22 .. +261) |
+| 4,000 nodes | 20 | 2-10-8 | 35.0% | −108 (−230 .. −7) |
+| 16,000 nodes | 20 | 0-1-19 | 2.5% | |
+| 64,000 nodes | 20 | 0-2-18 | 5.0% | |
+| 256,000 nodes | 20 | 0-2-18 | 5.0% | |
+| on the clock, 120 s + 1 s | 40 | 0-1-39 | 1.2% | about −760 or worse |
+
+(`data/played/sfnodes-scout-20261216`, `sfnodes-scout2-20261216`, `sffull-20261216-120+1`.)
+- **Stockfish needs about 3,000 nodes per move to match our 3M**: some 1,000 times fewer.
+  Its evaluation (a network) and its search both count; this doesn't separate them.
+- From 16k nodes on it wins nearly every game, and the score stops falling: at that point
+  our score depends on the rare drawn opening, not on its strength.
+- Against full strength: one draw (threefold repetition) in 40 games. The referee (Stockfish
+  at 200k nodes) finds our moves losing only 0.9 win% on average, with no blunders, against
+  any opponent: it can't see the small losses that full strength turns into wins. Per-move
+  loss isn't comparable across opponents.
+- The bench (20 games per count) only brackets 50%; the match at 2,000 and 4,000 nodes,
+  160 games each, measures it (next entry).
