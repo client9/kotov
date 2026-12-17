@@ -104,6 +104,7 @@ compare a change against them with `--compare`.
 | Near-ties and control, tests 3 and 4 (set C's even half, explained at 50k) | 76.6% of positions have 2+ moves within 5 win% of the best (3.46 moves in the band); knight mobility x0.67 changes 21.8% of moves | `bands_ev2.json` |
 | **Rating**, play mode at 120 s + 1 s, 160 games per level (e688908, 2026-12-16) | **2877 on Stockfish 19's `UCI_Elo` scale (95% 2845 .. 2909)**, about Skill Level 11: 72.5% against 2700, 61.9% against 2800. Our moves lose 1.0 win% (middlegame 1.2, late middlegame 0.8, endgame 0.5); 8 blunders (30+) in 15,482 judged moves. Before the search round (20a1494, 2026-12-12): 2813 (2782 .. 2843); paired by game 113 better, 77 worse (z +2.6) | `data/played/rating-20261216-120+1` |
 | **Against full-strength Stockfish 19** limited by nodes per move, play mode at 120 s + 1 s, 160 games per count (e688908, 2026-12-17) | 65.3% against 2,000 nodes, 45.3% against 4,000: **even at about 3,400 nodes per move** (95% about 3,000 .. 4,100), against our ~2.4M (measured). On the clock at full strength: 1 draw, 39 losses in 40 games | `data/played/sfnodes-20261217-120+1`, `sffull-20261216-120+1` |
+| **Against Stockfish 11** (hand-written evaluation) limited by nodes per move, same conditions (2026-12-17) | 54.4% against 40,000 nodes, 27.2% against 80,000: **even at about 44,000 nodes per move** (95% 38,000 .. 50,000), against our 2.2M (50x); Stockfish 19 needs 13x fewer than Stockfish 11. Full strength on the clock: 1 draw, 39 losses in 40 games | `data/played/sf11nodes-20261217-120+1`, `sf11full-20261217-120+1` |
 | Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e688908, 2026-12-16) | 1600 97.5%; 2000 89.1% (+364 Elo); 2400 75.9% (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576). Our moves lose 1.5 win% (middlegame 1.8, late middlegame 1.1, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round (`sweep-20261212-play2`): 98.4 / 88.8 / 70.6%, 2498; paired by game 74 better, 60 worse (z +1.2) | `data/played/sweep-20261216-play3` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
@@ -210,6 +211,9 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   | Clockwork | 297 | 2,558 | 16,751 |
 
   - Ours needs about 14x Stockfish 11's nodes and 20x Clockwork's per depth.
+  - In games (2026-12-17, play mode at 120 s + 1 s): Stockfish 11 matches us at about 44k
+    nodes per move against our 2.2M (50x), Stockfish 19 at 3,400 (650x). Stockfish 11
+    gains 202 Elo per doubling against us there, so the ratio grows with time (log).
   - Move quality at equal nodes (set A): Stockfish 11 loses 2.01 at 13k nodes and 1.33 at
     50k; Clockwork the same, 2.04 / 1.32.
   - Ours: 1.70 at 144k nodes, Stockfish 11's quality at about 24k (6x the nodes). With the
@@ -964,3 +968,47 @@ Play mode at 120 s + 1 s, the rating's openings, engine as e688908:
   and 80k nodes, 160 games each, measures it (next entry).
 - Full-strength Stockfish 11 on the same clock (one thread, 5.2M nodes per second, about
   5x our speed) wins as surely as Stockfish 19: one draw in 40 games.
+
+### 2026-12-17: Stockfish 11 at 40,000 and 80,000 nodes
+
+`bench_play.py --play-mode --clock 120+1 --levels nodes:40000:data/cache/engines/stockfish11
+nodes:80000:data/cache/engines/stockfish11 --openings 80 --seed 11 --jobs 4` at 1190fd9
+(engine as e688908 plus the nodes report), about 8 hours, `data/played/sf11nodes-20261217-120+1`:
+
+| Stockfish 11 | games | our W-D-L | score | Elo vs it (95%) | White / Black |
+|---|---|---|---|---|---|
+| 40,000 nodes | 160 | 58-58-44 | 54.4% | +30 (−12 .. +74) | 58.8 / 50.0% |
+| 80,000 nodes | 160 | 10-67-83 | 27.2% | −171 (−215 .. −132) | 30.6 / 23.8% |
+
+- **We score 50% against Stockfish 11 at about 44,000 nodes per move** (95% 38,000 ..
+  50,000; fitted as for Stockfish 19). Our nodes per move in these games: mean 2.20M, median
+  2.04M. **Stockfish 11 needs about 50 times fewer nodes than we do; Stockfish 19 about 13
+  times fewer than Stockfish 11** (3,400), about 650 times fewer than ours.
+- The 13x between the two Stockfishes is the network plus four years of search changes, so
+  it is an upper bound on the network's share. The 50x between us and Stockfish 11 is
+  between two hand-written evaluations: search, and the evaluation's detail.
+- **Depth at the break-even budgets** (300 set D positions, completed depth, median / mean):
+  Stockfish 19 at 3,400 nodes 10 / 9.8; Stockfish 11 at 44k 12 / 11.9; ours at 2.2M 14 /
+  15.0 (100 positions). At equal nodes we are shallower: at 44k we reach 8 / 8.0 (Stockfish 11
+  12), at 3,400 4 / 4.3 (Stockfish 19 10). Depth labels aren't comparable across engines
+  (Stockfish extends and reduces far more), but at equal strength we search 3 plies deeper
+  than Stockfish 11 by our count: our plies are worth less.
+- **Our branching factor is no longer the gap.** From 3,400 to 44k nodes we gain 3.7 plies
+  (2.0 per ply), from 44k to 2.2M 7 plies (1.75 per ply); Stockfish 11 measured 1.97 per
+  ply from depth 4 to 10 (section 4). The gap is mostly a constant factor (we need about 10x
+  Stockfish 11's nodes to reach depth 8) plus what each ply finds.
+- **Stockfish 11 gains more per doubling than we do.** Its doubling from 40k to 80k is worth
+  202 Elo against us (Stockfish 19's from 2k to 4k: 143). At equal move quality on set A we
+  needed 6x Stockfish 11's nodes at 144k (section 4); in games at 2.2M we need 50x. If both
+  hold, the gap widens with time: Stockfish 11 turns extra nodes into strength faster than
+  we do, which points at selectivity (what gets searched deeper) more than at the static
+  evaluation, whose gap would stay a constant factor. Untested: the same match with us at
+  0.2 s per move (about 200k nodes) would show whether the ratio shrinks.
+- Our moves lose 1.2 win% (middlegame 1.5, late middlegame 1.0, endgame 0.8); in endgames
+  21 of the 60 mistakes (20–30) and 5 of the 13 blunders, out of proportion to the endgame's
+  22% of the moves. Stockfish 11 has endgame scaling and specialised endgame code; we have
+  neither.
+- What Stockfish 11 has that we don't (section 5): razoring, ProbCut, singular extensions,
+  history in the reductions (we tried it, 2026-12-13, and dropped it), checks in the first
+  ply of its capture search, about 1,000 evaluation parameters against our 190, endgame
+  scaling. The search items are in `docs/todo.md` item 3; endgame scaling under "Later".
