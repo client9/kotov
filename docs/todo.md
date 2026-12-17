@@ -6,9 +6,9 @@ The ordered backlog, open items only. Why each item matters is in `docs/status.m
 - if kept, the baseline goes to `docs/status.md` section 2 and to `CLAUDE.md`;
 - the item leaves this list.
 
-How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D z ≥ 2 in play mode
-at 144k nodes (`make bench-positions`), then set E; puzzles for engine changes;
-held-out sets only after acceptance. Baselines: `data/cache/*_play2.json` (play mode) and
+How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D paired t ≥ 2 in play
+mode at 144k nodes (`make bench-positions`), then set F; puzzles for engine changes;
+held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play mode) and
 `*_ev2.json` (explained mode).
 
 ## Now
