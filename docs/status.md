@@ -105,6 +105,8 @@ compare a change against them with `--compare`.
 | **Rating**, play mode at 120 s + 1 s, 160 games per level (e688908, 2026-12-16) | **2877 on Stockfish 19's `UCI_Elo` scale (95% 2845 .. 2909)**, about Skill Level 11: 72.5% against 2700, 61.9% against 2800. Our moves lose 1.0 win% (middlegame 1.2, late middlegame 0.8, endgame 0.5); 8 blunders (30+) in 15,482 judged moves. Before the search round (20a1494, 2026-12-12): 2813 (2782 .. 2843); paired by game 113 better, 77 worse (z +2.6) | `data/played/rating-20261216-120+1` |
 | **Against full-strength Stockfish 19** limited by nodes per move, play mode at 120 s + 1 s, 160 games per count (e688908, 2026-12-17) | 65.3% against 2,000 nodes, 45.3% against 4,000: **even at about 3,400 nodes per move** (95% about 3,000 .. 4,100), against our ~2.4M (measured). On the clock at full strength: 1 draw, 39 losses in 40 games | `data/played/sfnodes-20261217-120+1`, `sffull-20261216-120+1` |
 | **Against Stockfish 11** (hand-written evaluation) limited by nodes per move, same conditions (2026-12-17) | 54.4% against 40,000 nodes, 27.2% against 80,000: **even at about 44,000 nodes per move** (95% 38,000 .. 50,000), against our 2.2M (50x); Stockfish 19 needs 13x fewer than Stockfish 11. Full strength on the clock: 1 draw, 39 losses in 40 games | `data/played/sf11nodes-20261217-120+1`, `sf11full-20261217-120+1` |
+| Against Stockfish 11 with us at 0.2 s per move (about 140k nodes), 160 games per count (2026-12-17) | 68.8% against 11,000 nodes, 35.0% against 23,000: **even at about 16,600 nodes per move** (95% 14,900 .. 18,500), against our 140k (8.4x, against 50x at 120 s + 1 s): the gap grows with time | `data/played/sf11nodes-20261217-02s` |
+| **Against Clockwork** (modern search, hand-written evaluation, about our speed) limited by nodes per move, play mode at 120 s + 1 s, 160 games per count (2026-12-18) | 51.2% against 62,000 nodes, 31.6% against 125,000: **even at about 65,000 nodes per move** (95% 50,000 .. 76,000), against our 2.3M (35x). Full strength on the clock: 2 draws, 38 losses in 40 games | `data/played/cwnodes-20261218-120+1`, `cwfull-20261217-120+1` |
 | Games vs Stockfish, play mode, 0.2 s per move each, 160 games per level (e688908, 2026-12-16) | 1600 97.5%; 2000 89.1% (+364 Elo); 2400 75.9% (+200, 95% +152 .. +256); one rating fitted to all three 2527 (95% 2479 .. 2576). Our moves lose 1.5 win% (middlegame 1.8, late middlegame 1.1, endgame 0.7); 35 blunders (30+) in 16,762 moves. Before the search round (`sweep-20261212-play2`): 98.4 / 88.8 / 70.6%, 2498; paired by game 74 better, 60 worse (z +1.2) | `data/played/sweep-20261216-play3` |
 
 Against the previous engine (2026-12-08 evaluation, 23 fitted parameters), at equal time:
@@ -213,7 +215,9 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   - Ours needs about 14x Stockfish 11's nodes and 20x Clockwork's per depth.
   - In games (2026-12-17, play mode at 120 s + 1 s): Stockfish 11 matches us at about 44k
     nodes per move against our 2.2M (50x), Stockfish 19 at 3,400 (650x). Stockfish 11
-    gains 202 Elo per doubling against us there, so the ratio grows with time (log).
+    gains 202 Elo per doubling against us there, so the ratio grows with time: at 0.2 s per
+    move it is 8.4x (log). Clockwork, as fast as we are per node, matches us at about 65k
+    (35x, 2026-12-18).
   - Move quality at equal nodes (set A): Stockfish 11 loses 2.01 at 13k nodes and 1.33 at
     50k; Clockwork the same, 2.04 / 1.32.
   - Ours: 1.70 at 144k nodes, Stockfish 11's quality at about 24k (6x the nodes). With the
@@ -278,7 +282,7 @@ collaborative engine aiming to pass Stockfish 11 with a hand-crafted evaluation.
 | King safety | danger units, squared; shelter and storm tables | danger units, squared | ring attacks, shelter and storm tables, through a sigmoid |
 | Endgame scaling | none (dropped) | scale factors | "winnable" plus scaling |
 | Tuning | jointly, to Stockfish 19's evaluations (projected Adam, in win%) | SPSA in games over years | jointly, to its own self-play game results (autograd, AdamW) |
-| Search constants | ~10, set by hand, never tuned | many, SPSA-tuned | 104, SPSA-tuned |
+| Search constants | ~10; 7 tuned by SPSA in self-play (2026-12-16) | many, SPSA-tuned | 104, SPSA-tuned |
 | Pruning | PVS, TT, null move, reductions, reverse futility (depth ≤ 3), late-move pruning | adds aspiration, razoring, futility, ProbCut, singular extensions, history in reductions, SEE pruning | adds the same, plus multicut and double / triple extensions |
 | Capture search | captures + escapes + mate probe (3.05 nodes per line end) | captures (+ checks at its first ply) | captures |
 | Set A loss at equal nodes | 1.70 at 144k | 1.33 at 50k, ~1.70 at ~24k | 1.32 at 50k |
@@ -1078,3 +1082,38 @@ openings, engine as e688908:
 - Full-strength Clockwork on the same clock wins almost as surely as Stockfish 11 (two
   draws in 40). Its speed is about ours, so its lead comes from the search and the
   evaluation, not from speed.
+
+### 2026-12-18: Clockwork at 62,000 and 125,000 nodes
+
+The match placed around the scouting's 50% point (88k, the previous entry): play mode at
+120 s + 1 s, the rating's openings, 160 games per count, engine as e688908
+(`data/played/cwnodes-20261218-120+1`).
+
+| Clockwork | games | our W-D-L | score | Elo vs it (95%) |
+|---|---|---|---|---|
+| 62,000 nodes | 160 | 52-60-48 | 51.2% | +9 (−34 .. +52) |
+| 125,000 nodes | 160 | 23-55-82 | 31.6% | −134 (−182 .. −91) |
+
+- **We score 50% against Clockwork at about 65,000 nodes per move** (95% 50,000 .. 76,000;
+  Elo linear in log nodes, openings resampled 4,000 times), against our 2.28M (mean; median
+  2.13M): **about 35x fewer nodes than ours.** The scouting's 88k was high.
+  Clockwork gains 141 Elo per doubling against us (95% 86 .. 199); Stockfish 11 gains 202
+  (143 .. 259). The intervals overlap.
+- **Against Stockfish 11:** Clockwork needs about 1.5x Stockfish 11's nodes (65k against
+  44k; the intervals touch at 50k). At 44k Clockwork would be about 75 Elo below Stockfish 11
+  against us. On set A's move quality at fixed nodes the two were equal (section 4), so the
+  difference shows up in games, not in single positions. One candidate is endgames, where
+  Stockfish 11 has specialised code.
+- **Two independent hand-written engines** with different evaluations (Stockfish 11's of
+  about 1,000 parameters tuned in games, Clockwork's 1,350 tuned to self-play results) both
+  need 35 to 50 times fewer nodes than we do. Clockwork runs at about our speed (1M nodes per
+  second against our 0.75M), so at equal time the factor stays: on the clock it scored 38
+  wins and 2 draws. What both have and we don't (section 5): singular extensions, ProbCut,
+  razoring, history in the reductions (tried 2026-12-13 and dropped), and many more
+  SPSA-tuned search constants (Clockwork has 104; we tuned 7 on 2026-12-16). Clockwork also
+  has multicut and double and triple extensions. Together with the
+  previous entries (the gap to Stockfish 11 grows with time; our plies are worth less), this
+  points at selectivity: what gets extended and what gets reduced.
+- Our moves lose 1.1 win% (middlegame 1.3, late middlegame 1.0, endgame 0.7). 47 moves lose
+  20+, 16 of them in endgames, which are 21% of the moves. 12 blunders, 4 in each phase.
+  Endgames take a disproportionate share of the mistakes again, as against Stockfish 11.
