@@ -385,6 +385,13 @@ What went wrong in the first fit, and why the settings are what they are:
      `vendor/lps`.
   3. Delete the unused x86 includes at the top of `src/movepick.cpp`.
   4. Write `gen/util/version.cpp` from `src/util/version.cpp.in`.
+  4b. Give the search thread a large stack. `Worker` in `src/search.{hpp,cpp}` starts a
+     `std::thread`, which on macOS gets 512 KB, and deep endgame searches overflow it. The
+     engine dies with SIGBUS (exit -10) at a selective depth of 34 to 52, for example
+     `8/k7/3p4/p2P1p2/P2P1P2/8/8/K7 w` at `go nodes 8000000`. On 2026-12-17 this crash killed the
+     first scouting run. The fix: start the thread with `pthread_create` and a
+     `pthread_attr_setstacksize` of 64 MB (a static trampoline calls `thread_main`), and join
+     it with `pthread_join`. The bench count does not change.
   5. Compile with `clang++ -std=c++20 -O3 -DNDEBUG -mcpu=native -flto -Isrc
      -Ivendor/lps/include -Ivendor/Pyrrhic`: every `src/*.cpp` except `evaltune_main.cpp`,
      plus `src/tuning/{graph,value}.cpp`, `gen/util/version.cpp` and
@@ -1042,3 +1049,32 @@ the scouting's 50% point (`data/played/sf11nodes-20261217-02s`):
   reductions), and how much each added ply resolves (section 4: our plies are worth less).
   An inference from two budgets, not a proof.
 - Our moves at 0.2 s lose 1.5 win% (middlegame 1.9); 25 blunders in 15,508 moves.
+
+### 2026-12-17: Clockwork at fixed nodes, bracketing and a 40-game sample
+
+The same test against Clockwork (commit 4194bd6, built as in section 7). Clockwork pairs a
+modern search with a hand-written evaluation, and its speed is close to ours: about 1M
+nodes per second against our 0.75M. A first run on 2026-12-17 died at game 71, when
+Clockwork crashed with SIGBUS: its search thread overflowed the 512 KB stack macOS gives a
+thread. The fix is in section 7, step 4b. A crash ends the whole run, so no finished game
+was affected. The run was repeated from the start (the crashed games are in
+`data/played/cwnodes-scout-20261217-crashed`). Play mode at 120 s + 1 s, the rating's
+openings, engine as e688908:
+
+| Clockwork | games | our W-D-L | score | Elo vs it (95%) |
+|---|---|---|---|---|
+| 8,000 nodes | 20 | 17-3-0 | 92.5% | +436 (+297 .. +636) |
+| 32,000 nodes | 20 | 15-2-3 | 80.0% | +241 (+99 .. +557) |
+| 128,000 nodes | 20 | 5-5-10 | 37.5% | −89 (−248 .. +40) |
+| 512,000 nodes | 20 | 0-4-16 | 10.0% | −382 (−636 .. −255) |
+| on the clock, 120 s + 1 s | 40 | 0-2-38 | 2.5% | −636 (−759 .. −482) |
+
+(`data/played/cwnodes-scout-20261217`, `cwfull-20261217-120+1`.)
+- **Our nodes per move:** median 2.21M, mean 2.31M in the scouting (3,609 searched moves);
+  2.26M / 2.40M in the full-strength games.
+- **Interpolated between 32k and 128k, the 50% point is near 88,000 nodes**, about 25x
+  fewer than ours. Stockfish 11 needed 44,000, so Clockwork's nodes are each worth about
+  half of Stockfish 11's. The match at 62,000 and 125,000 nodes, 160 games each, measures it.
+- Full-strength Clockwork on the same clock wins almost as surely as Stockfish 11 (two
+  draws in 40). Its speed is about ours, so its lead comes from the search and the
+  evaluation, not from speed.
