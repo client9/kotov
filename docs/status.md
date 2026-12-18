@@ -285,7 +285,7 @@ collaborative engine aiming to pass Stockfish 11 with a hand-crafted evaluation.
 
 Builds used for the measurements are in scratch space: Stockfish 11 at
 `data/cache/engines/stockfish11` (git-ignored, since 2026-12-17), Clockwork 4194bd6 at
-`/tmp/claude-501/clockwork/src-4194bd6/clockwork`. Section 7 says how to rebuild them if
+`data/cache/engines/clockwork` (git-ignored, since 2026-12-17). Section 7 says how to rebuild them if
 the scratch space was cleared.
 
 ## 6. Refitting the evaluation: what the rebuild taught
@@ -380,7 +380,7 @@ What went wrong in the first fit, and why the settings are what they are:
   `QS_DELTA`, `STAND_PAT_ESCAPES=False` (a plain capture search, +0.8 ply).
   `rust_client.switches()` lists them all.
 - **Building Clockwork** (commit 4194bd6, natively on Apple Silicon, without `cmake`):
-  1. `git archive 4194bd6` into a scratch folder.
+  1. `git archive 4194bd6` into `data/cache/engines/src/clockwork-4194bd6`.
   2. Clone `github.com/87flowers/lps` at the commit in `vendor/lps_commit.txt` into
      `vendor/lps`.
   3. Delete the unused x86 includes at the top of `src/movepick.cpp`.
@@ -389,7 +389,8 @@ What went wrong in the first fit, and why the settings are what they are:
      -Ivendor/lps/include -Ivendor/Pyrrhic`: every `src/*.cpp` except `evaltune_main.cpp`,
      plus `src/tuning/{graph,value}.cpp`, `gen/util/version.cpp` and
      `vendor/Pyrrhic/tbprobe.cpp`.
-  6. Check: `clockwork bench` must print 11,536,935 nodes.
+  6. Output `data/cache/engines/clockwork` (in zsh, split the source list with `bash -c`).
+     Check: `clockwork bench` must print 11,536,935 nodes (about 1M nodes per second).
 - **Stockfish 11:** build from the `sf_11` tag (the source tarball from
   `codeload.github.com/official-stockfish/Stockfish/tar.gz/refs/tags/sf_11`, unpacked in
   `data/cache/engines/src/sf11`): `make -C src all ARCH=general-64 COMP=clang arch=arm64
@@ -1012,3 +1013,32 @@ nodes:80000:data/cache/engines/stockfish11 --openings 80 --seed 11 --jobs 4` at 
   history in the reductions (we tried it, 2026-12-13, and dropped it), checks in the first
   ply of its capture search, about 1,000 evaluation parameters against our 190, endgame
   scaling. The search items are in `docs/todo.md` item 3; endgame scaling under "Later".
+
+### 2026-12-17: Stockfish 11 at 0.2 s per move: the gap grows with time
+
+Does the 50x hold at a smaller budget? The same test with our play mode at 0.2 s per move
+(`--movetime 0.2`, about 140k nodes) instead of 120 s + 1 s; the rating's openings, engine as
+e688908. Scouting (20 games per count, `data/played/sf11nodes-scout-20261217-02s`): 2k 100%,
+4k 95%, 8k 72.5%, 16k 50%, 32k 32.5%. Then 160 games at each of the two counts placed around
+the scouting's 50% point (`data/played/sf11nodes-20261217-02s`):
+
+| Stockfish 11 | games | our W-D-L | score | Elo vs it (95%) |
+|---|---|---|---|---|
+| 11,000 nodes | 160 | 88-44-28 | 68.8% | +137 (+91 .. +188) |
+| 23,000 nodes | 160 | 32-48-80 | 35.0% | −108 (−156 .. −63) |
+
+- **Even at about 16,600 nodes per move** (95% 14,900 .. 18,500), against our 140k (mean;
+  median 135k): **8.4x**. At 120 s + 1 s it was 44k against 2.2M, 50x. Set A's move
+  quality gave 6x at 144k (section 4), consistent with this.
+- **Our doubling is worth about a third of Stockfish 11's.** From 0.2 s to 120 s + 1 s we
+  multiply our nodes by 15.7 (4.0 doublings); Stockfish 11 needs 2.7 times more (1.4
+  doublings) to keep level. Its doubling is worth about 200–230 Elo against us at both
+  budgets (230 here, 202 at 120 s + 1 s), so ours is worth roughly 75–85 Elo against it,
+  far below the +160 our self-play measures (self-play exaggerates gains against oneself).
+- So the gap between us and Stockfish 11 isn't a constant factor: it is small at low budgets
+  and grows with time. A weaker static evaluation would cost a roughly constant factor; a gap
+  that grows with time points to how the search spends added depth: what gets extended and
+  what gets reduced (singular extensions, check extensions, ProbCut, history-driven
+  reductions), and how much each added ply resolves (section 4: our plies are worth less).
+  An inference from two budgets, not a proof.
+- Our moves at 0.2 s lose 1.5 win% (middlegame 1.9); 25 blunders in 15,508 moves.
