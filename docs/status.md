@@ -1123,3 +1123,38 @@ The match placed around the scouting's 50% point (88k, the previous entry): play
 - Our moves lose 1.1 win% (middlegame 1.3, late middlegame 1.0, endgame 0.7). 47 moves lose
   20+, 16 of them in endgames, which are 21% of the moves. 12 blunders, 4 in each phase.
   Endgames take a disproportionate share of the mistakes again, as against Stockfish 11.
+
+### 2026-12-20: Search round 3: ProbCut and singular extensions
+
+Item 3 of `docs/todo.md`, motivated by the engine comparisons (log of 2026-12-17 and
+2026-12-18): Stockfish 11 and Clockwork need 35 to 50 times fewer nodes than we do, and the gap
+grows with time. Both have ProbCut and singular extensions; we had neither. Ideas only, from
+reading about them, in our own code (c6803e7; switches off by default, fixtures unchanged):
+- `AB_PROBCUT`: at a non-PV node of depth `AB_PROBCUT_DEPTH` (5)+, not in check, up to three
+  captures whose static exchange reaches beta + `AB_PROBCUT_MARGIN` (100) less the static
+  evaluation are searched against that raised beta, first by the capture search and then
+  `AB_PROBCUT_DEPTH - 1` plies shallower; one that holds cuts the node.
+- `AB_SINGULAR`: from depth `AB_SE_DEPTH` (6), when the table's move has a lower (or exact)
+  bound searched to depth - 3 or more, every other move is searched at half depth against
+  that score less `AB_SE_MARGIN` (2) per ply. If none reaches it, the table's move is extended
+  a ply; if the lowered bound is itself at or above beta, a non-PV node returns it (multicut).
+  The excluded-move search takes no cutoffs from the table and stores nothing.
+- Starting margins: Stockfish 11's margins (189 and 2 per ply in its internal units) are about
+  57 and 0.6 in ours (our centipawn is about 3.3 of its units, `scale` 1.6); our tuned
+  pruning margins are about 1.7x their Stockfish 11 conversions, hence 100 and 2.
+- Time per node (40 set C positions at 200k, play mode, idle): ProbCut 1.022x, singular
+  1.018x, both 1.034x. Mean completed depth 10.43 → 10.70 (ProbCut), 9.40 (singular).
+
+Self-play at 50k nodes against play mode (SPRT 0 against +10, at most 1,600 pairs):
+
+| B | pairs | Elo (95%) | verdict |
+|---|---|---|---|
+| `AB_PROBCUT` (margin 100) | 1,600 | +7.6 (−1.8 .. +17.0) | undecided (LLR +1.14); about +2.5 at equal time |
+| `AB_SINGULAR` (margin 2 per ply) | 335 | −31.7 (−53.9 .. −9.8) | worse |
+
+- **Why singular extensions lose here** (30 set C positions at 50k nodes, play mode): the
+  table's move is extended on 48% of the tries (multicut on 35%), and the mean depth falls
+  from 7.87 to 7.40. With a margin of 10,000 (searches but almost no extension) the depth is
+  7.73, so the searches cost 0.14 ply and the extensions 0.33. Margin 8: 34% extended; 20: 26%;
+  60: 13% (multicut 20%), depth 7.70. At 50k nodes the extension only acts near the root
+  (depth 6+ of about 8).
