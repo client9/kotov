@@ -27,13 +27,29 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
    - Do `AB_LMR_SF`, `AB_SEE` and `AB_FUTILITY` help explained mode too? Judge it on the
      puzzles.
    - Optional: games against full-strength engines with published CCRL Blitz ratings near
-     2800, an independent check of the scale.
+     2800, an independent check of the scale. Full-strength Stockfish 11 and Clockwork are
+     far stronger: 1 draw and 2 draws in 40 games each.
 3. **Search, second round.** Done on 2026-12-16: counter-move history, aspiration windows,
    delta pruning and SPSA-tuned constants (+61 Elo in self-play; `docs/status.md`, log of
    2026-12-13 to 2026-12-16). Tried and dropped: `AB_NULL_SF` (with either step), RFP to
    depth 6, IIR, history in the reductions. Left:
+   - **Why this matters most (2026-12-17/18):** at 120 s + 1 s, Stockfish 11 is even with us
+     at 44k nodes per move and Clockwork at 65k, against our 2.2M: 50x and 35x fewer. The
+     two engines have different hand-written evaluations, and Clockwork is no faster per
+     node than we are. The gap to Stockfish 11 grows with time (8.4x at 0.2 s per move):
+     our doubling is worth about a third of its doubling. That points at selectivity,
+     meaning what gets extended and what gets reduced (`docs/status.md`, log of 2026-12-17
+     and 2026-12-18; section 5 lists what each engine has).
    - ProbCut and singular extensions, screened by self-play (`selfplay.py match`) and
-     confirmed as a bundle on set D, then set F.
+     confirmed as a bundle on set D, then set F. Then razoring, multicut, double extensions,
+     and history in the reductions again (it was dropped on 2026-12-13, before counter-move
+     history existed). Study Stockfish 11 and Clockwork for the ideas only: they are GPL and
+     AGPL, so copy no code or tuned values.
+   - After the round, re-measure the gap the same way to see whether it shrinks: the
+     Stockfish 11 match at 120 s + 1 s (`bench_play.py --levels nodes:N:data/cache/engines/stockfish11`,
+     160 games at two counts around the 50% point, then `fit_nodes.py`; about 8 hours).
+     Self-play exaggerates our gains (+160 Elo per doubling against ourselves, about 80
+     against Stockfish 11), so this is the outside check.
    - Why aspiration gains more than its depth (+0.16 ply, about +22 Elo, against +46 .. +79).
    - A second SPSA pass after any new technique; matches have at most 1,658 pairs (one per
      opening), so more openings would let a match resolve smaller gains.
@@ -78,7 +94,9 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
 
 - **Scaling for drawish endings only** (opposite bishops, rook endings with all pawns on
   one wing, wrong-coloured bishop). The general endgame scaling scaled won pawnless endings
-  down (`docs/status.md`, section 6). Endgames are 10% of set D's loss.
+  down (`docs/status.md`, section 6). Endgames are 10% of set D's loss. But in the games
+  against Stockfish 11 and Clockwork, endgames gave about a third of our moves losing 20+
+  while making up a fifth of our moves (`docs/status.md`, log of 2026-12-17 and 2026-12-18).
 - **A new dev set when set D is spent** (after about ten variants have been chosen on it):
   from a new sweep, since set E is for confirmation.
 - **Explained play at less cost.** The explanation pass takes about 60% of a move's time

@@ -383,6 +383,12 @@ What went wrong in the first fit, and why the settings are what they are:
   `AB_NULL_SF`, `AB_FUTILITY`, `AB_SEE`, `AB_COUNTER`, `QS_ORDER`, `QS_SAFE_ESCAPES`,
   `QS_DELTA`, `STAND_PAT_ESCAPES=False` (a plain capture search, +0.8 ply).
   `rust_client.switches()` lists them all.
+- **Another engine at fixed nodes** (2026-12-17): `bench_play.py --play-mode --seed 11
+  --jobs 4 --clock 120+1 --levels nodes:N:PATH ...` (or `sfnodes:N` for Stockfish 19).
+  Scout at 4x steps with `--openings 10`, then play `--openings 80` at two counts a factor 2
+  apart around the scouting's 50% point, and run `fit_nodes.py RUN` (the 50% node count,
+  Elo per doubling, 95% intervals by resampling openings). The engines are in
+  `data/cache/engines/`.
 - **Building Clockwork** (commit 4194bd6, natively on Apple Silicon, without `cmake`):
   1. `git archive 4194bd6` into `data/cache/engines/src/clockwork-4194bd6`.
   2. Clone `github.com/87flowers/lps` at the commit in `vendor/lps_commit.txt` into
