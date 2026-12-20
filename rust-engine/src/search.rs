@@ -190,6 +190,21 @@ pub struct Options {
     /// History in the reductions: a late quiet move is reduced `history / ab_lmr_history`
     /// plies less (at most 2 either way); 0 = off.
     pub ab_lmr_history: i32,
+    /// ProbCut: at a non-PV node of depth `ab_probcut_depth`+ (not in check), up to three
+    /// captures whose static exchange reaches `ab_probcut_margin` above beta are searched
+    /// `ab_probcut_depth - 1` plies shallower (after a capture search agrees) against that
+    /// raised beta; one that holds cuts the node.
+    pub ab_probcut: bool,
+    pub ab_probcut_margin: i32,
+    pub ab_probcut_depth: u8,
+    /// Singular extensions: from depth `ab_se_depth`, when the table's move has a lower bound
+    /// searched at least depth - 3, the other moves are searched at half depth against that
+    /// score less `ab_se_margin` per ply. If none reaches it, the table's move is extended a
+    /// ply; if that reduced bound is itself at or above beta, a non-PV node returns it
+    /// (multicut).
+    pub ab_singular: bool,
+    pub ab_se_margin: i32,
+    pub ab_se_depth: u8,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
     /// search results); 1 = as fitted.
     pub term_scales: [f64; TERM_COUNT],
@@ -257,6 +272,12 @@ impl Default for Options {
             ab_aspiration: 0,
             ab_iir: false,
             ab_lmr_history: 0,
+            ab_probcut: false,
+            ab_probcut_margin: 100,
+            ab_probcut_depth: 5,
+            ab_singular: false,
+            ab_se_margin: 2,
+            ab_se_depth: 6,
             term_scales: [1.0; TERM_COUNT],
         }
     }
@@ -363,6 +384,12 @@ switches! {
     "AB_ASPIRATION" => ab_aspiration: int,
     "AB_IIR" => ab_iir: flag,
     "AB_LMR_HISTORY" => ab_lmr_history: int,
+    "AB_PROBCUT" => ab_probcut: flag,
+    "AB_PROBCUT_MARGIN" => ab_probcut_margin: int,
+    "AB_PROBCUT_DEPTH" => ab_probcut_depth: small,
+    "AB_SINGULAR" => ab_singular: flag,
+    "AB_SE_MARGIN" => ab_se_margin: int,
+    "AB_SE_DEPTH" => ab_se_depth: small,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -630,6 +657,13 @@ pub struct SearchStats {
     pub cutoff_index_sum: u64,
     /// Interior nodes that searched every move without a cutoff (all-nodes).
     pub all_nodes: u64,
+    /// ProbCut captures tried and the cutoffs they gave.
+    pub probcut_tries: u64,
+    pub probcut_cutoffs: u64,
+    /// Singular-extension searches, the extensions they gave, and multicut returns.
+    pub singular_tries: u64,
+    pub singular_extensions: u64,
+    pub multicuts: u64,
 }
 
 #[derive(Debug)]

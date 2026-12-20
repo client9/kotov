@@ -329,3 +329,55 @@ fn alphabeta_lines_explain_every_searched_move() {
         }
     }
 }
+
+fn with_probcut_and_singular(mut options: Options) -> Options {
+    options.set("AB_PROBCUT", &json!(true)).unwrap();
+    options.set("AB_SINGULAR", &json!(true)).unwrap();
+    options
+}
+
+#[test]
+fn probcut_and_singular_extensions_fire_and_keep_the_tactic() {
+    // In play mode at 200k nodes both techniques act, and the rook check is still found.
+    let weights = Weights::fitted();
+    let mut options = with_probcut_and_singular(Options::default().play_mode());
+    options.set("AB_NODES", &json!(200_000)).unwrap();
+    let game = Game::from_san_moves(
+        "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3 Be7 Qd2 O-O O-O-O Nbd7 g4 b5",
+    )
+    .unwrap();
+    let stats = &analyze(&game, &weights, options).stats;
+    assert!(stats.probcut_tries > 0 && stats.probcut_cutoffs > 0, "{stats:?}");
+    assert!(stats.singular_tries > 0 && stats.singular_extensions > 0, "{stats:?}");
+    let game =
+        Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
+    let mut options = with_probcut_and_singular(alphabeta(13_000));
+    options.set("AB_EXPLAIN", &json!(0)).unwrap();
+    assert_eq!(analyze(&game, &weights, options).ranked[0].san, "Rh1+");
+}
+
+#[test]
+fn explained_lines_stay_complete_with_probcut_and_singular_extensions() {
+    // Neither technique cuts or extends a line so that it ends away from its score.
+    let weights = Weights::fitted();
+    let game = Game::from_san_moves("d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O").unwrap();
+    let analysis = analyze(&game, &weights, with_probcut_and_singular(alphabeta(50_000)));
+    let explanation = explain(&game, &analysis, &weights).expect("lines replay legally");
+    for (row, line) in analysis.ranked.iter().zip(&explanation.lines) {
+        assert_eq!(line.features.total(), row.score, "{} {:?}", row.san, line.pv);
+    }
+}
+
+#[test]
+fn a_singular_search_without_another_move_extends_the_only_move() {
+    // Back-rank checks leave the king one move (Kf8 or a block), so the excluded-move search
+    // often has no move to try; it fails low (the only move is extended) instead of
+    // panicking.
+    let weights = Weights::fitted();
+    let game = Game::from_fen("r5k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1").unwrap();
+    let mut options = with_probcut_and_singular(Options::default().play_mode());
+    options.set("AB_NODES", &json!(200_000)).unwrap();
+    let analysis = analyze(&game, &weights, options);
+    assert!(analysis.stats.singular_extensions > 0);
+    assert!(analysis.ranked[0].score > 300, "{}", analysis.ranked[0].score);
+}

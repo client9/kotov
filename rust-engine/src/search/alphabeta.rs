@@ -78,6 +78,8 @@ struct AlphaBeta<'a> {
     out_of_nodes: bool,
     /// The best root line of an iteration so far (kept when the budget runs out mid-way).
     partial: Option<Line>,
+    /// `AB_SINGULAR`: the move the next `search` call leaves out (taken on entry).
+    excluded: Option<Move>,
     stats: SearchStats,
 }
 
@@ -148,6 +150,7 @@ impl<'a> AlphaBeta<'a> {
             time_up: &never,
             out_of_nodes: false,
             partial: None,
+            excluded: None,
             stats: SearchStats::default(),
         }
     }
@@ -257,6 +260,8 @@ impl<'a> AlphaBeta<'a> {
         passed: bool,
         prev: Option<usize>,
     ) -> Result<Line, Cancelled> {
+        // A singular-extension search: every move but this one, nothing stored in the table.
+        let excluded = self.excluded.take();
         let legal = position.legal_moves();
         if let Some(terminal) = self.searcher.terminal(position, &legal, ply, passed) {
             self.searcher.nodes += 1;
@@ -295,6 +300,7 @@ impl<'a> AlphaBeta<'a> {
         self.stats.table_hits += u64::from(entry.is_some());
         if let Some(entry) = entry
             && !pv
+            && excluded.is_none()
             && entry.depth >= depth
         {
             let score = from_table(entry.score, ply);
@@ -325,6 +331,7 @@ impl<'a> AlphaBeta<'a> {
             }
             let null_min_depth = if self.options.ab_null_sf { 2 } else { 3 };
             if self.options.ab_null
+                && excluded.is_none()
                 && depth >= null_min_depth
                 && stand >= window.beta
                 && self.path.last().is_some_and(Option::is_some)
@@ -365,6 +372,13 @@ impl<'a> AlphaBeta<'a> {
                     return Ok(Line::leaf(score, Ending::Evaluation));
                 }
             }
+            if self.options.ab_probcut
+                && depth >= i32::from(self.options.ab_probcut_depth)
+                && let Some(score) =
+                    self.probcut(position, &legal, depth, ply, window, stand, passed, excluded)?
+            {
+                return Ok(Line::leaf(score, Ending::Evaluation));
+            }
         }
 
         let generated: Vec<Move> = if ply < i32::from(self.options.ab_gen_plies) {
@@ -391,6 +405,48 @@ impl<'a> AlphaBeta<'a> {
             })
             .collect();
         moves.sort_by_key(|&(order, _)| Reverse(order));
+        if excluded.is_some() {
+            moves.retain(|&(_, mv)| Some(mv) != excluded);
+        }
+
+        // Singular extension: is the table's move much better than every other?
+        let mut extended = None;
+        if self.options.ab_singular
+            && excluded.is_none()
+            && ply < MAX_EXTENSION_PLY
+            && depth >= i32::from(self.options.ab_se_depth)
+            && let Some(entry) = entry
+            && let Some(tt_move) = entry.mv
+            && matches!(entry.bound, Bound::Lower | Bound::Exact)
+            && entry.depth >= depth - 3
+            && !is_mate_score(entry.score)
+            && moves.first().is_some_and(|&(_, mv)| mv == tt_move)
+        {
+            let margin = (f64::from(self.options.ab_se_margin * depth)
+                * self.options.ab_margin_scale) as i32;
+            let singular_beta = from_table(entry.score, ply) - margin;
+            self.stats.singular_tries += 1;
+            self.excluded = Some(tt_move);
+            let line = self.search(
+                position,
+                (depth - 1) / 2,
+                ply,
+                Window {
+                    alpha: singular_beta - 1,
+                    beta: singular_beta,
+                },
+                false,
+                passed,
+                prev,
+            )?;
+            if line.score < singular_beta {
+                self.stats.singular_extensions += 1;
+                extended = Some(tt_move);
+            } else if !pv && singular_beta >= window.beta {
+                self.stats.multicuts += 1;
+                return Ok(Line::leaf(singular_beta, Ending::Evaluation));
+            }
+        }
 
         self.path.push(Some(key));
         let (alpha, beta) = (window.alpha, window.beta);
@@ -439,10 +495,11 @@ impl<'a> AlphaBeta<'a> {
             let mut next = position.clone();
             next.play_unchecked(mv);
             let follow = Some(piece_to(position, mv));
+            let child_depth = depth - 1 + i32::from(Some(mv) == extended);
             let line = if index == 0 {
                 self.search(
                     &next,
-                    depth - 1,
+                    child_depth,
                     ply + 1,
                     window.reversed(),
                     pv,
@@ -482,16 +539,16 @@ impl<'a> AlphaBeta<'a> {
                 };
                 self.stats.reduced += u64::from(r > 0);
                 let mut line =
-                    self.search(&next, depth - 1 - r, ply + 1, zero, false, passed, follow)?;
+                    self.search(&next, child_depth - r, ply + 1, zero, false, passed, follow)?;
                 if r > 0 && -line.score > window.alpha {
                     self.stats.reduced_researched += 1;
-                    line = self.search(&next, depth - 1, ply + 1, zero, false, passed, follow)?;
+                    line = self.search(&next, child_depth, ply + 1, zero, false, passed, follow)?;
                 }
                 if pv && -line.score > window.alpha && -line.score < window.beta {
                     self.stats.pv_researches += 1;
                     line = self.search(
                         &next,
-                        depth - 1,
+                        child_depth,
                         ply + 1,
                         window.reversed(),
                         true,
@@ -520,7 +577,11 @@ impl<'a> AlphaBeta<'a> {
             }
         }
         self.path.pop();
-        let (line, mv) = best.expect("a position with legal moves");
+        let Some((line, mv)) = best else {
+            // A singular-extension search with no other move: it fails low.
+            debug_assert!(excluded.is_some());
+            return Ok(Line::leaf(alpha, Ending::Evaluation));
+        };
         self.stats.all_nodes += u64::from(line.score <= alpha);
         let bound = if line.score >= beta {
             Bound::Lower
@@ -529,16 +590,75 @@ impl<'a> AlphaBeta<'a> {
         } else {
             Bound::Upper
         };
-        self.table.insert(
-            key,
-            Entry {
-                depth,
-                score: to_table(line.score, ply),
-                bound,
-                mv: Some(mv),
-            },
-        );
+        if excluded.is_none() {
+            self.table.insert(
+                key,
+                Entry {
+                    depth,
+                    score: to_table(line.score, ply),
+                    bound,
+                    mv: Some(mv),
+                },
+            );
+        }
         Ok(line)
+    }
+
+    /// ProbCut: a good capture that still beats beta by a margin when searched shallower
+    /// (a capture search first, then `depth - ab_probcut_depth + 1` plies) cuts the node.
+    /// The score to return, if one does.
+    #[allow(clippy::too_many_arguments)]
+    fn probcut(
+        &mut self,
+        position: &Chess,
+        legal: &shakmaty::MoveList,
+        depth: i32,
+        ply: i32,
+        window: Window,
+        stand: i32,
+        passed: bool,
+        excluded: Option<Move>,
+    ) -> Result<Option<i32>, Cancelled> {
+        let raised = window.beta
+            + (f64::from(self.options.ab_probcut_margin) * self.options.ab_margin_scale) as i32;
+        if is_mate_score(raised) {
+            return Ok(None);
+        }
+        let threshold = raised - stand;
+        let mut captures: Vec<(i32, Move)> = legal
+            .iter()
+            .filter(|&&mv| mv.is_capture() && Some(mv) != excluded)
+            .filter(|&&mv| static_exchange_legal(position, mv) >= threshold)
+            .map(|&mv| {
+                let victim = mv.capture().map_or(0, material_value);
+                (10 * victim - material_value(mv.role()) / 10, mv)
+            })
+            .collect();
+        captures.sort_by_key(|&(order, _)| Reverse(order));
+        let key = key(position);
+        let zero = Window {
+            alpha: -raised,
+            beta: -raised + 1,
+        };
+        let shallow = depth - i32::from(self.options.ab_probcut_depth) + 1;
+        for &(_, mv) in captures.iter().take(3) {
+            self.stats.probcut_tries += 1;
+            let mut next = position.clone();
+            next.play_unchecked(mv);
+            let follow = Some(piece_to(position, mv));
+            self.path.push(Some(key));
+            let mut line = self.search(&next, 0, ply + 1, zero, false, passed, follow);
+            if line.as_ref().is_ok_and(|line| -line.score >= raised) {
+                line = self.search(&next, shallow, ply + 1, zero, false, passed, follow);
+            }
+            self.path.pop();
+            let score = -line?.score;
+            if score >= raised {
+                self.stats.probcut_cutoffs += 1;
+                return Ok(Some(if is_mate_score(score) { raised } else { score }));
+            }
+        }
+        Ok(None)
     }
 
     /// One iteration over the root moves (best first; the new best moves to the front)
