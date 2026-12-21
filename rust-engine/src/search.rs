@@ -205,6 +205,23 @@ pub struct Options {
     pub ab_singular: bool,
     pub ab_se_margin: i32,
     pub ab_se_depth: u8,
+    /// Improving: whether the static evaluation is above the one two plies earlier (the
+    /// same side to move; four plies earlier when that one was in check; true when neither
+    /// is known). When not improving, late quiet moves are reduced a ply more and move-count
+    /// pruning starts at half the count; when improving, reverse futility's margin is a ply
+    /// smaller (`ab_rfp_margin x (depth - 1)`).
+    pub ab_improving: bool,
+    /// Razoring: at a non-PV node of depth up to `ab_razor_depth`, not in check, whose
+    /// static evaluation is `ab_razor_margin` per ply below alpha, a capture search that
+    /// stays at or below alpha ends the node with its score.
+    pub ab_razor: bool,
+    pub ab_razor_margin: i32,
+    pub ab_razor_depth: u8,
+    /// Expected cut nodes (a zero-window child expected to fail high, as in Stockfish's
+    /// cutNode): late quiet moves there are reduced this many plies more; 0 = off.
+    pub ab_cut_reduction: i32,
+    /// Late quiet moves are reduced a ply more when the table's move is a capture.
+    pub ab_lmr_tt_capture: bool,
     /// A factor on each evaluation term's weight (`TERM_<key>=factor`, for weight tuning by
     /// search results); 1 = as fitted.
     pub term_scales: [f64; TERM_COUNT],
@@ -278,6 +295,12 @@ impl Default for Options {
             ab_singular: false,
             ab_se_margin: 2,
             ab_se_depth: 6,
+            ab_improving: false,
+            ab_razor: false,
+            ab_razor_margin: 200,
+            ab_razor_depth: 2,
+            ab_cut_reduction: 0,
+            ab_lmr_tt_capture: false,
             term_scales: [1.0; TERM_COUNT],
         }
     }
@@ -390,6 +413,12 @@ switches! {
     "AB_SINGULAR" => ab_singular: flag,
     "AB_SE_MARGIN" => ab_se_margin: int,
     "AB_SE_DEPTH" => ab_se_depth: small,
+    "AB_IMPROVING" => ab_improving: flag,
+    "AB_RAZOR" => ab_razor: flag,
+    "AB_RAZOR_MARGIN" => ab_razor_margin: int,
+    "AB_RAZOR_DEPTH" => ab_razor_depth: small,
+    "AB_CUT_REDUCTION" => ab_cut_reduction: int,
+    "AB_LMR_TT_CAPTURE" => ab_lmr_tt_capture: flag,
 }
 
 /// Readers for switch values: `None` for a value of the wrong type or out of range.
@@ -664,6 +693,11 @@ pub struct SearchStats {
     pub singular_tries: u64,
     pub singular_extensions: u64,
     pub multicuts: u64,
+    /// Razoring's capture searches and the nodes they ended.
+    pub razor_tries: u64,
+    pub razor_cutoffs: u64,
+    /// Interior nodes (not in check) whose static evaluation is not improving.
+    pub not_improving: u64,
 }
 
 #[derive(Debug)]

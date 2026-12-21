@@ -1215,3 +1215,27 @@ Then, past the 50k screens:
   +14 Elo), so the gain is probably real but small, about 0.02 to 0.04 win%; set D's +2.03
   just at the threshold is what a gain that size gives on a lucky draw. Set F at 144k stays
   unread. ProbCut is the first candidate for a bundle with the rest of the round.
+
+### 2026-12-20: Search round 3 bundle: improving, razoring, cut nodes, table-capture reduction
+
+Decided with the user: ProbCut (margin 30) is carried unconfirmed as the base, the rest of the
+round is screened on top of it, and the bundle is tested once on set D, then set F, at 576k
+nodes and equal time; then each piece is switched off in self-play to check it helps. History
+in the reductions was re-screened on top of counter-move history on 2026-12-16 (+4, dropped),
+and double extensions need singular extensions, so neither is in the round. New switches
+(ideas shared by Stockfish 11 and Clockwork, our own code; off by default, fixtures unchanged):
+- `AB_IMPROVING`: the static evaluation is compared with the one two plies earlier (four
+  when that one was in check). Not improving: late quiet moves are reduced a ply more and
+  move-count pruning starts at half the count. Improving: reverse futility's margin is a ply
+  smaller. The static evaluation is now computed at PV nodes too when the switch is on.
+- `AB_RAZOR` (`AB_RAZOR_MARGIN` 200 per ply, `AB_RAZOR_DEPTH` 2): at a non-PV node whose static
+  evaluation is that far below alpha, a capture search at or below alpha ends the node.
+- `AB_CUT_REDUCTION` (plies; 0 off): `search` now knows expected cut nodes (a reduced
+  zero-window child is one; a full-depth zero-window child alternates; PV children are not),
+  and late quiet moves there are reduced this much more.
+- `AB_LMR_TT_CAPTURE`: late quiet moves are reduced a ply more when the table's move is a
+  capture.
+- Time per node on top of ProbCut margin 30 (40 set C positions at 200k, idle; mean completed
+  depth 10.90): improving 0.975x, depth 11.62; razoring 0.991x, 10.85; cut reduction 2 1.000x,
+  10.93 (90% of cutoffs come on the first move, so few late moves remain at cut nodes); table
+  capture 1.000x, 11.00.

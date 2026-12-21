@@ -381,3 +381,61 @@ fn a_singular_search_without_another_move_extends_the_only_move() {
     assert!(analysis.stats.singular_extensions > 0);
     assert!(analysis.ranked[0].score > 300, "{}", analysis.ranked[0].score);
 }
+
+/// Search round 3's bundle candidates: ProbCut, improving, razoring, expected cut nodes and
+/// the table-capture reduction.
+fn with_round3_bundle(mut options: Options) -> Options {
+    for (name, value) in [
+        ("AB_PROBCUT", json!(true)),
+        ("AB_PROBCUT_MARGIN", json!(30)),
+        ("AB_IMPROVING", json!(true)),
+        ("AB_RAZOR", json!(true)),
+        ("AB_CUT_REDUCTION", json!(2)),
+        ("AB_LMR_TT_CAPTURE", json!(true)),
+    ] {
+        options.set(name, &value).unwrap();
+    }
+    options
+}
+
+#[test]
+fn round3_bundle_switches_act_and_keep_the_tactic() {
+    let weights = Weights::fitted();
+    let game = Game::from_san_moves(
+        "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3 Be7 Qd2 O-O O-O-O Nbd7 g4 b5",
+    )
+    .unwrap();
+    let mut base = Options::default().play_mode();
+    base.set("AB_NODES", &json!(200_000)).unwrap();
+    let stats = analyze(&game, &weights, with_round3_bundle(base)).stats;
+    assert!(stats.razor_tries > 0 && stats.razor_cutoffs > 0, "{stats:?}");
+    assert!(stats.not_improving > 0, "{stats:?}");
+    // Each reduction switch alone changes the search (it has no counter of its own).
+    let shape = |stats: &human_chess::search::SearchStats| {
+        (stats.interior, stats.reduced, stats.cutoffs)
+    };
+    let plain = analyze(&game, &weights, base).stats;
+    for name in ["AB_CUT_REDUCTION", "AB_LMR_TT_CAPTURE"] {
+        let mut options = base;
+        let value = if name == "AB_CUT_REDUCTION" { json!(2) } else { json!(true) };
+        options.set(name, &value).unwrap();
+        let stats = analyze(&game, &weights, options).stats;
+        assert_ne!(shape(&stats), shape(&plain), "{name}");
+    }
+    let game =
+        Game::from_fen("5rr1/1p5k/p2b1Pn1/2p1p1P1/P1PpP3/2P5/1P3KB1/R4R2 w - - 3 30").unwrap();
+    let mut options = with_round3_bundle(alphabeta(13_000));
+    options.set("AB_EXPLAIN", &json!(0)).unwrap();
+    assert_eq!(analyze(&game, &weights, options).ranked[0].san, "Rh1+");
+}
+
+#[test]
+fn explained_lines_stay_complete_with_the_round3_bundle() {
+    let weights = Weights::fitted();
+    let game = Game::from_san_moves("d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 Nf3 c5 O-O").unwrap();
+    let analysis = analyze(&game, &weights, with_round3_bundle(alphabeta(50_000)));
+    let explanation = explain(&game, &analysis, &weights).expect("lines replay legally");
+    for (row, line) in analysis.ranked.iter().zip(&explanation.lines) {
+        assert_eq!(line.features.total(), row.score, "{} {:?}", row.san, line.pv);
+    }
+}

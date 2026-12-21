@@ -80,6 +80,9 @@ struct AlphaBeta<'a> {
     partial: Option<Line>,
     /// `AB_SINGULAR`: the move the next `search` call leaves out (taken on entry).
     excluded: Option<Move>,
+    /// `AB_IMPROVING`: each ply's static evaluation on the current line (`None` in check or
+    /// at the root).
+    evals: Vec<Option<i32>>,
     stats: SearchStats,
 }
 
@@ -151,6 +154,7 @@ impl<'a> AlphaBeta<'a> {
             out_of_nodes: false,
             partial: None,
             excluded: None,
+            evals: vec![None; 256],
             stats: SearchStats::default(),
         }
     }
@@ -158,6 +162,16 @@ impl<'a> AlphaBeta<'a> {
     fn history_index(position: &Chess, mv: Move) -> usize {
         let from = mv.from().expect("standard chess move").to_usize();
         (position.turn() as usize * 64 + from) * 64 + mv.to().to_usize()
+    }
+
+    /// `AB_IMPROVING`: is this static evaluation at or above the one two plies earlier (four
+    /// when that one was in check)? True when neither is known; false in check.
+    fn improving(&self, ply: i32, stand: Option<i32>) -> bool {
+        let Some(now) = stand else {
+            return false;
+        };
+        let earlier = |back: i32| (ply >= back).then(|| self.evals[(ply - back) as usize]).flatten();
+        earlier(2).or_else(|| earlier(4)).is_none_or(|before| now >= before)
     }
 
     fn is_killer(&self, ply: i32, mv: Move) -> bool {
@@ -257,6 +271,7 @@ impl<'a> AlphaBeta<'a> {
         ply: i32,
         mut window: Window,
         pv: bool,
+        cut: bool,
         passed: bool,
         prev: Option<usize>,
     ) -> Result<Line, Cancelled> {
@@ -316,11 +331,19 @@ impl<'a> AlphaBeta<'a> {
         }
 
         let quiet_node = !pv && !in_check && !is_mate_score(window.beta);
-        let mut static_eval = None;
-        if quiet_node {
-            let stand = self.searcher.evaluate(position).score;
-            static_eval = Some(stand);
-            let margin = (f64::from(self.options.ab_rfp_margin * depth)
+        let stand = (!in_check && (quiet_node || self.options.ab_improving))
+            .then(|| self.searcher.evaluate(position).score);
+        let static_eval = stand.filter(|_| quiet_node);
+        let (improving, not_improving) = if self.options.ab_improving {
+            self.evals[ply as usize] = stand;
+            let improving = self.improving(ply, stand);
+            self.stats.not_improving += u64::from(stand.is_some() && !improving);
+            (improving, !improving)
+        } else {
+            (false, false)
+        };
+        if let Some(stand) = static_eval {
+            let margin = (f64::from(self.options.ab_rfp_margin * (depth - i32::from(improving)))
                 * self.options.ab_margin_scale) as i32;
             if self.options.ab_rfp
                 && depth <= i32::from(self.options.ab_rfp_depth)
@@ -328,6 +351,25 @@ impl<'a> AlphaBeta<'a> {
             {
                 self.stats.futility_cutoffs += 1;
                 return Ok(Line::leaf(stand, Ending::Evaluation));
+            }
+            let margin = (f64::from(self.options.ab_razor_margin * depth)
+                * self.options.ab_margin_scale) as i32;
+            if self.options.ab_razor
+                && depth <= i32::from(self.options.ab_razor_depth)
+                && stand + margin <= window.alpha
+            {
+                self.stats.razor_tries += 1;
+                let node = QNode {
+                    ply,
+                    depth: 0,
+                    escapes: true,
+                    passed,
+                };
+                let line = self.searcher.quiescence_with(position, legal.clone(), window, node)?;
+                if line.score <= window.alpha {
+                    self.stats.razor_cutoffs += 1;
+                    return Ok(line);
+                }
             }
             let null_min_depth = if self.options.ab_null_sf { 2 } else { 3 };
             if self.options.ab_null
@@ -357,6 +399,7 @@ impl<'a> AlphaBeta<'a> {
                     ply + 1,
                     null_window,
                     false,
+                    !cut,
                     true,
                     None,
                 );
@@ -375,7 +418,7 @@ impl<'a> AlphaBeta<'a> {
             if self.options.ab_probcut
                 && depth >= i32::from(self.options.ab_probcut_depth)
                 && let Some(score) =
-                    self.probcut(position, &legal, depth, ply, window, stand, passed, excluded)?
+                    self.probcut(position, &legal, depth, ply, window, stand, cut, passed, excluded)?
             {
                 return Ok(Line::leaf(score, Ending::Evaluation));
             }
@@ -436,6 +479,7 @@ impl<'a> AlphaBeta<'a> {
                     beta: singular_beta,
                 },
                 false,
+                cut,
                 passed,
                 prev,
             )?;
@@ -474,9 +518,9 @@ impl<'a> AlphaBeta<'a> {
                     let mut next = position.clone();
                     next.play_unchecked(mv);
                     if !next.is_check() {
-                        if self.options.ab_lmp
-                            && index >= (self.options.ab_lmp_base + depth * depth).max(0) as usize
-                        {
+                        let count = (self.options.ab_lmp_base + depth * depth).max(0)
+                            / (1 + i32::from(not_improving));
+                        if self.options.ab_lmp && index >= count as usize {
                             self.stats.move_count_pruned += 1;
                             continue;
                         }
@@ -503,6 +547,7 @@ impl<'a> AlphaBeta<'a> {
                     ply + 1,
                     window.reversed(),
                     pv,
+                    !pv && !cut,
                     passed,
                     follow,
                 )?
@@ -531,18 +576,35 @@ impl<'a> AlphaBeta<'a> {
                     } else {
                         0
                     };
-                    r = (table - i32::from(pv) - history).clamp(0, depth - 2);
+                    let more = i32::from(not_improving)
+                        + if cut { self.options.ab_cut_reduction } else { 0 }
+                        + i32::from(
+                            self.options.ab_lmr_tt_capture
+                                && best_move.is_some_and(|tt| tt.is_capture()),
+                        );
+                    r = (table - i32::from(pv) - history + more).clamp(0, depth - 2);
                 }
                 let zero = Window {
                     alpha: -window.alpha - 1,
                     beta: -window.alpha,
                 };
                 self.stats.reduced += u64::from(r > 0);
-                let mut line =
-                    self.search(&next, child_depth - r, ply + 1, zero, false, passed, follow)?;
+                // Stockfish's scheme: a reduced zero-window child is expected to fail high
+                // (an expected cut node), a full-depth one alternates.
+                let mut line = self.search(
+                    &next,
+                    child_depth - r,
+                    ply + 1,
+                    zero,
+                    false,
+                    r > 0 || !cut,
+                    passed,
+                    follow,
+                )?;
                 if r > 0 && -line.score > window.alpha {
                     self.stats.reduced_researched += 1;
-                    line = self.search(&next, child_depth, ply + 1, zero, false, passed, follow)?;
+                    line =
+                        self.search(&next, child_depth, ply + 1, zero, false, !cut, passed, follow)?;
                 }
                 if pv && -line.score > window.alpha && -line.score < window.beta {
                     self.stats.pv_researches += 1;
@@ -552,6 +614,7 @@ impl<'a> AlphaBeta<'a> {
                         ply + 1,
                         window.reversed(),
                         true,
+                        false,
                         passed,
                         follow,
                     )?;
@@ -616,6 +679,7 @@ impl<'a> AlphaBeta<'a> {
         ply: i32,
         window: Window,
         stand: i32,
+        cut: bool,
         passed: bool,
         excluded: Option<Move>,
     ) -> Result<Option<i32>, Cancelled> {
@@ -647,9 +711,9 @@ impl<'a> AlphaBeta<'a> {
             next.play_unchecked(mv);
             let follow = Some(piece_to(position, mv));
             self.path.push(Some(key));
-            let mut line = self.search(&next, 0, ply + 1, zero, false, passed, follow);
+            let mut line = self.search(&next, 0, ply + 1, zero, false, !cut, passed, follow);
             if line.as_ref().is_ok_and(|line| -line.score >= raised) {
-                line = self.search(&next, shallow, ply + 1, zero, false, passed, follow);
+                line = self.search(&next, shallow, ply + 1, zero, false, !cut, passed, follow);
             }
             self.path.pop();
             let score = -line?.score;
@@ -682,16 +746,16 @@ impl<'a> AlphaBeta<'a> {
             self.path.push(Some(key(position)));
             let follow = Some(piece_to(position, mv));
             let line = if index == 0 {
-                self.search(&next, depth - 1, 1, window.reversed(), true, false, follow)?
+                self.search(&next, depth - 1, 1, window.reversed(), true, false, false, follow)?
             } else {
                 let zero = Window {
                     alpha: -window.alpha - 1,
                     beta: -window.alpha,
                 };
-                let line = self.search(&next, depth - 1, 1, zero, false, false, follow)?;
+                let line = self.search(&next, depth - 1, 1, zero, false, true, false, follow)?;
                 if -line.score > window.alpha {
                     self.stats.pv_researches += 1;
-                    self.search(&next, depth - 1, 1, window.reversed(), true, false, follow)?
+                    self.search(&next, depth - 1, 1, window.reversed(), true, false, false, follow)?
                 } else {
                     line
                 }
@@ -794,7 +858,7 @@ impl<'a> AlphaBeta<'a> {
                 beta: INF,
             };
             let follow = Some(piece_to(&next, threat));
-            match self.search(&after, d - 1, 2, window, true, false, follow) {
+            match self.search(&after, d - 1, 2, window, true, false, false, follow) {
                 Ok(line) => result = Some(line.score),
                 Err(Cancelled) if self.out_of_nodes => break,
                 Err(cancelled) => return Err(cancelled),
@@ -825,7 +889,7 @@ impl<'a> AlphaBeta<'a> {
                 beta: INF,
             };
             let follow = Some(piece_to(position, mv));
-            match self.search(&next, d - 1, 1, window, true, false, follow) {
+            match self.search(&next, d - 1, 1, window, true, false, false, follow) {
                 Ok(line) => result = Some(line.with_parent(Ply::Move(mv))),
                 Err(Cancelled) if self.out_of_nodes => break,
                 Err(cancelled) => return Err(cancelled),
