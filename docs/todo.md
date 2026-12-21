@@ -40,8 +40,13 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      our doubling is worth about a third of its doubling. That points at selectivity,
      meaning what gets extended and what gets reduced (`docs/status.md`, log of 2026-12-17
      and 2026-12-18; section 5 lists what each engine has).
-   - ProbCut and singular extensions, screened by self-play (`selfplay.py match`) and
-     confirmed as a bundle on set D, then set F. Then razoring, multicut, double extensions,
+   - ProbCut and singular extensions, as switches since 2026-12-20 (`AB_PROBCUT`,
+     `AB_SINGULAR`, off; `docs/status.md`, log of 2026-12-20). ProbCut margin 30: +14 Elo in
+     self-play at 50k nodes, but set D at equal time t +0.93, so not kept alone; set F was
+     run but not read (`data/cache/posf_probcut.json`). Singular extensions: no gain at any
+     margin, at 50k or 150k nodes. Open: keep ProbCut in a bundle with what follows and test
+     the bundle on set D, or test it on the clock against Stockfish 11 instead (user's call).
+     Then razoring, multicut, double extensions,
      and history in the reductions again (it was dropped on 2026-12-13, before counter-move
      history existed). Study Stockfish 11 and Clockwork for the ideas only: they are GPL and
      AGPL, so copy no code or tuned values.
