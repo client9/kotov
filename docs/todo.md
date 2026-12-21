@@ -29,7 +29,7 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
    - Optional: games against full-strength engines with published CCRL Blitz ratings near
      2800, an independent check of the scale. Full-strength Stockfish 11 and Clockwork are
      far stronger: 1 draw and 2 draws in 40 games each.
-3. **Search, second round.** Done on 2026-12-16: counter-move history, aspiration windows,
+3. **Search.** Round 2, done on 2026-12-16: counter-move history, aspiration windows,
    delta pruning and SPSA-tuned constants (+61 Elo in self-play; `docs/status.md`, log of
    2026-12-13 to 2026-12-16). Tried and dropped: `AB_NULL_SF` (with either step), RFP to
    depth 6, IIR, history in the reductions. Left:
@@ -40,18 +40,29 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      our doubling is worth about a third of its doubling. That points at selectivity,
      meaning what gets extended and what gets reduced (`docs/status.md`, log of 2026-12-17
      and 2026-12-18; section 5 lists what each engine has).
-   - ProbCut and singular extensions, as switches since 2026-12-20 (`AB_PROBCUT`,
-     `AB_SINGULAR`, off; `docs/status.md`, log of 2026-12-20). ProbCut margin 30: +14 Elo in
-     self-play at 50k nodes; set D at equal time t +0.93 at 144k nodes, +2.03 at 576k, but
-     set F at 576k only +1.04, so not kept alone (a gain of about 0.02 to 0.04 win%); set F at
-     144k was run but not read (`data/cache/posf_probcut.json`). Singular extensions: no gain at any
-     margin, at 50k or 150k nodes. Open: keep ProbCut in a bundle with what follows and test
-     the bundle on set D, or test it on the clock against Stockfish 11 instead (user's call).
-     Then razoring, multicut, double extensions,
-     and history in the reductions again (it was dropped on 2026-12-13, before counter-move
-     history existed). Study Stockfish 11 and Clockwork for the ideas only: they are GPL and
-     AGPL, so copy no code or tuned values.
-   - After the round, re-measure the gap the same way to see whether it shrinks: the
+   - **Round 3 (2026-12-20/21): nothing kept** (`docs/status.md`, logs of 2026-12-20). New
+     switches, all off: `AB_PROBCUT`, `AB_SINGULAR`, `AB_IMPROVING`, `AB_RAZOR`,
+     `AB_CUT_REDUCTION`, `AB_LMR_TT_CAPTURE`.
+     - ProbCut margin 30 is the one candidate left: +14 Elo in self-play at 50k nodes. Set D at
+       equal time: t +0.93 at 144k nodes, +2.03 at 576k. Set F at 576k: +1.04, so not
+       confirmed. It reaches each depth with 8-25% fewer nodes. Its likely gain is 0.02 to
+       0.04 win% per move. Set F at 144k was run but never read (`posf_probcut.json`).
+     - Singular extensions: no gain at any margin, at 50k or 150k nodes. Razoring: no gain.
+     - Improving, cut-node and table-capture reductions each gained 9 to 25 Elo in self-play
+       on top of ProbCut. But on set D at 576k each took away part of ProbCut's gain
+       (1.40 → 1.43 with improving, 1.46 with cut nodes), and the bundle of all four
+       lost (1.50 against play mode's 1.46). Set F is unused for all of these.
+   - **Next: settle which measure to trust for search changes.** Self-play at 50k rewards
+     extra reductions, and set D at 576k punishes them. Proposed to the user, not yet decided:
+     play mode and ProbCut alone, each about 1,000 games against Stockfish 11, both sides at
+     fixed nodes (us 576k, Stockfish 11 about 44k), the same openings, paired game by game.
+     That resolves about ±15 Elo, at about 7 hours. `bench_play.py` first needs options for
+     our node count and switches; today it takes only `--clock` or `--movetime` for us.
+   - Then, depending on the answer: screen search changes at more nodes (200k or more) or
+     against Stockfish 11 instead of at 50k in self-play. Multicut and double extensions are
+     still untried; double extensions need working singular extensions. Study Stockfish 11
+     and Clockwork for the ideas only: they are GPL and AGPL, so copy no code or tuned values.
+   - Once a search change is kept, re-measure the gap the same way to see whether it shrinks: the
      Stockfish 11 match at 120 s + 1 s (`bench_play.py --levels nodes:N:data/cache/engines/stockfish11`,
      160 games at two counts around the 50% point, then `fit_nodes.py`; about 8 hours).
      Self-play exaggerates our gains (+160 Elo per doubling against ourselves, about 80
