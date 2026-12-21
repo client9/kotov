@@ -1255,3 +1255,15 @@ pairs):
   Razoring is left out. Time per node against play mode 0.982x, mean completed depth 10.43 →
   11.85 (40 set C positions at 200k, idle). Equal time on the game positions: 586,600 nodes
   against play mode's 576k (baselines `data/cache/pos{d,f}_play3_576k.json`).
+- **The bundle against play mode:** self-play at 50k **+9.1 (−0.4 .. +18.6)**, 1,600 pairs,
+  undecided (LLR +1.76), far below its pieces alone (ProbCut +14, and on top of it improving
+  +25, cut nodes +14, table capture +9). Set D at equal time (586,600 against 576k;
+  `data/cache/posd_bundle_576k.json`): mean loss 1.46 → 1.50 (middlegame 1.83 → 1.87, late
+  1.13 → 1.22, endgame 1.07 → 0.94), 10+ 336 → 366, 30+ 23 → 26; move changed in 2,708,
+  better / worse 563 / 574; paired mean +0.034 (standard error 0.031), **t −1.07: not kept**;
+  set F not run. ProbCut alone gave 1.40 on the same baseline, so the three reductions undo
+  its gain while the bundle reaches 1.4 ply deeper. Suspected: the reductions add up (not
+  improving +1, cut node +2, table capture +1 on the same late move), and self-play at 50k
+  rewards depth that set D at 576k doesn't. Next, which piece: set D at 576k for ProbCut with
+  improving alone (580,600 nodes, 0.992x) and with the cut-node reduction alone (566,900,
+  1.016x).
