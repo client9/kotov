@@ -1267,3 +1267,19 @@ pairs):
   rewards depth that set D at 576k doesn't. Next, which piece: set D at 576k for ProbCut with
   improving alone (580,600 nodes, 0.992x) and with the cut-node reduction alone (566,900,
   1.016x).
+- **Which piece** (set D at 576k, equal time, against play mode's 1.46; files
+  `data/cache/posd_pc30_improving_576k.json`, `posd_pc30_cut2_576k.json`):
+
+  | B | mean loss | changed | paired mean (se), t |
+  |---|---|---|---|
+  | ProbCut alone | 1.40 | 2,303 | −0.060 (0.029), +2.03 |
+  | ProbCut + improving | 1.43 | 2,715 | −0.035 (0.031), +1.10 |
+  | ProbCut + cut-node reduction 2 | 1.46 | 2,359 | −0.003 (0.031), +0.10 |
+  | the bundle (both, and the table-capture reduction) | 1.50 | 2,708 | +0.034 (0.031), −1.07 |
+
+  Each added reduction takes away part of ProbCut's gain, and together they lose; each step
+  is within about one standard error, but all go the same way. **Self-play at 50k and set D
+  at 576k disagree about reductions:** in self-play each gained 9 to 25 Elo. Self-play is
+  symmetric, so depth bought by reducing more pays there; set D judges single moves by
+  Stockfish, where a move searched too shallowly is simply missed. Set F is still unused for
+  any of these.
