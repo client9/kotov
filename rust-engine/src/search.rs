@@ -1193,7 +1193,14 @@ fn apply_book(
     draw: Option<&dyn Fn(u64) -> u64>,
     max_loss: f64,
 ) -> BookResult {
-    let best = ranked[0].win;
+    // No searched move (the budget ran out within depth 1): nothing to choose by.
+    let Some(best) = ranked.first().map(|row| row.win) else {
+        return BookResult {
+            position,
+            chosen: None,
+            rejected: Vec::new(),
+        };
+    };
     let mut accepted = Vec::new();
     let mut rejected = Vec::new();
     for candidate in &position.moves {
@@ -1259,11 +1266,13 @@ fn find_threat(
         fallback_all: defaults.fallback_all,
         // Alpha-beta: a quarter of the budget (of the default one when the parent has none,
         // as in an infinite search), no explanation pass.
-        ab_nodes: if parent.ab_nodes == 0 {
+        // At least one node: 0 would mean no limit.
+        ab_nodes: (if parent.ab_nodes == 0 {
             defaults.ab_nodes
         } else {
             parent.ab_nodes
-        } / 4,
+        } / 4)
+            .max(1),
         ab_explain: 0,
         ..parent
     };
@@ -2009,6 +2018,16 @@ fn en_prise_losses(position: &Chess) -> Vec<(Square, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_book_chooses_nothing_without_a_searched_move() {
+        // A budget that ran out within depth 1 leaves no ranked move to measure the book by.
+        let position = crate::book::Book::bundled()
+            .lookup(Game::default().position())
+            .expect("the start is in the book");
+        let result = apply_book(position, &mut [], None, 5.0);
+        assert!(result.chosen.is_none() && result.rejected.is_empty());
+    }
 
     /// Quiescence from the root of a line (ply 0, depth 0, escapes allowed).
     fn root_quiescence(game: &Game, options: Options) -> Line {

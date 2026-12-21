@@ -40,6 +40,10 @@ use crate::{
 
 /// No check extensions past this ply (keeps perpetual-check lines finite).
 const MAX_EXTENSION_PLY: i32 = 40;
+/// The transposition table's most entries (about 0.5 GB): a search without a node limit
+/// (`go infinite`, `go depth`) clears the table when it is full rather than growing without
+/// bound. Searches of up to tens of millions of nodes never reach it.
+const MAX_TABLE_ENTRIES: usize = 1 << 23;
 /// The least an alternative is searched when the clock ended the decision.
 const MIN_ALTERNATIVE_NODES: u64 = 1_000;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,7 +235,7 @@ impl<'a> AlphaBeta<'a> {
             return 1_300_000;
         }
         let follow = self.continuation[prev * PIECE_TO + piece_to(position, mv)];
-        (history + follow).clamp(-1_000_000, 1_000_000)
+        history.saturating_add(follow).clamp(-1_000_000, 1_000_000)
     }
 
     fn reward(
@@ -248,16 +252,18 @@ impl<'a> AlphaBeta<'a> {
             killers[1] = killers[0];
             killers[0] = Some(mv);
         }
+        // Saturating: an hours-long search must not wrap a score round to the other end.
         let bonus = depth * depth;
-        self.history[Self::history_index(position, mv)] += bonus;
+        let add = |score: &mut i32, change: i32| *score = score.saturating_add(change);
+        add(&mut self.history[Self::history_index(position, mv)], bonus);
         for &other in tried {
-            self.history[Self::history_index(position, other)] -= bonus;
+            add(&mut self.history[Self::history_index(position, other)], -bonus);
         }
         if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
             self.counters[prev] = Some(mv);
-            self.continuation[prev * PIECE_TO + piece_to(position, mv)] += bonus;
+            add(&mut self.continuation[prev * PIECE_TO + piece_to(position, mv)], bonus);
             for &other in tried {
-                self.continuation[prev * PIECE_TO + piece_to(position, other)] -= bonus;
+                add(&mut self.continuation[prev * PIECE_TO + piece_to(position, other)], -bonus);
             }
         }
     }
@@ -570,7 +576,9 @@ impl<'a> AlphaBeta<'a> {
                     let history = if self.options.ab_lmr_history > 0 {
                         let mut h = self.history[Self::history_index(position, mv)];
                         if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
-                            h += self.continuation[prev * PIECE_TO + piece_to(position, mv)];
+                            h = h.saturating_add(
+                                self.continuation[prev * PIECE_TO + piece_to(position, mv)],
+                            );
                         }
                         (h / self.options.ab_lmr_history).clamp(-2, 2)
                     } else {
@@ -582,7 +590,7 @@ impl<'a> AlphaBeta<'a> {
                             self.options.ab_lmr_tt_capture
                                 && best_move.is_some_and(|tt| tt.is_capture()),
                         );
-                    r = (table - i32::from(pv) - history + more).clamp(0, depth - 2);
+                    r = (table - i32::from(pv) - history + more).clamp(0, (depth - 2).max(0));
                 }
                 let zero = Window {
                     alpha: -window.alpha - 1,
@@ -654,6 +662,9 @@ impl<'a> AlphaBeta<'a> {
             Bound::Upper
         };
         if excluded.is_none() {
+            if self.table.len() >= MAX_TABLE_ENTRIES && !self.table.contains_key(&key) {
+                self.table.clear();
+            }
             self.table.insert(
                 key,
                 Entry {

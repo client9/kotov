@@ -326,7 +326,13 @@ impl Engine {
             let (name, raw) = pair
                 .split_once('=')
                 .ok_or_else(|| format!("Set: {pair} is not NAME=VALUE"))?;
-            let name = name.to_ascii_uppercase();
+            // Switch names are upper case, evaluation term keys (`TERM_<key>`) lower case.
+            let name = match name.get(..5) {
+                Some(prefix) if prefix.eq_ignore_ascii_case("TERM_") => {
+                    format!("TERM_{}", name[5..].to_ascii_lowercase())
+                }
+                _ => name.to_ascii_uppercase(),
+            };
             let value: serde_json::Value =
                 serde_json::from_str(raw).map_err(|_| format!("Set: {pair}: not a JSON value"))?;
             check
@@ -460,7 +466,9 @@ impl Engine {
             let cancelled =
                 || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
             let time_up = || decide_by.is_some_and(|t| Instant::now() >= t);
-            let weights = &*WEIGHTS;
+            // `TERM_<key>` overrides scale the fitted weights.
+            let scaled = options.weights(&WEIGHTS);
+            let weights = &*scaled;
             let random = |total| rand::random_range(0..total);
             let mut on_depth = |d, rows: &[RankedMove]| {
                 if let Some(best) = rows.first() {
@@ -649,6 +657,20 @@ mod tests {
         assert_eq!(engine.overrides.len(), 2);
         assert_eq!(engine.option("Set", "none"), None);
         assert!(engine.overrides.is_empty());
+    }
+
+    #[test]
+    fn set_option_scales_evaluation_terms_by_their_lower_case_key() {
+        let mut engine = Engine::default();
+        assert_eq!(engine.option("Set", "TERM_mobility_knight=0.67"), None);
+        assert_eq!(engine.option("Set", "term_MOBILITY_KNIGHT=0.67,ab_null_base=3"), None);
+        assert_eq!(
+            engine.overrides,
+            vec![
+                ("TERM_mobility_knight".to_owned(), serde_json::json!(0.67)),
+                ("AB_NULL_BASE".to_owned(), serde_json::json!(3)),
+            ]
+        );
     }
 
     #[test]

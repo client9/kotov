@@ -439,3 +439,26 @@ fn explained_lines_stay_complete_with_the_round3_bundle() {
         assert_eq!(line.features.total(), row.score, "{} {:?}", row.san, line.pv);
     }
 }
+
+#[test]
+fn reductions_from_depth_one_do_not_panic() {
+    // `AB_LMR_MIN_DEPTH` below 2 lets a reduction reach depth 1, where its cap (depth - 2)
+    // is negative.
+    let game = Game::from_san_moves("e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O").unwrap();
+    for min_depth in [0, 1] {
+        let mut options = Options::default().play_mode();
+        options.set("AB_NODES", &json!(20_000)).unwrap();
+        options.set("AB_LMR_MIN_DEPTH", &json!(min_depth)).unwrap();
+        assert_eq!(analyze(&game, &Weights::fitted(), options).ranked.len(), 1);
+    }
+}
+
+#[test]
+fn a_tiny_budget_still_bounds_the_threat_search() {
+    // A quarter of 1 to 3 nodes is 0, which would mean no limit at all.
+    let game = Game::from_san_moves("e4 e5 Nf3 Nc6 Bb5 a6").unwrap();
+    for nodes in [1, 3] {
+        let analysis = analyze(&game, &Weights::fitted(), alphabeta(nodes));
+        assert!(analysis.nodes < 100_000, "{nodes}: {} nodes", analysis.nodes);
+    }
+}
