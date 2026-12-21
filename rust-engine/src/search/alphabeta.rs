@@ -886,7 +886,7 @@ impl<'a> AlphaBeta<'a> {
         mv: Move,
         depth: i32,
         budget: u64,
-    ) -> Result<Option<Line>, Cancelled> {
+    ) -> Result<Option<(Line, i32)>, Cancelled> {
         let mut next = position.clone();
         next.play_unchecked(mv);
         self.limit = self.searcher.nodes.saturating_add(budget);
@@ -901,7 +901,7 @@ impl<'a> AlphaBeta<'a> {
             };
             let follow = Some(piece_to(position, mv));
             match self.search(&next, d - 1, 1, window, true, false, false, follow) {
-                Ok(line) => result = Some(line.with_parent(Ply::Move(mv))),
+                Ok(line) => result = Some((line.with_parent(Ply::Move(mv)), d)),
                 Err(Cancelled) if self.out_of_nodes => break,
                 Err(cancelled) => return Err(cancelled),
             }
@@ -980,6 +980,9 @@ pub(super) fn analyze(
     let mut best_by_depth = Vec::new();
     let mut completed = 0u8;
     let mut decision: Option<Line> = None;
+    // The depth the decision's line comes from: the last completed iteration, or the next
+    // one when a move of the unfinished iteration is played.
+    let mut decision_depth = 0u8;
     if !moves.is_empty() {
         for depth in 1..=options.ab_depth.max(1) {
             search.partial = None;
@@ -987,6 +990,7 @@ pub(super) fn analyze(
             match search.root_aspirated(position, i32::from(depth), &mut moves, previous) {
                 Ok(line) => {
                     completed = depth;
+                    decision_depth = depth;
                     // From here there is a searched move to play.
                     search.time_up = time_up.unwrap_or(&never);
                     search.stats.iteration_nodes.push(search.searcher.nodes);
@@ -1007,6 +1011,7 @@ pub(super) fn analyze(
                     // The budget ran out mid-iteration: a fully searched better move counts.
                     if let Some(line) = search.partial.take() {
                         decision = Some(line);
+                        decision_depth = depth;
                     }
                     break;
                 }
@@ -1032,8 +1037,11 @@ pub(super) fn analyze(
             Some(Ply::Move(mv)) => *mv,
             _ => moves[0],
         };
-        ranked.push(row(position, &roots, best, line, scale));
-        let explain_depth = i32::from(completed.max(1));
+        // The alternatives are searched to the decision's depth, so that their scores
+        // compare with its score.
+        let explain_depth = i32::from(decision_depth.max(1));
+        // Each row, and whether it was searched to that depth.
+        let mut rows = vec![(row(position, &roots, best, line, scale), true)];
         let mut alternatives: Vec<Move> = roots
             .iter()
             .map(|root| root.mv)
@@ -1058,14 +1066,19 @@ pub(super) fn analyze(
             budget
         };
         for mv in alternatives {
-            if let Some(line) = search.single(position, mv, explain_depth, each)? {
-                ranked.push(row(position, &roots, mv, line, scale));
+            if let Some((line, depth)) = search.single(position, mv, explain_depth, each)? {
+                rows.push((row(position, &roots, mv, line, scale), depth == explain_depth));
             }
         }
+        // Best score first among the rows searched to the decision's depth; an alternative
+        // its budget left shallower comes after them, since its score doesn't compare.
         // Stable: the decision stays first on a tie.
-        ranked.sort_by_key(|row| Reverse(row.score));
+        rows.sort_by_key(|(row, full)| (Reverse(*full), Reverse(row.score)));
+        ranked = rows.into_iter().map(|(row, _)| row).collect();
         if let Some(threat) = &threat {
-            let depth = (explain_depth - 1).max(1);
+            // Every row against the threat at one depth, a ply short of the last completed
+            // iteration.
+            let depth = (i32::from(completed) - 1).max(1);
             for row in &mut ranked {
                 row.vs_threat = search
                     .versus_threat(position, row.mv, threat.mv, depth, budget / 4)?

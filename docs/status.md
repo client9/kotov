@@ -93,10 +93,10 @@ compare a change against them with `--compare`.
 | Set G (16,072), same settings | 1.67: middlegame 1.96, late middlegame 1.39, endgame 1.14; 676 / 55 (before: 1.76) | `posg_play3.json` |
 | Set E (8,155), same settings | 1.83: middlegame 2.29, late middlegame 1.41, endgame 0.82; 366 / 24 (before: 1.91) | `pose_play3.json` |
 | Set A / set B (1,000 each), same settings | 1.39 (26 / 3) / 1.47 (36 / 1) (before: 1.64 / 1.63) | `posa_play3.json`, `posb_play3.json` |
-| Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.2 / 98.5 / 99.2% | `search_ev2.json` |
-| Puzzles 2,001–4,000 (held-out) | 96.7 / 98.8 / 99.3% | `heldout_ev2.json` |
-| Hard puzzles, dev / held-out (top-1) | 91.2% / 92.6% | `hard_ev2.json`, `hard_heldout_ev2.json` |
-| Endgame puzzles, dev / held-out (top-1) | 93.2% / 93.8% | `endgame_ev2.json`, `endgame_heldout_ev2.json` |
+| Puzzles 1–2,000, explained at 50k (top-1 / 3 / 5) | 96.5 / 98.7 / 99.2% (since the ranking fix of 2026-12-21; before 96.2 / 98.5 / 99.2) | `search_rank.json` (before: `search_ev2.json`) |
+| Puzzles 2,001–4,000 (held-out) | 96.9 / 98.9 / 99.3% (before 96.7 / 98.8 / 99.3) | `heldout_rank.json` (before: `heldout_ev2.json`) |
+| Hard puzzles, dev / held-out (top-1) | 92.1% / 93.0% (before 91.2 / 92.6) | `hard_rank.json`, `hard_heldout_rank.json` |
+| Endgame puzzles, dev / held-out (top-1) | 93.6% / 94.5% (before 93.2 / 93.8) | `endgame_rank.json`, `endgame_heldout_rank.json` |
 | Masters January 2024, moves 9–40 (600 positions): Stockfish loss, ours vs the masters' | 2.63 vs 1.20; our move loses 20+ in 2.0% (masters 1.0%); master's move our top-1 / top-5 45.3 / 78.2% | `sf_jan_ev2.json` |
 | Masters February 2024 | 2.55 vs 1.83; 2.2% (1.8%); 49.7 / 80.0% | `sf_feb_ev2.json` |
 | Explanations (1,000 puzzles) | 8,537 / 8,537 lines faithful | |
@@ -349,8 +349,8 @@ What went wrong in the first fit, and why the settings are what they are:
   AB_NULL_BASE=3`. The play mode before 2026-12-12 (the `*_ev2.json` runs): `--set
   THREAT_SEARCH=False --set AB_EXPLAIN=0` in place of `PLAY_MODE`.
 - **Puzzles:** `bench_search.py data/puzzles_bench.csv --limit 2000 --jobs 9 --save
-  out.json --compare data/cache/search_ev2.json`. Held-out: `--offset 2000 --limit 2000`
-  against `heldout_ev2.json`. Hard: `data/puzzles_hard.csv`, `--limit 800`, then `--offset
+  out.json --compare data/cache/search_rank.json`. Held-out: `--offset 2000 --limit 2000`
+  against `heldout_rank.json` (the hard and endgame sets likewise against `*_rank.json`). Hard: `data/puzzles_hard.csv`, `--limit 800`, then `--offset
   800 --limit 800`. Endgame: `data/puzzles_endgame.csv`, 2,000 + 2,000.
 - **Masters:** `bench_stockfish.py data/broadcast/broadcast_2024-01.pgn --source broadcast
   --positions 600 --jobs 9 --save out.json` (February: `broadcast_2024-02.pgn`).
@@ -1283,3 +1283,34 @@ pairs):
   symmetric, so depth bought by reducing more pays there; set D judges single moves by
   Stockfish, where a move searched too shallowly is simply missed. Set F is still unused for
   any of these.
+
+### 2026-12-21: Code review of the Rust engine: fixes
+
+A review of `rust-engine/` found nine problems; seven are fixed.
+- **Fixes that leave normal output unchanged** (846e1f3; fixtures unchanged, regression tests
+  added): the reduction cap panicked at depth 1 when `AB_LMR_MIN_DEPTH` was below 2; the
+  transposition table had no bound without a node limit (`go infinite`, `go depth`), now at
+  most 2^23 entries (about 0.5 GB), cleared when full; history scores could overflow in
+  hours-long searches (now saturating); the book panicked when no move had been searched; a
+  budget of 1 to 3 nodes gave the threat search no limit (a quarter rounded to 0); the UCI
+  `Set` option rejected `TERM_<key>` (it upper-cased the key) and never passed the scaled
+  weights to the search.
+- **Mixed depths in the ranking.** When the budget ran out mid-iteration, the decision was
+  often a move of the unfinished iteration (depth `completed + 1`), but the alternatives
+  were re-searched only to `completed` and then sorted together with it, so an alternative
+  could replace the decision on a score from a different depth. Now the alternatives are
+  searched to the decision's depth, and one whose budget left it shallower is ranked after
+  the rows that reached it; the threat comparison keeps its depth. First 2,000 puzzles
+  (explained, 50k nodes; a fresh baseline of the previous code, which matches
+  `search_ev2.json`): top-1 1,925 → 1,931 (12 newly solved, 6 lost, z +1.4: noise), top-5
+  1,983 → 1,984. Held-out 2,001-4,000 against `heldout_ev2.json`: top-1 1,933 → 1,937 (10 / 6,
+  z +1.0), top-5 1,986 → 1,986. Set D in play mode at 144k: no move changed. Explanations
+  8,537 / 8,537 faithful. Focused sets (top-1, against their `*_ev2.json`): hard 730 → 737
+  (12 / 5) and held-out 741 → 744 (9 / 6); endgame 1,865 → 1,872 (18 / 11) and held-out
+  1,877 → 1,891 (16 / 2, z +3.3). Kept as a correctness fix (rule 4: neutral, and the explanations
+  need rows scored at one depth). New baselines: `data/cache/*_rank.json` for the six
+  puzzle runs (section 2).
+- Not yet fixed (they change play-mode moves, so they need the keep test): after an
+  aspiration fail-high that the budget cuts short, the decision falls back to the
+  iteration's earlier, refuted best move; and the stability check ignores a decision that
+  changed in the unfinished iteration, so it can call a move stable that wasn't.
