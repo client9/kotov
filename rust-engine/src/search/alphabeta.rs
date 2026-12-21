@@ -774,8 +774,10 @@ impl<'a> AlphaBeta<'a> {
             let score = -line.score;
             if best.as_ref().is_none_or(|(best, _)| score > best.score) {
                 let line = line.with_parent(Ply::Move(mv));
-                // Only an exact score is a decision if the budget runs out.
-                if score > alpha && score < beta {
+                // If the budget runs out, an exact score is a decision, and so is a fail high:
+                // its lower bound beats every exact score of this iteration, so the
+                // aspiration re-search that follows must not fall back to an earlier move.
+                if score > alpha {
                     self.partial = Some(line.clone());
                 }
                 best = Some((line, index));
@@ -1010,6 +1012,16 @@ pub(super) fn analyze(
                 Err(Cancelled) if search.out_of_nodes => {
                     // The budget ran out mid-iteration: a fully searched better move counts.
                     if let Some(line) = search.partial.take() {
+                        // A different move from the unfinished iteration: the decision
+                        // changed, which the stability check must see.
+                        let mv = match line.reversed_pv.last() {
+                            Some(Ply::Move(mv)) => Some(*mv),
+                            _ => None,
+                        };
+                        if mv.is_some() && best_by_depth.last().is_some_and(|&(_, best)| best != mv)
+                        {
+                            best_by_depth.push((depth, mv));
+                        }
                         decision = Some(line);
                         decision_depth = depth;
                     }

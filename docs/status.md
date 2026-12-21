@@ -1286,7 +1286,7 @@ pairs):
 
 ### 2026-12-21: Code review of the Rust engine: fixes
 
-A review of `rust-engine/` found nine problems; seven are fixed.
+A review of `rust-engine/` found nine problems; all are fixed.
 - **Fixes that leave normal output unchanged** (846e1f3; fixtures unchanged, regression tests
   added): the reduction cap panicked at depth 1 when `AB_LMR_MIN_DEPTH` was below 2; the
   transposition table had no bound without a node limit (`go infinite`, `go depth`), now at
@@ -1310,7 +1310,20 @@ A review of `rust-engine/` found nine problems; seven are fixed.
   1,877 → 1,891 (16 / 2, z +3.3). Kept as a correctness fix (rule 4: neutral, and the explanations
   need rows scored at one depth). New baselines: `data/cache/*_rank.json` for the six
   puzzle runs (section 2).
-- Not yet fixed (they change play-mode moves, so they need the keep test): after an
-  aspiration fail-high that the budget cuts short, the decision falls back to the
-  iteration's earlier, refuted best move; and the stability check ignores a decision that
-  changed in the unfinished iteration, so it can call a move stable that wasn't.
+- **Aspiration fail-high cut short.** When a root move failed high and the budget ran out in
+  the widened re-search, the decision fell back to the iteration's earlier exact best move,
+  which the fail-high had just beaten. Now a fail-high move is kept as the fallback too (its
+  lower bound beats every exact score of the iteration). Play mode only (aspiration is off in
+  explained mode). Set D, play mode: at 144k move changed in 77, better / worse by 2+ win%
+  17 / 10, mean loss 1.73 → 1.73 (`data/cache/posd_failhigh.json`); at 576k changed in 59,
+  20 / 5 (z +3.0), 1.46 → 1.44 (`posd_failhigh_576k.json`). Under 200 changed moves, so not
+  a t test; kept as a correctness fix, not worse.
+- **Stability ignored the unfinished iteration.** When the move played came from the
+  unfinished iteration and differed from the last completed one's, the check compared only
+  completed depths and could call it stable. Now that switch is recorded in
+  `best_by_depth` (an entry for the unfinished depth), so the move is not stable. Explained
+  mode at 50k: 18 of 400 set D positions; regression test
+  `a_decision_changed_in_the_unfinished_iteration_is_not_stable`. First 2,000 puzzles: the
+  same 1,931 solved (no move changes); unstable 62 → 68, accuracy stable 97.6 → 97.8%,
+  unstable 64.5 → 61.8% (`search_stable.json`). Both fixes together are what the two set D
+  runs above measured.

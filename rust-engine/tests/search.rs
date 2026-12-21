@@ -462,3 +462,22 @@ fn a_tiny_budget_still_bounds_the_threat_search() {
         assert!(analysis.nodes < 100_000, "{nodes}: {} nodes", analysis.nodes);
     }
 }
+
+#[test]
+fn a_decision_changed_in_the_unfinished_iteration_is_not_stable() {
+    // Depths 1-5 choose b4; the budget runs out in depth 6 after Ng5 has an exact score
+    // above it, so Ng5 is played. The stability check must see the switch.
+    let game =
+        Game::from_fen("3r4/1r1n1pkp/q2p1np1/1Np1p3/P1Q1P3/1P1P1N1P/5PP1/R1R3K1 w - - 6 26")
+            .unwrap();
+    let analysis = analyze(&game, &Weights::fitted(), alphabeta(50_000));
+    let sans: Vec<String> = analysis
+        .best_by_depth
+        .iter()
+        .map(|&(_, mv)| san(game.position(), mv.unwrap()))
+        .collect();
+    assert_eq!(sans, ["b4", "b4", "b4", "b4", "b4", "Ng5"], "depth {}", analysis.depth);
+    assert_eq!(usize::from(analysis.depth) + 1, analysis.best_by_depth.len());
+    assert_eq!(analysis.ranked[0].san, "Ng5");
+    assert!(!analysis.stable);
+}
