@@ -1191,3 +1191,13 @@ Then, past the 50k screens:
   (`posf_probcut.json`) but not read: it confirms only a set D pass, and stays clean for a
   later ProbCut variant or bundle. As with the bundle of 2026-12-16, self-play's gain (+14 to
   +20 Elo at 50k nodes) shows up on set D at 144k as at most a small mean-loss gain.
+- **Nodes to reach a depth** (`search_stats.py`, 300 set D positions, play mode at 1M nodes;
+  median nodes to complete depth d, without → with ProbCut margin 30): d6 8,935 → 8,179
+  (−8%), d8 35,064 → 29,226 (−17%), d10 114,331 → 93,040 (−19%), d11 204,532 → 157,122
+  (−23%), d12 352,302 → 262,690 (−25%); mean completed depth 13.46 → 14.11. The saving grows
+  with depth. 25% fewer nodes is about 0.4 of a doubling: if that depth were as good as more
+  nodes it would be worth about +65 Elo in self-play and 0.07 win% on set D (a doubling gained
+  0.17 there before 2026-12-12); measured +14 Elo and 0.03 ± 0.03. So most of the depth is paid
+  back by wrong cuts, and the rest is too small for set D at 144k. Since the saving grows with
+  depth, set D at more nodes would be the fairer test of ProbCut alone (a second try, so set F
+  would have to confirm it).
