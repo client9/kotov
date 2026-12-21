@@ -1152,9 +1152,17 @@ Self-play at 50k nodes against play mode (SPRT 0 against +10, at most 1,600 pair
 | `AB_PROBCUT` (margin 100) | 1,600 | +7.6 (−1.8 .. +17.0) | undecided (LLR +1.14); about +2.5 at equal time |
 | `AB_PROBCUT` margin 60 | 811 | **+19.7 (+6.0 .. +33.5)** | gains (H1) |
 | `AB_PROBCUT` margin 160 | 1,600 | +3.8 (−5.1 .. +12.7) | undecided (LLR −0.58) |
+| `AB_PROBCUT` margin 30 | 1,247 | +14.2 (+3.4 .. +25.1) | gains (H1) |
 | `AB_SINGULAR` (margin 2 per ply) | 335 | −31.7 (−53.9 .. −9.8) | worse |
 | `AB_SINGULAR` margin 20 | 860 | −7.7 (−20.6 .. +5.2) | no gain (H0) |
 | `AB_SINGULAR` margin 60 | 1,402 | −2.7 (−12.7 .. +7.2) | no gain (H0) |
+
+Then, past the 50k screens:
+
+| A | B | nodes | pairs | B's Elo (95%) | verdict |
+|---|---|---|---|---|---|
+| ProbCut margin 60 | the same with `AB_SINGULAR` margin 60 | 150k | 562 | −13.9 (−29.7 .. +1.8) | no gain (H0) |
+| ProbCut margin 60 | ProbCut margin 30 | 50k | 339 | +16.4 (−4.1 .. +37.0) | margin 30 better (SPRT −10 against +10) |
 
 - **Why singular extensions lose here** (30 set C positions at 50k nodes, play mode): the
   table's move is extended on 48% of the tries (multicut on 35%), and the mean depth falls
@@ -1169,3 +1177,17 @@ Self-play at 50k nodes against play mode (SPRT 0 against +10, at most 1,600 pair
   60 at 150k nodes on top of ProbCut margin 60 (both sides with ProbCut); then the kept
   setting on set D at equal time (ProbCut costs about 2% per node, about 5 Elo in self-play),
   then set F.
+- **Decisions:** singular extensions are dropped for this round (no gain at any margin, at 50k
+  or at 150k nodes, where the extension reaches deeper); the switch stays, off. ProbCut margin
+  30 is the candidate: the head-to-head SPRT favours it, and every narrower margin did better
+  from 160 down. Time per node (40 set C positions at 200k, idle): margin 60 1.019x, depth
+  10.43 → 10.80; margin 30 1.020x, depth 10.90. Set D at equal time: 141,200 nodes against
+  144k.
+- **Set D at equal time** (ProbCut margin 30, 141,200 nodes against play mode at 144k;
+  `data/cache/posd_probcut.json`): mean loss 1.73 → 1.70 (middlegame 2.15 → 2.07, late
+  middlegame 1.40 → 1.44, endgame 1.22 → 1.15), 10+ 438 → 429, 30+ 39 → 31; move changed in
+  2,220, better / worse by 2+ win% 511 / 522; **paired mean −0.029 (standard error 0.031),
+  t +0.93: noise. Not kept** (switch stays, off). Set F was run in the same chain
+  (`posf_probcut.json`) but not read: it confirms only a set D pass, and stays clean for a
+  later ProbCut variant or bundle. As with the bundle of 2026-12-16, self-play's gain (+14 to
+  +20 Elo at 50k nodes) shows up on set D at 144k as at most a small mean-loss gain.
