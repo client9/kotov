@@ -1239,3 +1239,19 @@ and double extensions need singular extensions, so neither is in the round. New 
   depth 10.90): improving 0.975x, depth 11.62; razoring 0.991x, 10.85; cut reduction 2 1.000x,
   10.93 (90% of cutoffs come on the first move, so few late moves remain at cut nodes); table
   capture 1.000x, 11.00.
+
+Screens on top of ProbCut margin 30 (self-play at 50k nodes, SPRT 0 against +10, at most 1,600
+pairs):
+
+| B adds | pairs | Elo (95%) | verdict |
+|---|---|---|---|
+| `AB_IMPROVING` | 592 | **+24.7 (+8.8 .. +40.7)** | gains (H1) |
+| `AB_RAZOR` (200 per ply, depth 2) | 1,523 | −2.7 (−12.8 .. +7.3) | no gain (H0) |
+| `AB_CUT_REDUCTION=2` | 1,266 | **+13.7 (+3.1 .. +24.4)** | gains (H1) |
+| `AB_LMR_TT_CAPTURE` | 1,600 | +8.6 (−0.9 .. +18.1) | undecided (LLR +1.52) |
+
+- **The bundle:** ProbCut margin 30, `AB_IMPROVING`, `AB_CUT_REDUCTION=2` and
+  `AB_LMR_TT_CAPTURE` (undecided but costless and leaning positive; the ablations decide it).
+  Razoring is left out. Time per node against play mode 0.982x, mean completed depth 10.43 →
+  11.85 (40 set C positions at 200k, idle). Equal time on the game positions: 586,600 nodes
+  against play mode's 576k (baselines `data/cache/pos{d,f}_play3_576k.json`).
