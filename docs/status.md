@@ -1201,3 +1201,17 @@ Then, past the 50k screens:
   back by wrong cuts, and the rest is too small for set D at 144k. Since the saving grows with
   depth, set D at more nodes would be the fairer test of ProbCut alone (a second try, so set F
   would have to confirm it).
+- **At 4x nodes** (decided with the user before the runs: play mode at 576k against ProbCut
+  margin 30 at 564,700, equal time; set D t ≥ 2, then set F t ≥ 2; new baselines
+  `data/cache/pos{d,f}_play3_576k.json`, `pos{d,f}_probcut_576k.json`):
+
+  | run | mean loss | middlegame / late / endgame | 10+ / 30+ | changed, better / worse | paired mean (se), t |
+  |---|---|---|---|---|---|
+  | set D | 1.46 → 1.40 | 1.83 → 1.71 / 1.13 → 1.18 / 1.07 → 0.93 | 336 → 326 / 23 → 13 | 2,303, 505 / 464 | −0.060 (0.029), **+2.03** |
+  | set F | 1.46 → 1.44 | 1.76 → 1.73 / 1.10 → 1.11 / 0.96 → 0.90 | 589 → 578 / 32 → 33 | 3,984, 905 / 894 | −0.023 (0.022), +1.04 |
+
+  **Set D passes, set F does not confirm: ProbCut is not kept alone.** All four measurements
+  point the same way (set D −0.03 at 144k and −0.06 at 576k, set F −0.02 at 576k, self-play
+  +14 Elo), so the gain is probably real but small, about 0.02 to 0.04 win%; set D's +2.03
+  just at the threshold is what a gain that size gives on a lucky draw. Set F at 144k stays
+  unread. ProbCut is the first candidate for a bundle with the rest of the round.

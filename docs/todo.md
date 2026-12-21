@@ -42,8 +42,9 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      and 2026-12-18; section 5 lists what each engine has).
    - ProbCut and singular extensions, as switches since 2026-12-20 (`AB_PROBCUT`,
      `AB_SINGULAR`, off; `docs/status.md`, log of 2026-12-20). ProbCut margin 30: +14 Elo in
-     self-play at 50k nodes, but set D at equal time t +0.93, so not kept alone; set F was
-     run but not read (`data/cache/posf_probcut.json`). Singular extensions: no gain at any
+     self-play at 50k nodes; set D at equal time t +0.93 at 144k nodes, +2.03 at 576k, but
+     set F at 576k only +1.04, so not kept alone (a gain of about 0.02 to 0.04 win%); set F at
+     144k was run but not read (`data/cache/posf_probcut.json`). Singular extensions: no gain at any
      margin, at 50k or 150k nodes. Open: keep ProbCut in a bundle with what follows and test
      the bundle on set D, or test it on the clock against Stockfish 11 instead (user's call).
      Then razoring, multicut, double extensions,
