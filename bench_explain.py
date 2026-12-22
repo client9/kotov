@@ -62,6 +62,16 @@ def _families(features):
     return {f["family"]: f["cp"] for f in features["families"] if f["family"] != "tempo"}
 
 
+def is_faithful(row, features):
+    """Do the named terms at a ranked move's line end (its features) add up to its score?"""
+    if is_mate_score(row["score"]):
+        mate = _scored(features).get("mate")
+        return mate is not None and (mate > 0) == (row["score"] > 0)
+    # An unproven mate (the line ends in mate, not every defense checked) is scored below
+    # the mate range and named as a mate feature with that score.
+    return features["total"] == row["score"] == sum(g["cp"] for g in features["families"])
+
+
 def achievement(best, start):
     """What the best line's end achieves over the start position, in one word: checkmate,
     draw, material gain, positional, context only, or nothing. As the explanations' salience:
@@ -96,18 +106,12 @@ def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, switches=None):
     faithful = unfaithful = 0
     examples = []
     for m, f in zip(ranked, lines):
-        mate = _scored(f).get("mate")
-        if is_mate_score(m["score"]):
-            ok = mate is not None and (mate > 0) == (m["score"] > 0)
-        else:
-            # An unproven mate (the line ends in mate, not every defense checked) is scored
-            # below the mate range and named as a mate feature with that score.
-            ok = f["total"] == m["score"] == sum(g["cp"] for g in f["families"])
+        ok = is_faithful(m, f)
         if ok:
             faithful += 1
         else:
             unfaithful += 1
-            examples.append((m["move"], m["score"], mate, f["total"], " ".join(m["pv"])))
+            examples.append((m["move"], m["score"], _scored(f).get("mate"), f["total"], " ".join(m["pv"])))
 
     # Where is the solution?
     if m1:

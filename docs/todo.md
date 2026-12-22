@@ -79,7 +79,14 @@ held-out sets only after acceptance. Baselines: `data/cache/pos{d,f}_play4.json`
 4. **Evaluation, second round.** Misjudged line ends are still half of our losses of 5+.
    - Training positions from the new sweep (`eval_corpus.py games` leaves set E's games out)
      and from the new engine's search, then refit. Choose between fits by tests 1–2 only.
-   - New or refined terms for **king safety and threats** first: between the two line ends of
+   - **King attack terms, 2026-12-22: better statically (held-out middlegame error 12.95 →
+     12.57), no gain on set D (t -0.09), not kept** (branch `king-attack-terms`;
+     `docs/status.md`, log). The gain in line-end R² (0.480 → 0.487) is too small for set D to
+     show. Next: threats (the second largest headroom), then test king attack and threats as
+     one bundle; run set D only when line-end R² has gained a few hundredths.
+     King safety as a whole is worth 0.47 win% on set D at 144k nodes and 0.37 at 576k
+     (switched off, `docs/status.md`, log), so the search doesn't replace it.
+   - Why these families: king safety and threats come first, because between the two line ends of
      our middlegame losses they vary half as much as Stockfish 11's (sd ratio 0.47 and
      0.51), while mobility, pawns and imbalance are at 0.86 to 1.06 (`docs/status.md`, log of
      2026-12-22). Middlegame passed pawns (0.51) and pieces (0.79) come next. The weights

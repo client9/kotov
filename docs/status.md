@@ -126,6 +126,35 @@ loss 1.6 against the masters' 0.3 before).
 
 The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
 
+- **The scorecard** (`scorecard.py run --old BUILD [--confirm]`, since 2026-12-22) measures a
+  change on everything at once, the old build against the new one. One measure decides; with
+  every measure voting, seven independent ones would pass a useless change about 15% of the
+  time.
+
+  | measure | role |
+  |---|---|
+  | mean loss on set D, then set F, at equal time | decides for play: paired t ≥ 2 on both |
+  | moves losing 20+ win%; each game phase | veto when clearly worse (t ≤ -2) |
+  | explained lines add up to their score | veto below 100% |
+  | moves a small weight change flips; the blind comparison | decide for explanations |
+  | time per node | sets the new build's nodes (equal time) |
+  | depth, nodes per depth, 10+ / 30+ counts, near-ties | diagnosis only |
+  | Elo | not in the scorecard: a match, on bundles that passed |
+
+  - **Keep for explanations:** they clearly improve (flips t ≥ 2, or the user prefers the new
+    ones in the blind comparison), no veto, and play is shown to be at most 0.07 win% worse (the
+    end of the 95% interval, sets D and F together; set D alone is too coarse, a neutral change
+    would pass half the time).
+  - **The blind comparison** (`scorecard.py blind --old BUILD --out FILE`): 20 positions where
+    both builds give the same move but cite different things, as A and B in random order; the key
+    is in a separate file. Only for changes meant to improve explanations.
+  - **Mean loss already is a blunder measure:** moves losing under 2 win% make 8% of set D's
+    total, moves losing 5+ make 71%. Ignoring the first 2 win% of each loss gave
+    nearly the same t on eight past comparisons (1.48 → 1.51, 2.15 → 2.21, 10.5 → 9.6). Blunder counts are too rare to decide: 29 moves losing
+    30+ on set D, and ProbCut with its fixes took them 39 → 29 on set D but 48 → 54 on set F.
+  - Each side's results are cached by a hash of the build and the settings. Keep a copy of the
+    build of `main` to compare with: `data/cache/engines/kotov-<commit>`.
+
 - **Game positions** (`bench_positions.py`): our move in fixed positions from our games
   against Stockfish, judged by Stockfish 19, paired with `--compare`.
   - **The test (since 2026-12-15): the paired mean** of the loss change over all positions,
@@ -1448,3 +1477,98 @@ engine's families.
   not the truth (it orders the misjudged ends as Stockfish 19 does in 64%). Our weights were
   fitted to Stockfish 19, so a small spread probably means that the terms miss something
   (which attacks matter), not that they should be scaled up. The offline tests decide.
+
+### 2026-12-22: King safety, what the attack terms miss: better statically, no gain in play
+
+**Headroom.** On the fit's held-out positions (51,846), Stockfish 11's evaluation was added
+family by family to ours (refit weights per family; a measuring tool only). Its king safety
+lowers our held-out error most among the middlegame families: by 0.29 win% in the middlegame
+(z +8.9), 0.40 on our middlegame line ends; threats by 0.14 and 0.21 (z +10.5, +9.4);
+mobility 0.06, pieces 0.03, pawns and space nothing. So our king and threat terms miss
+something, beyond their scale.
+
+**Candidates.** 29 king-attack counts, fitted in the danger curve against a control refit and
+chosen stepwise on a validation fold of the training data. Kept in the new set: squares
+attacked, attacked twice and defended on the king's wing (the largest single gain), a supported
+queen check next to the king, discovered checks, pinned pieces in front of the king,
+undefended squares two ranks ahead of the king, a king without a safe square, sliders aimed
+through an own piece; and "a safe check with this piece exists" (also on squares only their
+king or queen defends once and we attack twice) replaces the count of safe checks. No gain: undefended ring
+squares, the number of attackers, a defending knight. 17 → 26 entries, 1.043x time per node.
+
+**Joint refit** (`make fit`'s settings; the control is the old terms with 1,500 more steps):
+
+| | bundled | control | new |
+|---|---|---|---|
+| held-out error, all | 14.049 | 14.062 | 13.851 (z +9.0) |
+| middlegame | 12.949 | 12.947 | 12.573 (z +9.2) |
+| endgame | 14.755 | 14.809 | 14.751 |
+| line-end R² (test 2) | 0.480 | 0.480 | 0.487 |
+
+**Set D** (play mode, equal time: 138,000 nodes against 144,000;
+`data/cache/posd_kingattack.json`): mean loss 1.69 → 1.69, 2,888 moves changed, 667 better and
+672 worse, paired mean +0.003 (0.035), **t -0.09: not kept.** Set F not run. By phase:
+middlegame 2.04 → 2.09, late 1.44 → 1.38, endgame 1.13 → 1.15, none past one or so standard errors.
+- Not the search: at equal nodes the mean depth is 10.27 against 10.34 (500 set C positions).
+- Probably the size: the rebuild gained 0.26 win% on set D for 0.253 of line-end R². At that
+  rate, 0.007 is worth about 0.01; at the rate measured by switching king safety off (next
+  entry) about 0.04. Set D resolves about 0.07, so either is too small to show. Evaluation
+  changes have to be bundled until their R² gain is a few hundredths, or tested another way.
+- The Bf6 position (`bf6_forces_rg8_and_is_best`) gets worse: play mode now prefers c4 at 200k
+  to 800k nodes, where the old evaluation found Bf6 from 100k. Four other tests need new
+  examples if the terms are kept (they pin exact lines).
+- The code and the fit are on the branch `king-attack-terms`.
+
+### 2026-12-22: King safety switched off: worth 0.47 win%, and search doesn't replace it
+
+**Question** (the user's): is king safety of little use here because the search finds the
+threats by itself, and do other engines gain from it by cutting search paths?
+
+**Setup.** `main`'s evaluation and search in play mode, set D, with the four king safety terms
+that have a weight at 0 (`--set TERM_king_attack=0 --set TERM_king_shelter=0 --set
+TERM_pawn_storm=0 --set TERM_king_stuck_centre=0`), against the baselines at the same nodes. The
+build reproduced both baselines on the first 400 positions (0 moves changed). Files
+`data/cache/posd_noking.json`, `posd_noking_576k.json`.
+
+| set D mean loss | 144k: on | off | cost (se) | 576k: on | off | cost (se) |
+|---|---|---|---|---|---|---|
+| all | 1.69 | 2.15 | 0.468 (0.045), t 10.4 | 1.39 | 1.77 | 0.374 (0.038), t 9.9 |
+| middlegame | 2.04 | 2.83 | 0.792 (0.075) | 1.71 | 2.36 | 0.649 (0.066) |
+| late middlegame | 1.44 | 1.67 | 0.232 (0.066) | 1.17 | 1.35 | 0.176 (0.050) |
+| endgame | 1.13 | 1.12 | -0.006 (0.072) | 0.90 | 0.86 | -0.033 (0.058) |
+| moves losing 30+ | 29 | 60 | | 12 | 31 | |
+
+- **King safety matters**, and 4x the nodes don't make up for it: off at 576k (1.77) is no
+  better than on at 144k (1.69).
+- **Depth replaces a little of it:** the cost shrinks by 0.094 (se 0.044, t 2.1), a fifth, about
+  as much as the whole loss shrinks (1.69 → 1.39).
+- **It helps the search cut:** 300 set C positions at 600k nodes: median nodes to complete depth
+  8 / 10 are 28,180 / 82,660 with it, 31,843 / 104,454 without; reverse futility cuts 38.2% /
+  35.8% of interior nodes; mean depth 12.95 / 12.76.
+- Line-end R² without it 0.393 (with it 0.480): 5.4 win% per unit of R², against 1.0 for the
+  rebuild. R² isn't a fixed exchange rate for play; king safety is worth more than its share.
+- An upper bound: the other weights were fitted with king safety present and not refitted.
+
+### 2026-12-22: The scorecard, and its first run on the king attack terms
+
+`scorecard.py` (rules in section 3; asked for by the user: measure a change on everything at
+once). First run: the build of `main` (81a2fa7) against the 26 king attack entries, 18 minutes;
+`data/cache/scorecard_kingattack.json`.
+
+| | old | new | |
+|---|---|---|---|
+| set D mean loss, equal time (144,000 / 138,300 nodes) | 1.69 | 1.69 | t -0.02: **not kept for play** |
+| middlegame / late / endgame | 2.04 / 1.44 / 1.13 | 2.08 / 1.38 / 1.15 | t -0.8 / +1.1 / -0.3 |
+| moves losing 10+ / 20+ / 30+ | 425 / 96 / 29 | 428 / 98 / 31 | no veto |
+| explained lines that add up | 100% | 100% | 21,659 of 21,659 |
+| moves a small weight change flips | 20.1% | 20.3% | t -0.2 |
+| positions with 2+ moves within 5 win% | 75.8% | 76.2% | |
+| time per node | 988 ns | 1,029 ns | x1.041 |
+| mean depth at 600,000 nodes | 12.95 | 13.03 | t +1.4 |
+
+- **Neutral on every measure, 4% slower per node.** The same terms as in the entry above, on the
+  same positions (6 moves differ from that run), so not independent evidence.
+- **The explanations gain nothing from the new entries:** all 26 are shown as one term, "attack
+  on the king". Naming the entries behind it (a pinned defender, a safe knight check) is a
+  change to the explanations, possible with the current evaluation too.
+- The old side reproduced `posd_play4.json` exactly; a build against itself changes nothing.
