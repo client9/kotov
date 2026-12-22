@@ -488,6 +488,10 @@ impl Options {
             ab_lmr_base: 0.5581,
             ab_lmr_div: 1.5868,
             ab_null_base: 2,
+            // ProbCut kept on 2026-12-21 on games: +29 Elo against Stockfish 11 at fixed
+            // nodes, paired over 1,000 games (set F alone didn't confirm it).
+            ab_probcut: true,
+            ab_probcut_margin: 30,
             ..self
         }
     }
