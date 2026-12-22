@@ -40,15 +40,15 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      our doubling is worth about a third of its doubling. That points at selectivity,
      meaning what gets extended and what gets reduced (`docs/status.md`, log of 2026-12-17
      and 2026-12-18; section 5 lists what each engine has).
-   - **Round 3 (2026-12-20/21): nothing kept** (`docs/status.md`, logs of 2026-12-20). New
-     switches, all off: `AB_PROBCUT`, `AB_SINGULAR`, `AB_IMPROVING`, `AB_RAZOR`,
+   - **Round 3 (2026-12-20/21): ProbCut kept, nothing else** (`docs/status.md`, logs of
+     2026-12-20/21). New switches, off: `AB_SINGULAR`, `AB_IMPROVING`, `AB_RAZOR`,
      `AB_CUT_REDUCTION`, `AB_LMR_TT_CAPTURE`.
-     - ProbCut margin 30 is the one candidate left: +14 Elo in self-play at 50k nodes. Set D at
+     - ProbCut margin 30, **kept in play mode on 2026-12-21** (decided by the user): +14 Elo in self-play at 50k nodes. Set D at
        equal time: t +0.93 at 144k nodes, +2.03 at 576k. Set F at 576k: +1.04, so not
        confirmed by the keep rule. Against Stockfish 11 at fixed nodes (us 576k, it 27k;
        1,000 games each, paired by game; 2026-12-21): **+29 Elo (95% +5 .. +54), t +2.42**,
        about +25 at equal time (1.018x per node). It reaches each depth with 8-25% fewer
-       nodes. **Decision for the user: keep it in play mode on the strength of the games.**
+       nodes. New play-mode baselines (set D/F at 144k and 576k) are still to be run.
      - Singular extensions: no gain at any margin, at 50k or 150k nodes. Razoring: no gain.
      - Improving, cut-node and table-capture reductions each gained 9 to 25 Elo in self-play
        on top of ProbCut. But on set D at 576k each took away part of ProbCut's gain
@@ -60,9 +60,9 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      `pair_games.py`; `docs/status.md`, log of 2026-12-21) agreed in sign with self-play,
      set D and set F for ProbCut; set F's t +1.04 was too little power, not a contradiction.
      The keep rule's two t ≥ 2 hurdles at 576k miss gains of about 25 Elo. Still open: the
-     extra reductions, where self-play and set D disagree. Proposed next: a third arm,
-     ProbCut + `AB_IMPROVING=true` (same openings, about 3.6 hours), paired with
-     `data/played/sf11fixed-probcut-20261221`.
+     extra reductions, where self-play and set D disagree. Running (2026-12-21): a third
+     arm, ProbCut + `AB_IMPROVING=true` (`data/played/sf11fixed-improving-20261221`, same
+     openings), to pair with `data/played/sf11fixed-probcut-20261221`.
    - Then, depending on the answer: screen search changes at more nodes (200k or more) or
      against Stockfish 11 instead of at 50k in self-play. Multicut and double extensions are
      still untried; double extensions need working singular extensions. Study Stockfish 11

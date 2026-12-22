@@ -1365,5 +1365,11 @@ half as much against Stockfish 11 as against ourselves: consistent with ProbCut'
 (set D t +0.93 at 144k, +2.03 at 576k). This match doesn't settle the disagreement about the
 extra reductions (self-play for them, set D at 576k against): for ProbCut the measures never
 disagreed. The test that would is a third arm, ProbCut with the improving reduction (self-play
-+25 over ProbCut; set D 1.40 → 1.43), paired with the ProbCut arm. ProbCut stays off
-pending the user's decision.
++25 over ProbCut; set D 1.40 → 1.43), paired with the ProbCut arm.
+
+**Kept (decided by the user):** ProbCut margin 30 is on in play mode (7a9b898), on the
+strength of the games, although set F alone didn't reach t 2. Play mode with it searches
+exactly as the explicit switches did (same nodes and depth on a test position). The
+play-mode baselines (`*_play3.json`, `pos{d,f}_play3_576k.json`) predate it and the code
+review's fixes; new ones are to be run when the games below are done. The third arm (ProbCut
++ improving, `data/played/sf11fixed-improving-20261221`) started right after.
