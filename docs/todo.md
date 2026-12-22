@@ -60,9 +60,14 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      `pair_games.py`; `docs/status.md`, log of 2026-12-21) agreed in sign with self-play,
      set D and set F for ProbCut; set F's t +1.04 was too little power, not a contradiction.
      The keep rule's two t ≥ 2 hurdles at 576k miss gains of about 25 Elo. Still open: the
-     extra reductions, where self-play and set D disagree. Running (2026-12-21): a third
-     arm, ProbCut + `AB_IMPROVING=true` (`data/played/sf11fixed-improving-20261221`, same
-     openings), to pair with `data/played/sf11fixed-probcut-20261221`.
+     extra reductions, where self-play and set D disagree: a third arm, ProbCut +
+     `AB_IMPROVING=true`, was neutral against ProbCut (+1 Elo, 95% −22 .. +25; about +4 at
+     equal time), against self-play's +25 and set D's slight loss. Self-play gains of 15-25
+     Elo at 50k aren't evidence; a 1,000-game arm resolves about ±24 Elo, so smaller effects
+     need more games (2,000 per arm: about ±17, 7 hours).
+   - **Proposed to the user, not decided:** make the paired Stockfish 11 match (1,000 games
+     per arm at 576k against 27k, t ≥ 2) the keep test for search changes in play mode,
+     with self-play at 50k as a cheap screen and set D as a diagnostic.
    - Then, depending on the answer: screen search changes at more nodes (200k or more) or
      against Stockfish 11 instead of at 50k in self-play. Multicut and double extensions are
      still untried; double extensions need working singular extensions. Study Stockfish 11

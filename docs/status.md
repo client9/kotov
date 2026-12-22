@@ -1373,3 +1373,16 @@ exactly as the explicit switches did (same nodes and depth on a test position). 
 play-mode baselines (`*_play3.json`, `pos{d,f}_play3_576k.json`) predate it and the code
 review's fixes; new ones are to be run when the games below are done. The third arm (ProbCut
 + improving, `data/played/sf11fixed-improving-20261221`) started right after.
+- **Third arm: ProbCut + improving** (`data/played/sf11fixed-improving-20261221`, same
+  openings and nodes, `--our-set AB_PROBCUT=true,AB_PROBCUT_MARGIN=30,AB_IMPROVING=true`):
+  413-335-252, 58.1%, +56 (+39 .. +74). Paired with the ProbCut arm: better 304, worse 303,
+  same 393; +0.0020 per game (se 0.0170), **t +0.12, +1 Elo (95% −22 .. +25)**. Against play
+  mode: +31 (+6 .. +56). Time: 0.972x per node against ProbCut at 576k (100 set D positions,
+  depth 13.12 → 13.90), worth about 3 Elo, so about +4 at equal time. **Neutral; not kept.**
+  Which measure was right about this reduction: self-play at 50k said +25 Elo (in self-play
+  Elo, about +12 in Stockfish 11 terms); set D at 576k said slightly worse (1.40 → 1.43,
+  about −0.8 standard errors); against Stockfish 11 it is +1 ± 24. Self-play's estimate is
+  the farther one, but neither is ruled out: a 1,000-game arm resolves about ±24 Elo, and
+  the effects in question are about 10. What the three runs show: self-play gains of 15-25
+  Elo at 50k aren't evidence for a reduction, and the paired fixed-node match is the measure
+  that reached t 2 where the position sets didn't (ProbCut).
