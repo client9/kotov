@@ -186,6 +186,13 @@ impl Display for Report<'_> {
         if let Some(achieves) = explanation.describe_achievement() {
             writeln!(f, "  Achieves: {achieves}.")?;
         }
+        if explanation.lines.len() > 1 {
+            writeln!(
+                f,
+                "  (Each family's centipawns at the end of the two lines; after the colon the terms \
+                 behind it, as the difference between the lines.)"
+            )?;
+        }
         for (index, (line, row)) in explanation
             .lines
             .iter()

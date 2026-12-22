@@ -1,6 +1,7 @@
 """
 Why does our move lose? Search errors (our line is refuted) vs evaluation errors (the line
-ends are misjudged), and which of Stockfish 11's evaluation categories see the difference.
+ends are misjudged), and which evaluation families see the difference, ours against
+Stockfish 11's.
 
 For each game position where our move (A) loses >= 5 win% to Stockfish's best (B), from
 `gap_study.py run` rows: our main line for A and for B (B's line from a search after B when
@@ -145,22 +146,45 @@ def one(r):
 
 
 K = 0.00368208
-OURS_CAT = {
-    "material": "Material", "material_lead": "Material", "bishop_pair": "Imbalance",
-    "doubled_pawns": "Pawns", "isolated_pawns": "Pawns", "central_pawns": "Pawns",
-    "knight_outpost": "Pieces", "bad_bishop": "Pieces", "rook_open_file": "Pieces",
-    "rook_half_open_file": "Pieces", "rook_seventh": "Pieces", "undeveloped_minors": "Pieces",
-    "mobility_knight": "Mobility", "mobility_bishop": "Mobility", "mobility_rook": "Mobility",
-    "mobility_queen": "Mobility",
-    "king_shield": "King safety", "king_open_files": "King safety", "king_zone_attacks": "King safety",
-    "king_stuck_centre": "King safety", "king_centre_distance": "King safety",
-    "passed_pawns": "Passed", "passed_advance": "Passed", "king_passer_race": "Passed",
-    "unstoppable_passers": "Passed", "promotion_next": "Passed", "tempo": "Tempo",
-    "threat_by_pawn": "Threats", "threat_by_lesser": "Threats", "hanging": "Threats",
-    "king_danger": "King safety", "restricted_pieces": "Mobility",
-}
-SF_CAT = {"Knights": "Pieces", "Bishops": "Pieces", "Rooks": "Pieces", "Queens": "Pieces"}
+# Stockfish 11's categories (its `eval` command) against our families (positional.rs,
+# Family). Its piece-square tables are in its Material, so our centralisation has no
+# counterpart, and its Initiative none among ours.
+SF_FAMILY = {"Material": "material", "Imbalance": "imbalance", "Pawns": "pawns",
+             "Knights": "pieces", "Bishops": "pieces", "Rooks": "pieces", "Queens": "pieces",
+             "Mobility": "mobility", "King safety": "king_safety", "Threats": "threats",
+             "Passed": "passed", "Space": "space"}
 
+
+def by_family(end, families):
+    """({family: cp}, the same for Stockfish 11) of a line's end; `families` maps our terms."""
+    ours, sf11 = defaultdict(float), defaultdict(float)
+    ours["material"] += end["ours_material"]
+    for term, cp in end["ours_terms"].items():
+        ours[families[term]] += cp
+    for category, cp in end["sf11_terms"].items():
+        sf11[SF_FAMILY.get(category, category)] += cp
+    return ours, sf11
+
+
+def family_table(name, rows, families):
+    """Per family, A's line end minus B's: our evaluation against Stockfish 11's. The rows are
+    picked because our evaluation misjudged them, so read the families against each other
+    (and the spreads, which show how much weight a family carries), not the means alone."""
+    rows = [r for r in rows if None not in (r["endA"]["sf11_total"], r["endB"]["sf11_total"])]
+    if not rows:
+        return
+    ends = [[by_family(r[end], families) for end in ("endA", "endB")] for r in rows]
+    print(f"\n  By family, {name}, {len(rows)} positions: A's end minus B's (cp, root side; + favours our move)")
+    print(f"  {'':12} {'ours mean':>9} {'>=+30':>6} {'sd':>5} | {'SF11 mean':>9} {'<=-30':>6} {'sd':>5} |"
+          f" {'ours - SF11 (se)':>17}")
+    for family in dict.fromkeys(["material", *families.values(), "Initiative"]):
+        o, s = (np.array([a[i][family] - b[i][family] for a, b in ends]) for i in (0, 1))
+        if not o.any() and not s.any():
+            continue
+        gap = o - s
+        se = gap.std(ddof=1) / math.sqrt(len(gap)) if len(gap) > 1 else 0.0
+        print(f"  {family:12} {o.mean():9.0f} {np.mean(o >= 30):6.0%} {o.std():5.0f} | "
+              f"{s.mean():9.0f} {np.mean(s <= -30):6.0%} {s.std():5.0f} | {gap.mean():+9.1f} ({se:.1f})")
 
 
 def report(rows):
@@ -193,28 +217,9 @@ def report(rows):
     print(f"  SF11 static prefers B's end: {np.mean(sf11_d < 0):.0%} (median A-B {np.median(sf11_d):+.0f} cp); "
           f"by 30+ cp: {np.mean(sf11_d <= -30):.0%}")
 
-    print("\n  By category, A's end minus B's (cp, root side; + favours our move):")
-    cats = ["Material", "Imbalance", "Pawns", "Pieces", "Mobility", "King safety", "Threats", "Passed",
-            "Space", "Initiative", "Tempo"]
-    print(f"  {'':12} {'ours mean':>9} {'ours>=+30':>9} | {'SF11 mean':>9} {'SF11<=-30':>9} {'SF11>=+30':>9}")
-    for cat in cats:
-        o, s = [], []
-        for r in ev:
-            oa = sum(v for k, v in r["endA"]["ours_terms"].items() if OURS_CAT.get(k) == cat)
-            ob = sum(v for k, v in r["endB"]["ours_terms"].items() if OURS_CAT.get(k) == cat)
-            if cat == "Material":
-                oa += r["endA"]["ours_material"]
-                ob += r["endB"]["ours_material"]
-            sa = sum(v for k, v in r["endA"]["sf11_terms"].items() if SF_CAT.get(k, k) == cat)
-            sb = sum(v for k, v in r["endB"]["sf11_terms"].items() if SF_CAT.get(k, k) == cat)
-            o.append(oa - ob)
-            s.append(sa - sb)
-        o, s = np.array(o), np.array(s)
-        print(f"  {cat:12} {o.mean():9.0f} {np.mean(o >= 30):9.0%} | {s.mean():9.0f} {np.mean(s <= -30):9.0%} "
-              f"{np.mean(s >= 30):9.0%}")
-    unmapped = {k for r in rows for e in ("endA", "endB") for k in r[e]["ours_terms"] if k not in OURS_CAT}
-    if unmapped:
-        print("  unmapped terms:", sorted(unmapped))
+    families = {t["term"]: t["family"] for t in rust_client.terms()}
+    family_table("all", ev, families)
+    family_table("middlegame (phase >= 16)", [r for r in ev if r["phase"] >= 16], families)
 
     se = [r for c, g in groups.items() if c.startswith("search") for r in g]
     print(f"\nSearch group ({len(se)}): line lengths (plies) for our move: median "

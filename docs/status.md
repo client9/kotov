@@ -66,8 +66,9 @@ History is in git, not here:
     positions: our own game positions (11k), positions sampled inside our search (110k) and
     the first 120k Lichess positions. Held-out error 14.0 win%.
 - **Explanations:** every main line ends in a position whose named terms add up to the
-  score (100% faithful on 8,537 lines). The report still lists terms one by one; grouping
-  the 190 parameters by family is open (`docs/todo.md`).
+  score (100% faithful on 8,537 lines). Differences between lines are named by family (king
+  safety, threats, pawn structure, ...; `positional::Family`), with the largest terms behind
+  each.
 - **Speed:**
   - The evaluation takes about 815 ns, 1.45x the previous one's 562 ns.
   - A search takes 1.2–1.4x the previous engine's time per node: 1.39x in play mode at
@@ -202,9 +203,11 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   - sweep: 37 of the 53 blunders are middlegame moves;
   - masters: our moves lose 2.6 against the masters' 1.2–1.8.
 
-  Our losses of 5+ on set D are still half search errors and half misjudged line ends (659
-  and 635 of 1,294, `loss_causes.py --play`, 2026-12-11; 325 and 291 on set C before the
-  rebuild). Among losses of 10+, search errors lead 314 to 213.
+  Our losses of 5+ on set D are still about half search errors and half misjudged line ends
+  (606 and 522 of 1,128, `loss_causes.py --play`, 2026-12-22; 659 and 635 of 1,294 on
+  2026-12-11; 325 and 291 on set C before the rebuild). Among losses of 10+, search errors
+  lead 268 to 157. By family, our king safety and threats vary half as much between the line
+  ends as Stockfish 11's (log, 2026-12-22).
 - **Search efficiency.** Measured with the previous evaluation (2026-12-10, `uci_depths.py`,
   the same 300 set C positions, median nodes to complete a depth):
 
@@ -1401,3 +1404,47 @@ review's fixes; new ones are to be run when the games below are done. The third 
 
   All four improve, two of them past t 2; set F at 576k is again the weakest, as for ProbCut
   alone. Sets A, B, E and G keep their `*_play3` baselines (not re-run).
+
+### 2026-12-22: Explanations by family, and which families misjudge the line ends
+
+**Families.** Every evaluation term now has a family in the term table
+(`positional::Family`: material, imbalance, mobility, placement, pieces, pawns, passed, king
+safety, threats, space, tempo, scaling). The explanations compare lines by family and name
+the largest terms behind each, for example "king safety (Nbd7 +10, Bxb3 +40: attack on the
+king -25, pawn shelter -5)": each line's score, then the terms as the difference between the
+lines. The JSON has the families too (`families` per line, `family` per term). The terms'
+labels are shorter. A family whose terms differ but cancel is still cited, last.
+- The engine's play is unchanged: the weights are identical, the two rewritten golden fixtures
+  differ only in labels, and all 1,128 set D moves checked below were reproduced.
+- `bench_explain.py` (1,000 puzzles): 8,537 / 8,537 lines faithful, now by family as well.
+  Theme agreement: material puzzles explained by material gain 94 → 95%, others 88 → 89%.
+
+**Loss causes on the current baseline** (`posd_play4.json`, play mode at 144k;
+`data/cache/loss_causes_d_play4.json`). `loss_causes.py` had its own term table, which lacked
+31 of the rebuilt terms (77% of the non-material score in the 2026-12-11 run); it now takes the
+engine's families.
+- 1,128 losses of 5+ (1,294 before the pruning): search 606 (our line refuted 290, the line
+  for the best move too pessimistic 200, both 116), line ends misjudged 522. In the
+  middlegame 368 and 325; among losses of 10+, 268 and 157.
+- **King safety and threats carry too little.** Spread (sd, cp) of our line's end minus the best
+  move's, ours against Stockfish 11's static evaluation, over all middlegame losses with both
+  evaluations (692; bootstrap 95% of the ratio):
+
+  | family | ours | Stockfish 11 | ratio |
+  |---|---|---|---|
+  | king safety | 65 | 139 | 0.47 (0.40 .. 0.56) |
+  | threats | 35 | 69 | 0.51 (0.48 .. 0.55) |
+  | passed | 19 | 38 | 0.51 (0.45 .. 0.57) |
+  | pieces | 29 | 37 | 0.79 (0.74 .. 0.84) |
+  | material | 109 | 133 | 0.82 (0.79 .. 0.86) |
+  | mobility | 34 | 39 | 0.86 (0.81 .. 0.92) |
+  | imbalance | 35 | 38 | 0.92 (0.87 .. 0.97) |
+  | pawns | 31 | 30 | 1.06 (0.99 .. 1.13) |
+
+  The 2026-12-11 run gives the same for king safety (0.51) and threats (0.47). In the 324
+  misjudged middlegame ends, king safety is also the largest gap in the mean: ours +1 cp for
+  our line, Stockfish 11's -20 (gap 20.7, standard error 6.3); threats 10.1 (2.9).
+- **What it doesn't show:** the positions are ones we lost, and Stockfish 11 is a yardstick,
+  not the truth (it orders the misjudged ends as Stockfish 19 does in 64%). Our weights were
+  fitted to Stockfish 19, so a small spread probably means that the terms miss something
+  (which attacks matter), not that they should be scaled up. The offline tests decide.

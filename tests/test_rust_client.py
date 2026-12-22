@@ -53,8 +53,8 @@ def test_weighted_book_pick():
 def test_evaluate_and_terms_for_the_weight_fit():
     import fit_weights
     terms = rust_client.terms()
-    assert terms[0] == {"term": "passed_pawns", "label": "passed pawns", "mg": 10.0, "eg": 20.0,
-                        "fixed": False}
+    assert terms[0] == {"term": "passed_pawns", "label": "passed pawns", "family": "passed",
+                        "mg": 10.0, "eg": 20.0, "fixed": False}
     assert list(fit_weights.textbook())[:2] == ["passed_pawns", "passed_advance"]
     phase, material, values, quiet, structured = fit_weights.features(chess.Board())
     assert (phase, material, quiet, structured) == (24, 0, True, False)

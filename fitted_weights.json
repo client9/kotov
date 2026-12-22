@@ -93,7 +93,7 @@
    ]
   },
   "king_stuck_centre": {
-   "label": "uncastled king stuck in the centre (castling lost)",
+   "label": "uncastled king stuck in the centre",
    "params": [
     [
      -13.65,
@@ -120,7 +120,7 @@
    ]
   },
   "unstoppable_passers": {
-   "label": "unstoppable passed pawns (rule of the square)",
+   "label": "unstoppable passed pawns",
    "params": [
     [
      296.76,
@@ -192,7 +192,7 @@
    ]
   },
   "knight_pawns": {
-   "label": "knights with many pawns (per knight, per own pawn over five)",
+   "label": "knights with many pawns",
    "params": [
     [
      1.89,
@@ -201,7 +201,7 @@
    ]
   },
   "rook_pawns": {
-   "label": "rooks with many pawns (per rook, per own pawn over five)",
+   "label": "rooks with many pawns",
    "params": [
     [
      0.0,
@@ -210,7 +210,7 @@
    ]
   },
   "rook_pair": {
-   "label": "two rooks (redundant)",
+   "label": "redundant second rook",
    "params": [
     [
      -112.05,
@@ -219,7 +219,7 @@
    ]
   },
   "knight_mobility": {
-   "label": "knight mobility (safe squares)",
+   "label": "knight mobility",
    "params": [
     [
      -18.39,
@@ -260,7 +260,7 @@
    ]
   },
   "bishop_mobility": {
-   "label": "bishop mobility (safe squares)",
+   "label": "bishop mobility",
    "params": [
     [
      -20.66,
@@ -321,7 +321,7 @@
    ]
   },
   "rook_mobility": {
-   "label": "rook mobility (safe squares)",
+   "label": "rook mobility",
    "params": [
     [
      -24.6,
@@ -386,7 +386,7 @@
    ]
   },
   "queen_mobility": {
-   "label": "queen mobility (safe squares)",
+   "label": "queen mobility",
    "params": [
     [
      -10.61,
@@ -503,7 +503,7 @@
    ]
   },
   "knight_centre": {
-   "label": "centralised knights (rings from the edge)",
+   "label": "centralised knights",
    "params": [
     [
      0.16,
@@ -521,7 +521,7 @@
    ]
   },
   "bishop_centre": {
-   "label": "centralised bishops (rings from the edge)",
+   "label": "centralised bishops",
    "params": [
     [
      0.27,
@@ -539,7 +539,7 @@
    ]
   },
   "pawn_advance_centre": {
-   "label": "advanced centre pawns (by rank)",
+   "label": "advanced centre pawns",
    "params": [
     [
      6.54,
@@ -564,7 +564,7 @@
    ]
   },
   "pawn_advance_wing": {
-   "label": "advanced wing pawns (by rank)",
+   "label": "advanced wing pawns",
    "params": [
     [
      -0.06,
@@ -662,7 +662,7 @@
    ]
   },
   "king_shelter": {
-   "label": "pawn shelter in front of the king",
+   "label": "pawn shelter",
    "params": [
     [
      9.15,
@@ -699,7 +699,7 @@
    ]
   },
   "pawn_storm": {
-   "label": "enemy pawns storming the king",
+   "label": "enemy pawn storm",
    "params": [
     [
      -63.65,
@@ -728,7 +728,7 @@
    ]
   },
   "threats": {
-   "label": "enemy pieces attacked (by attacker and target)",
+   "label": "enemy pieces attacked",
    "params": [
     [
      43.69,
@@ -797,7 +797,7 @@
    ]
   },
   "threat_pawn_push": {
-   "label": "safe pawn pushes that attack a piece",
+   "label": "pawn pushes that attack a piece",
    "params": [
     [
      12.17,
@@ -806,7 +806,7 @@
    ]
   },
   "passed_rank": {
-   "label": "passed pawns (by rank)",
+   "label": "passed pawns by rank",
    "params": [
     [
      0.0,
@@ -835,7 +835,7 @@
    ]
   },
   "passed_free": {
-   "label": "passed pawns with a free path (by rank)",
+   "label": "passed pawns with a free path",
    "params": [
     [
      8.58,
@@ -864,7 +864,7 @@
    ]
   },
   "passed_safe_advance": {
-   "label": "passed pawns that can advance safely (by rank)",
+   "label": "passed pawns that can advance safely",
    "params": [
     [
      23.54,
@@ -893,7 +893,7 @@
    ]
   },
   "passed_king_distance": {
-   "label": "kings' distance to passed pawns (enemy minus own, by rank)",
+   "label": "kings' distance to passed pawns, by rank",
    "params": [
     [
      0.0,
@@ -940,7 +940,7 @@
    ]
   },
   "connected_pawns": {
-   "label": "connected pawns (side by side or defended; by rank)",
+   "label": "connected pawns",
    "params": [
     [
      3.61,
@@ -978,7 +978,7 @@
    ]
   },
   "holes": {
-   "label": "holes in the own camp (centre squares no pawn can guard)",
+   "label": "holes in the own camp",
    "params": [
     [
      -3.72,

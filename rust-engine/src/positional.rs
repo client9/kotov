@@ -10,11 +10,67 @@ use crate::tactics::{material_value, recapture_gain, static_exchange_legal};
 
 const MAX_PHASE: i32 = 24;
 
+/// A family of evaluation terms: what an explanation names first ("king safety"), with the
+/// terms behind it as detail. Every term belongs to one, so the families' scores add up to
+/// the evaluation. `loss_causes.py` reads them too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    Material,
+    Imbalance,
+    Mobility,
+    Placement,
+    Pieces,
+    Pawns,
+    Passed,
+    KingSafety,
+    Threats,
+    Space,
+    Tempo,
+    Scaling,
+}
+
+impl Family {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Material => "material",
+            Self::Imbalance => "imbalance",
+            Self::Mobility => "mobility",
+            Self::Placement => "placement",
+            Self::Pieces => "pieces",
+            Self::Pawns => "pawns",
+            Self::Passed => "passed",
+            Self::KingSafety => "king_safety",
+            Self::Threats => "threats",
+            Self::Space => "space",
+            Self::Tempo => "tempo",
+            Self::Scaling => "scaling",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Material => "material",
+            Self::Imbalance => "piece balance",
+            Self::Mobility => "mobility",
+            Self::Placement => "centralisation",
+            Self::Pieces => "piece activity",
+            Self::Pawns => "pawn structure",
+            Self::Passed => "passed pawns",
+            Self::KingSafety => "king safety",
+            Self::Threats => "threats",
+            Self::Space => "space",
+            Self::Tempo => "having the move",
+            Self::Scaling => "endgame scaling",
+        }
+    }
+}
+
 /// A named evaluation term: the unit explanations show ("rook mobility"). A term has one or
 /// more fitted parameters, each a (middlegame, endgame) weight per unit of a count: one for a
 /// simple count, one per entry for a table (mobility by number of squares).
 struct TermMetadata {
     term: Term,
+    family: Family,
     key: &'static str,
     label: &'static str,
     /// Textbook weights of the first parameter (the old fit's starting point).
@@ -24,7 +80,7 @@ struct TermMetadata {
 }
 
 macro_rules! define_terms {
-    ($($term:ident, $key:literal, $label:literal, $mg:expr, $eg:expr $(, $params:expr)?;)*) => {
+    ($($term:ident, $family:ident, $key:literal, $label:literal, $mg:expr, $eg:expr $(, $params:expr)?;)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Term {
             $($term,)*
@@ -32,7 +88,7 @@ macro_rules! define_terms {
 
         const TERMS: &[TermMetadata] = &[
             $(TermMetadata {
-                term: Term::$term, key: $key, label: $label, mg: $mg, eg: $eg,
+                term: Term::$term, family: Family::$family, key: $key, label: $label, mg: $mg, eg: $eg,
                 params: 1 $(- 1 + $params)?,
             },)*
         ];
@@ -40,103 +96,105 @@ macro_rules! define_terms {
 }
 
 define_terms! {
-    PassedPawns, "passed_pawns", "passed pawns", 10.0, 20.0;
-    PassedAdvance, "passed_advance", "passed-pawn advancement (squares)", 5.0, 15.0;
-    IsolatedPawns, "isolated_pawns", "isolated pawns", -10.0, -15.0;
-    DoubledPawns, "doubled_pawns", "doubled pawns", -10.0, -20.0;
-    CentralPawns, "central_pawns", "pawns in the centre", 15.0, 0.0;
-    MobilityKnight, "mobility_knight", "knight mobility", 4.0, 4.0;
-    MobilityBishop, "mobility_bishop", "bishop mobility", 5.0, 5.0;
-    MobilityRook, "mobility_rook", "rook mobility", 2.0, 4.0;
-    MobilityQueen, "mobility_queen", "queen mobility", 1.0, 2.0;
-    BishopPair, "bishop_pair", "bishop pair", 30.0, 50.0;
-    RookOpenFile, "rook_open_file", "rooks on open files", 20.0, 10.0;
-    RookHalfOpenFile, "rook_half_open_file", "rooks on half-open files", 10.0, 5.0;
-    RookSeventh, "rook_seventh", "rooks on the 7th rank", 20.0, 30.0;
-    KnightOutpost, "knight_outpost", "knight outposts", 20.0, 10.0;
-    UndevelopedMinors, "undeveloped_minors", "undeveloped minor pieces", -15.0, 0.0;
-    KingShield, "king_shield", "king pawn shield", 10.0, 0.0;
-    KingZoneAttacks, "king_zone_attacks", "attacks on the king zone", -8.0, 0.0;
-    KingOpenFiles, "king_open_files", "open files near the king", -15.0, 0.0;
-    KingCentreDistance, "king_centre_distance", "king distance from the centre", 0.0, -10.0;
-    KingStuckCentre, "king_stuck_centre", "uncastled king stuck in the centre (castling lost)", -25.0, 0.0;
-    Tempo, "tempo", "having the move", 10.0, 5.0;
-    BadBishop, "bad_bishop", "fixed pawns on own bishop's colour", -4.0, -8.0;
-    UnstoppablePassers, "unstoppable_passers", "unstoppable passed pawns (rule of the square)", 300.0, 500.0;
-    KingPasserRace, "king_passer_race", "kings' distance to passed pawns", 0.0, 3.0;
-    MaterialLead, "material_lead", "material lead as pieces come off", 0.0, 15.0;
-    PromotionNext, "promotion_next", "pawn about to queen", 700.0, 700.0;
-    ThreatByPawn, "threat_by_pawn", "pieces attacked by a pawn", 80.0, 45.0;
-    ThreatByLesser, "threat_by_lesser", "pieces attacked by a lesser piece", 50.0, 25.0;
-    Hanging, "hanging", "undefended pieces under attack", 35.0, 20.0;
-    KingDanger, "king_danger", "king danger (attack on the king zone, squared)", 100.0, 0.0;
-    RestrictedPieces, "restricted_pieces", "pieces with few safe squares (per missing square)", -10.0, -10.0;
+    PassedPawns, Passed, "passed_pawns", "passed pawns", 10.0, 20.0;
+    PassedAdvance, Passed, "passed_advance", "passed-pawn advancement (squares)", 5.0, 15.0;
+    IsolatedPawns, Pawns, "isolated_pawns", "isolated pawns", -10.0, -15.0;
+    DoubledPawns, Pawns, "doubled_pawns", "doubled pawns", -10.0, -20.0;
+    CentralPawns, Pawns, "central_pawns", "pawns in the centre", 15.0, 0.0;
+    MobilityKnight, Mobility, "mobility_knight", "knight mobility", 4.0, 4.0;
+    MobilityBishop, Mobility, "mobility_bishop", "bishop mobility", 5.0, 5.0;
+    MobilityRook, Mobility, "mobility_rook", "rook mobility", 2.0, 4.0;
+    MobilityQueen, Mobility, "mobility_queen", "queen mobility", 1.0, 2.0;
+    BishopPair, Imbalance, "bishop_pair", "bishop pair", 30.0, 50.0;
+    RookOpenFile, Pieces, "rook_open_file", "rooks on open files", 20.0, 10.0;
+    RookHalfOpenFile, Pieces, "rook_half_open_file", "rooks on half-open files", 10.0, 5.0;
+    RookSeventh, Pieces, "rook_seventh", "rooks on the 7th rank", 20.0, 30.0;
+    KnightOutpost, Pieces, "knight_outpost", "knight outposts", 20.0, 10.0;
+    UndevelopedMinors, Pieces, "undeveloped_minors", "undeveloped minor pieces", -15.0, 0.0;
+    KingShield, KingSafety, "king_shield", "king pawn shield", 10.0, 0.0;
+    KingZoneAttacks, KingSafety, "king_zone_attacks", "attacks on the king zone", -8.0, 0.0;
+    KingOpenFiles, KingSafety, "king_open_files", "open files near the king", -15.0, 0.0;
+    KingCentreDistance, Placement, "king_centre_distance", "king distance from the centre", 0.0, -10.0;
+    KingStuckCentre, KingSafety, "king_stuck_centre", "uncastled king stuck in the centre", -25.0, 0.0;
+    Tempo, Tempo, "tempo", "having the move", 10.0, 5.0;
+    BadBishop, Pieces, "bad_bishop", "fixed pawns on own bishop's colour", -4.0, -8.0;
+    UnstoppablePassers, Passed, "unstoppable_passers", "unstoppable passed pawns", 300.0, 500.0;
+    KingPasserRace, Passed, "king_passer_race", "kings' distance to passed pawns", 0.0, 3.0;
+    MaterialLead, Material, "material_lead", "material lead as pieces come off", 0.0, 15.0;
+    PromotionNext, Passed, "promotion_next", "pawn about to queen", 700.0, 700.0;
+    ThreatByPawn, Threats, "threat_by_pawn", "pieces attacked by a pawn", 80.0, 45.0;
+    ThreatByLesser, Threats, "threat_by_lesser", "pieces attacked by a lesser piece", 50.0, 25.0;
+    Hanging, Threats, "hanging", "undefended pieces under attack", 35.0, 20.0;
+    KingDanger, KingSafety, "king_danger", "king danger (attack on the king zone, squared)", 100.0, 0.0;
+    RestrictedPieces, Mobility, "restricted_pieces", "pieces with few safe squares (per missing square)", -10.0, -10.0;
     // The rebuilt evaluation (docs/plan-eval-rebuild.md). Textbook weight 0: they count only
     // when a weights file (version 2) gives them a weight.
     // Material, fitted (replaces the fixed piece values when any is weighted).
-    MaterialPawn, "material_pawn", "pawns", 0.0, 0.0;
-    MaterialKnight, "material_knight", "knights", 0.0, 0.0;
-    MaterialBishop, "material_bishop", "bishops", 0.0, 0.0;
-    MaterialRook, "material_rook", "rooks", 0.0, 0.0;
-    MaterialQueen, "material_queen", "queens", 0.0, 0.0;
-    // Imbalance: piece values that depend on the rest of the material.
-    KnightPawns, "knight_pawns", "knights with many pawns (per knight, per own pawn over five)", 0.0, 0.0;
-    RookPawns, "rook_pawns", "rooks with many pawns (per rook, per own pawn over five)", 0.0, 0.0;
-    RookPair, "rook_pair", "two rooks (redundant)", 0.0, 0.0;
+    MaterialPawn, Material, "material_pawn", "pawns", 0.0, 0.0;
+    MaterialKnight, Material, "material_knight", "knights", 0.0, 0.0;
+    MaterialBishop, Material, "material_bishop", "bishops", 0.0, 0.0;
+    MaterialRook, Material, "material_rook", "rooks", 0.0, 0.0;
+    MaterialQueen, Material, "material_queen", "queens", 0.0, 0.0;
+    // Imbalance: piece values that depend on the rest of the material (knights and rooks per
+    // piece and own pawn over five; the second rook).
+    KnightPawns, Imbalance, "knight_pawns", "knights with many pawns", 0.0, 0.0;
+    RookPawns, Imbalance, "rook_pawns", "rooks with many pawns", 0.0, 0.0;
+    RookPair, Imbalance, "rook_pair", "redundant second rook", 0.0, 0.0;
     // Mobility by number of safe squares (not attacked by enemy pawns, not own pieces), one
     // entry per count; the display is the total of squares.
-    KnightMobility, "knight_mobility", "knight mobility (safe squares)", 0.0, 0.0, 9;
-    BishopMobility, "bishop_mobility", "bishop mobility (safe squares)", 0.0, 0.0, 14;
-    RookMobility, "rook_mobility", "rook mobility (safe squares)", 0.0, 0.0, 15;
-    QueenMobility, "queen_mobility", "queen mobility (safe squares)", 0.0, 0.0, 28;
-    // Piece placement by named rules.
-    KnightCentre, "knight_centre", "centralised knights (rings from the edge)", 0.0, 0.0;
-    KnightRim, "knight_rim", "knights on the rim", 0.0, 0.0;
-    BishopCentre, "bishop_centre", "centralised bishops (rings from the edge)", 0.0, 0.0;
-    BishopLongDiagonal, "bishop_long_diagonal", "bishops on a long diagonal", 0.0, 0.0;
-    KingCorner, "king_corner", "king tucked on a wing (back two ranks)", 0.0, 0.0;
+    KnightMobility, Mobility, "knight_mobility", "knight mobility", 0.0, 0.0, 9;
+    BishopMobility, Mobility, "bishop_mobility", "bishop mobility", 0.0, 0.0, 14;
+    RookMobility, Mobility, "rook_mobility", "rook mobility", 0.0, 0.0, 15;
+    QueenMobility, Mobility, "queen_mobility", "queen mobility", 0.0, 0.0, 28;
+    // Piece placement by named rules (centralised: rings from the edge; the king on the back two
+    // ranks).
+    KnightCentre, Placement, "knight_centre", "centralised knights", 0.0, 0.0;
+    KnightRim, Placement, "knight_rim", "knights on the rim", 0.0, 0.0;
+    BishopCentre, Placement, "bishop_centre", "centralised bishops", 0.0, 0.0;
+    BishopLongDiagonal, Placement, "bishop_long_diagonal", "bishops on a long diagonal", 0.0, 0.0;
+    KingCorner, KingSafety, "king_corner", "king tucked on a wing", 0.0, 0.0;
     // Pawns by how far they have advanced (relative ranks 3 to 7), centre files (c-f) or
     // wings (a, b, g, h).
-    PawnAdvanceCentre, "pawn_advance_centre", "advanced centre pawns (by rank)", 0.0, 0.0, 5;
-    PawnAdvanceWing, "pawn_advance_wing", "advanced wing pawns (by rank)", 0.0, 0.0, 5;
+    PawnAdvanceCentre, Pawns, "pawn_advance_centre", "advanced centre pawns", 0.0, 0.0, 5;
+    PawnAdvanceWing, Pawns, "pawn_advance_wing", "advanced wing pawns", 0.0, 0.0, 5;
     // King safety. The attack on the enemy king is summed in danger units (each parameter's
     // middlegame weight is units per count) and squared (KING_ATTACK_DIVISOR); its endgame
     // weights are linear. Entries: KING_ATTACK_ENTRIES.
-    KingAttack, "king_attack", "attack on the king", 0.0, 0.0, 17;
+    KingAttack, KingSafety, "king_attack", "attack on the king", 0.0, 0.0, 17;
     // The nearest own pawn in front of the king on its file (entries 0-3) and on each file
     // beside it (4-7): one, two, three or more ranks ahead, or none.
-    KingShelter, "king_shelter", "pawn shelter in front of the king", 0.0, 0.0, 8;
+    KingShelter, KingSafety, "king_shelter", "pawn shelter", 0.0, 0.0, 8;
     // The nearest enemy pawn in front of the king on those files: two, three, four or more
     // ranks ahead (entries 0-2), the same when our pawn blocks it (3-5).
-    PawnStorm, "pawn_storm", "enemy pawns storming the king", 0.0, 0.0, 6;
+    PawnStorm, KingSafety, "pawn_storm", "enemy pawn storm", 0.0, 0.0, 6;
     // Threats: enemy pieces attacked, by attacker (pawn, minor, rook, queen; entries 4 apart)
     // and target (knight, bishop, rook, queen).
-    Threats, "threats", "enemy pieces attacked (by attacker and target)", 0.0, 0.0, 16;
-    ThreatPawnPush, "threat_pawn_push", "safe pawn pushes that attack a piece", 0.0, 0.0;
+    Threats, Threats, "threats", "enemy pieces attacked", 0.0, 0.0, 16;
+    ThreatPawnPush, Threats, "threat_pawn_push", "pawn pushes that attack a piece", 0.0, 0.0;
     // Passed pawns, each by its relative rank (2nd to 7th: entries 0-5).
-    PassedRank, "passed_rank", "passed pawns (by rank)", 0.0, 0.0, 6;
-    PassedFree, "passed_free", "passed pawns with a free path (by rank)", 0.0, 0.0, 6;
-    PassedSafeAdvance, "passed_safe_advance", "passed pawns that can advance safely (by rank)", 0.0, 0.0, 6;
-    PassedKingDistance, "passed_king_distance", "kings' distance to passed pawns (enemy minus own, by rank)", 0.0, 0.0, 6;
-    PassedBlockaded, "passed_blockaded", "blockaded passed pawns", 0.0, 0.0;
-    PassedSupported, "passed_supported", "passed pawns defended by a pawn", 0.0, 0.0;
+    PassedRank, Passed, "passed_rank", "passed pawns by rank", 0.0, 0.0, 6;
+    PassedFree, Passed, "passed_free", "passed pawns with a free path", 0.0, 0.0, 6;
+    PassedSafeAdvance, Passed, "passed_safe_advance", "passed pawns that can advance safely", 0.0, 0.0, 6;
+    PassedKingDistance, Passed, "passed_king_distance", "kings' distance to passed pawns, by rank", 0.0, 0.0, 6;
+    PassedBlockaded, Passed, "passed_blockaded", "blockaded passed pawns", 0.0, 0.0;
+    PassedSupported, Passed, "passed_supported", "passed pawns defended by a pawn", 0.0, 0.0;
     // Pawn structure.
-    BackwardPawns, "backward_pawns", "backward pawns", 0.0, 0.0;
-    BackwardOpen, "backward_open", "backward pawns on a half-open file", 0.0, 0.0;
-    ConnectedPawns, "connected_pawns", "connected pawns (side by side or defended; by rank)", 0.0, 0.0, 6;
-    PawnIslands, "pawn_islands", "pawn islands", 0.0, 0.0;
-    Holes, "holes", "holes in the own camp (centre squares no pawn can guard)", 0.0, 0.0;
+    BackwardPawns, Pawns, "backward_pawns", "backward pawns", 0.0, 0.0;
+    BackwardOpen, Pawns, "backward_open", "backward pawns on a half-open file", 0.0, 0.0;
+    ConnectedPawns, Pawns, "connected_pawns", "connected pawns", 0.0, 0.0, 6;
+    PawnIslands, Pawns, "pawn_islands", "pawn islands", 0.0, 0.0;
+    Holes, Pawns, "holes", "holes in the own camp", 0.0, 0.0;
     // Pieces.
-    BishopOutpost, "bishop_outpost", "bishop outposts", 0.0, 0.0;
-    RookBehindPasser, "rook_behind_passer", "rooks behind own passed pawns", 0.0, 0.0;
-    MinorBehindPawn, "minor_behind_pawn", "minor pieces shielded by a pawn", 0.0, 0.0;
-    TrappedRook, "trapped_rook", "rooks trapped by their own king", 0.0, 0.0;
+    BishopOutpost, Pieces, "bishop_outpost", "bishop outposts", 0.0, 0.0;
+    RookBehindPasser, Pieces, "rook_behind_passer", "rooks behind own passed pawns", 0.0, 0.0;
+    MinorBehindPawn, Pieces, "minor_behind_pawn", "minor pieces shielded by a pawn", 0.0, 0.0;
+    TrappedRook, Pieces, "trapped_rook", "rooks trapped by their own king", 0.0, 0.0;
     // Space: safe central squares in the own half, weighted by the pieces that can use them.
-    Space, "space", "space (safe central squares, weighted by pieces)", 0.0, 0.0;
+    Space, Space, "space", "space", 0.0, 0.0;
     // Endgame scaling: the endgame part of the score is multiplied by f = 1 - sum of the
     // weights (middlegame slot) of the drawish features of the side that is ahead,
     // clamped to [0, 1] (SCALING_ENTRIES). Its score is the change (scaled minus unscaled).
-    EndgameScaling, "endgame_scaling", "endgame scaling (drawish endings)", 0.0, 0.0, 6;
+    EndgameScaling, Scaling, "endgame_scaling", "drawish ending", 0.0, 0.0, 6;
 }
 
 pub const TERM_COUNT: usize = TERMS.len();
@@ -159,6 +217,10 @@ pub const PARAM_COUNT: usize = PARAM_OFFSETS[TERM_COUNT];
 impl Term {
     pub fn name(self) -> &'static str {
         TERMS[self as usize].key
+    }
+
+    pub fn family(self) -> Family {
+        TERMS[self as usize].family
     }
 
     /// A term whose textbook weight also applies to fitted evaluations.

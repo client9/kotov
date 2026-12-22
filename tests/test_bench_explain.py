@@ -11,6 +11,7 @@ def test_theme_family():
 def _features(scored=(), context=()):
     return {"total": sum(cp for _, cp in scored),
             "scored": [{"term": t, "label": t, "cp": cp} for t, cp in scored],
+            "families": [{"family": t, "label": t, "cp": cp} for t, cp in scored],
             "context": [{"key": k, "label": k, "value": v, "impact": i} for k, v, i in context]}
 
 

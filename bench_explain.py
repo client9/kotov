@@ -4,8 +4,9 @@ Explanation benchmark on Lichess puzzles.
 Explanations have no ground truth, so we test three checkable properties:
 
 1. Faithfulness: each candidate's main line ends in a position whose scored
-   features (mate, material) equal the search score. If this fails, the
-   explanation describes something other than what the search decided on.
+   features (mate, material) equal the search score, term by term and by
+   family. If this fails, the explanation describes something other than
+   what the search decided on.
 2. Theme agreement: when search finds the solution, does the explanation's
    main reason ("achieves") match the puzzle's Lichess theme? Mate themes
    should give "checkmate"; material-winning themes should give material gain.
@@ -32,8 +33,8 @@ MATE_THEMES = {"mate", "mateIn1", "mateIn2", "mateIn3", "mateIn4", "mateIn5", "s
                "dovetailMate", "hookMate", "killBoxMate", "vukovicMate"}
 MATERIAL_THEMES = {"hangingPiece", "fork", "pin", "skewer", "discoveredAttack", "trappedPiece",
                    "capturingDefender", "xRayAttack", "doubleCheck"}
-MAX_REASONS = 3                 # scored differences cited, as the engine's explanations
-NOT_POSITIONAL = {"material", "en_prise_end", "mate", "draw"}
+MAX_REASONS = 3                 # families of scored differences cited, as the engine's explanations
+NOT_POSITIONAL = {"material", None}     # None: a mate, a draw, a piece given up
 
 
 def context_score(features):
@@ -56,16 +57,22 @@ def _scored(features):
     return {t["term"]: t["cp"] for t in features["scored"] if t["term"] != "tempo"}
 
 
+def _families(features):
+    """{family: cp} of a line's scored features, without tempo."""
+    return {f["family"]: f["cp"] for f in features["families"] if f["family"] != "tempo"}
+
+
 def achievement(best, start):
     """What the best line's end achieves over the start position, in one word: checkmate,
     draw, material gain, positional, context only, or nothing. As the explanations' salience:
-    a mate or draw alone; else the MAX_REASONS largest scored differences; context only on
+    a mate or draw alone; else the MAX_REASONS largest differences by family; context only on
     a scored tie."""
-    b, s = _scored(best), _scored(start)
-    if b.get("mate", 0) > 0:
+    named = _scored(best)
+    if named.get("mate", 0) > 0:
         return "checkmate"
-    if "draw" in b:
+    if "draw" in named:
         return "draw"
+    b, s = _families(best), _families(start)
     diffs = sorted(((k, b.get(k, 0) - s.get(k, 0)) for k in set(b) | set(s)), key=lambda kd: -abs(kd[1]))
     top = [(k, d) for k, d in diffs if d][:MAX_REASONS]
     if any(k == "material" and d > 0 for k, d in top):
@@ -95,7 +102,7 @@ def score_puzzle(row, depth=DEFAULT_DEPTH, eval=DEFAULT_EVAL, switches=None):
         else:
             # An unproven mate (the line ends in mate, not every defense checked) is scored
             # below the mate range and named as a mate feature with that score.
-            ok = f["total"] == m["score"]
+            ok = f["total"] == m["score"] == sum(g["cp"] for g in f["families"])
         if ok:
             faithful += 1
         else:

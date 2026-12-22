@@ -8,7 +8,7 @@ use human_chess::{
     game::Game,
     notation::{san, uci},
     openings::Openings,
-    positional::{Term, Weights, game_phase, material, param_counts, param_names},
+    positional::{Family, Term, Weights, game_phase, material, param_counts, param_names},
     search::{Analysis, DEFAULT_DEPTH, Evaluation, Extras, Options, Ply, analyze_with},
     structures,
     tactics::static_exchange,
@@ -204,6 +204,15 @@ fn features_json(features: &Features) -> Value {
             json!({"term": name, "label": term.label, "cp": term.cp})
         })
         .collect();
+    let families: Vec<_> = features
+        .groups()
+        .iter()
+        .map(|group| {
+            json!({
+                "family": group.family.map(Family::name), "label": group.label, "cp": group.cp,
+            })
+        })
+        .collect();
     let context: Vec<_> = features
         .context
         .iter()
@@ -214,7 +223,7 @@ fn features_json(features: &Features) -> Value {
             })
         })
         .collect();
-    json!({"total": features.total(), "scored": scored, "context": context})
+    json!({"total": features.total(), "scored": scored, "families": families, "context": context})
 }
 
 fn explanation_json(game: &Game, explanation: &Explanation, openings: &Openings) -> Value {
@@ -295,7 +304,7 @@ fn run(request: Request, weights: &Weights) -> Result<Value, String> {
         let terms: Vec<_> = Term::all()
             .map(|term| {
                 let (mg, eg) = textbook.weight(term);
-                json!({"term": term.name(), "label": textbook.label(term), "mg": mg, "eg": eg, "fixed": term.is_fixed()})
+                json!({"term": term.name(), "label": textbook.label(term), "family": term.family().name(), "mg": mg, "eg": eg, "fixed": term.is_fixed()})
             })
             .collect();
         return Ok(json!({ "terms": terms }));

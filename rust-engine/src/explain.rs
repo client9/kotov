@@ -5,7 +5,7 @@ use shakmaty::{Chess, Color, Position};
 use crate::{
     game::{Game, for_side},
     notation::color_name,
-    positional::{Term, Weights, material},
+    positional::{Family, Term, Weights, material},
     search::{Analysis, Draw, Ending, Evaluation, RankedMove, replay_pv},
     structures::classify,
     tactics::{en_prise, trapped},
@@ -18,6 +18,18 @@ pub enum Feature {
     Material,
     SurrenderedPiece,
     Positional(Term),
+}
+
+impl Feature {
+    /// The family that names this feature first; none for one that stands alone (a mate, a
+    /// draw, a piece given up).
+    pub fn family(self) -> Option<Family> {
+        match self {
+            Self::Material => Some(Family::Material),
+            Self::Positional(term) => Some(term.family()),
+            Self::Mate | Self::Draw | Self::SurrenderedPiece => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -48,6 +60,39 @@ pub struct Features {
 impl Features {
     pub fn total(&self) -> i32 {
         self.scored.iter().map(|entry| entry.cp).sum()
+    }
+}
+
+/// One family's part of the score (or a feature that stands alone), with its terms.
+#[derive(Debug)]
+pub struct Group<'a> {
+    pub family: Option<Family>,
+    pub label: &'a str,
+    pub cp: i32,
+    pub terms: Vec<&'a Contribution>,
+}
+
+impl Features {
+    /// The scored features grouped by family, in the evaluation's order. The groups' scores
+    /// add up to [`Self::total`], as the features' do.
+    pub fn groups(&self) -> Vec<Group<'_>> {
+        let mut groups: Vec<Group<'_>> = Vec::new();
+        for entry in &self.scored {
+            let family = entry.feature.family();
+            let known = family.and_then(|_| groups.iter_mut().find(|g| g.family == family));
+            if let Some(group) = known {
+                group.cp += entry.cp;
+                group.terms.push(entry);
+            } else {
+                groups.push(Group {
+                    family,
+                    label: family.map_or(entry.label.as_str(), |family| family.label()),
+                    cp: entry.cp,
+                    terms: vec![entry],
+                });
+            }
+        }
+        groups
     }
 }
 
@@ -356,6 +401,100 @@ fn centre_type(position: &Chess) -> &'static str {
     }
 }
 
+/// The families cited per comparison, and the terms named within each.
+const MAX_FAMILIES: usize = 3;
+const MAX_TERMS: usize = 2;
+
+/// A family's score in each of two lines, and the terms that differ (first line minus second).
+struct FamilyDifference<'a> {
+    label: &'a str,
+    best: i32,
+    other: i32,
+    terms: Vec<(&'a str, i32)>,
+}
+
+impl FamilyDifference<'_> {
+    /// "king safety (Nf3 +12, d4 -30: attack on the king +37, pawn shelter +5)".
+    fn text(&self, best_name: &str, other_name: &str) -> String {
+        let terms = match self.terms.as_slice() {
+            [(label, _)] if *label == self.label => String::new(),
+            [(label, _)] => format!(": {label}"),
+            terms => {
+                let named: Vec<_> = terms
+                    .iter()
+                    .take(MAX_TERMS)
+                    .map(|(label, cp)| format!("{label} {cp:+}"))
+                    .collect();
+                let mostly = if terms.len() > MAX_TERMS {
+                    "mostly "
+                } else {
+                    ""
+                };
+                format!(": {mostly}{}", named.join(", "))
+            }
+        };
+        format!(
+            "{} ({best_name} {:+}, {other_name} {:+}{terms})",
+            self.label, self.best, self.other
+        )
+    }
+}
+
+/// The families in which two lines differ, largest difference first. A family whose terms
+/// differ but cancel is kept (last): the lines aren't the same. Having the move and draws
+/// aren't cited.
+fn family_differences<'a>(best: &'a Features, other: &'a Features) -> Vec<FamilyDifference<'a>> {
+    let mut differences: Vec<(Option<Family>, FamilyDifference<'a>)> = Vec::new();
+    let mut seen = Vec::new();
+    let cp = |features: &Features, key| {
+        features
+            .scored
+            .iter()
+            .find(|entry| entry.feature == key)
+            .map_or(0, |entry| entry.cp)
+    };
+    for entry in best.scored.iter().chain(&other.scored) {
+        let family = entry.feature.family();
+        if family == Some(Family::Tempo)
+            || entry.feature == Feature::Draw
+            || seen.contains(&entry.feature)
+        {
+            continue;
+        }
+        seen.push(entry.feature);
+        let (a, b) = (cp(best, entry.feature), cp(other, entry.feature));
+        let known = family.and_then(|_| differences.iter().position(|(f, _)| *f == family));
+        let index = known.unwrap_or_else(|| {
+            differences.push((
+                family,
+                FamilyDifference {
+                    label: family.map_or(entry.label.as_str(), |family| family.label()),
+                    best: 0,
+                    other: 0,
+                    terms: Vec::new(),
+                },
+            ));
+            differences.len() - 1
+        });
+        let difference = &mut differences[index].1;
+        difference.best += a;
+        difference.other += b;
+        if a != b {
+            difference.terms.push((entry.label.as_str(), a - b));
+        }
+    }
+    let mut differences: Vec<_> = differences
+        .into_iter()
+        .map(|(_, difference)| difference)
+        .filter(|difference| !difference.terms.is_empty())
+        .collect();
+    for difference in &mut differences {
+        difference.terms.sort_by_key(|(_, cp)| Reverse(cp.abs()));
+    }
+    differences.sort_by_key(|d| Reverse((d.best - d.other).abs()));
+    differences
+}
+
 fn describe_difference(
     best: &Features,
     other: &Features,
@@ -394,38 +533,10 @@ fn describe_difference(
         }
     }
 
-    let cp = |features: &Features, key| {
-        features
-            .scored
-            .iter()
-            .find(|entry| entry.feature == key)
-            .map_or(0, |entry| entry.cp)
-    };
-    let mut differences = Vec::new();
-    for entry in best.scored.iter().chain(&other.scored) {
-        if matches!(
-            entry.feature,
-            Feature::Positional(Term::Tempo) | Feature::Draw
-        ) {
-            continue;
-        }
-        if differences
-            .iter()
-            .any(|(key, _, _, _)| *key == entry.feature)
-        {
-            continue;
-        }
-        let a = cp(best, entry.feature);
-        let b = cp(other, entry.feature);
-        if a != b {
-            differences.push((entry.feature, a, b, entry.label.as_str()));
-        }
-    }
-    differences.sort_by_key(|(_, a, b, _)| Reverse((a - b).abs()));
-    let mut explained: Vec<_> = differences
-        .into_iter()
-        .take(3)
-        .map(|(_, a, b, label)| format!("{label} ({best_name} {a:+}, {other_name} {b:+})"))
+    let mut explained: Vec<_> = family_differences(best, other)
+        .iter()
+        .take(MAX_FAMILIES)
+        .map(|difference| difference.text(best_name, other_name))
         .collect();
     let mut context: Vec<_> = best
         .context
@@ -489,5 +600,60 @@ mod tests {
         assert_eq!(tie, "threat_on_us (A 0, B 50, unscored)");
         let same = describe_difference(&features(0, 0, 0), &features(0, 0, 0), "A", "B");
         assert_eq!(same, "same material and features at the end of both lines");
+    }
+    fn scored(terms: &[(Term, i32)]) -> Features {
+        let mut features = features(0, 0, 0);
+        features
+            .scored
+            .extend(terms.iter().map(|&(term, cp)| Contribution {
+                feature: Feature::Positional(term),
+                label: term.name().to_owned(),
+                cp,
+            }));
+        features
+    }
+
+    #[test]
+    fn differences_are_named_by_family_with_the_largest_terms() {
+        let a = scored(&[
+            (Term::KingAttack, 40),
+            (Term::KnightMobility, -30),
+            (Term::KingShelter, 5),
+            (Term::PawnStorm, -2),
+            (Term::Tempo, 28),
+        ]);
+        let b = scored(&[(Term::KnightMobility, 10), (Term::KingShelter, -10)]);
+        // King safety: 43 against -10 (53 apart), ahead of mobility (40 apart). The move isn't cited.
+        assert_eq!(
+            describe_difference(&a, &b, "A", "B"),
+            "king safety (A +43, B -10: mostly king_attack +40, king_shelter +15), \
+             mobility (A -30, B +10: knight_mobility)"
+        );
+    }
+
+    #[test]
+    fn a_family_whose_terms_cancel_is_still_a_difference() {
+        let a = scored(&[(Term::KingAttack, 10), (Term::KingShelter, -10)]);
+        assert_eq!(
+            describe_difference(&a, &features(0, 0, 50), "A", "B"),
+            "king safety (A +0, B +0: king_attack +10, king_shelter -10)"
+        );
+    }
+
+    #[test]
+    fn groups_add_up_to_the_total() {
+        let mut features = scored(&[
+            (Term::KingAttack, 40),
+            (Term::KnightMobility, -30),
+            (Term::MaterialLead, 7),
+            (Term::KingShelter, 5),
+        ]);
+        features.scored[0].cp = 100;
+        let groups: Vec<_> = features.groups().iter().map(|g| (g.label, g.cp)).collect();
+        assert_eq!(
+            groups,
+            [("material", 107), ("king safety", 45), ("mobility", -30)]
+        );
+        assert_eq!(groups.iter().map(|g| g.1).sum::<i32>(), features.total());
     }
 }

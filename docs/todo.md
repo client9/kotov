@@ -8,19 +8,12 @@ The ordered backlog, open items only. Why each item matters is in `docs/status.m
 
 How a change is judged: `CLAUDE.md`, "Rule for keeping a change". Set D paired t ≥ 2 in play
 mode at 144k nodes (`make bench-positions`), then set F; puzzles for engine changes;
-held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play mode) and
-`*_ev2.json` (explained mode).
+held-out sets only after acceptance. Baselines: `data/cache/pos{d,f}_play4.json` and
+`pos{d,f}_play4_576k.json` (play mode; the other sets `*_play3.json`) and `*_ev2.json`
+(explained mode; the puzzles `*_rank.json`).
 
 ## Now
 
-1. **Explanations grouped by family.** The report lists terms one by one; with 52 fitted
-   terms it should say "king safety −1.8 (attack curve, shelter)".
-   - Give each term a family in the data layer (the comments in `positional.rs`'s term list
-     already group them: material, imbalance, mobility, placement, king safety, threats,
-     passed pawns, structure, pieces) and present the families in `report.rs`.
-     Faithfulness stays 100% (`bench_explain.py`).
-   - Use the same families in `loss_causes.py` instead of its own table (`OURS_CAT`), then
-     rerun its report: which families misjudge the middlegame line ends.
 2. **Follow-ups of the pruning and the rating** (2877 at 120 s + 1 s since the search round, `docs/status.md`).
    - Explained mode under a clock overruns its plan in book positions and loses the book's
      choice (fixed in play mode, `docs/status.md`, log of 2026-12-12).
@@ -48,7 +41,7 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
        confirmed by the keep rule. Against Stockfish 11 at fixed nodes (us 576k, it 27k;
        1,000 games each, paired by game; 2026-12-21): **+29 Elo (95% +5 .. +54), t +2.42**,
        about +25 at equal time (1.018x per node). It reaches each depth with 8-25% fewer
-       nodes. New play-mode baselines (set D/F at 144k and 576k) are still to be run.
+       nodes. New play-mode baselines: `pos{d,f}_play4*.json`.
      - Singular extensions: no gain at any margin, at 50k or 150k nodes. Razoring: no gain.
      - Improving, cut-node and table-capture reductions each gained 9 to 25 Elo in self-play
        on top of ProbCut. But on set D at 576k each took away part of ProbCut's gain
@@ -86,8 +79,12 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
 4. **Evaluation, second round.** Misjudged line ends are still half of our losses of 5+.
    - Training positions from the new sweep (`eval_corpus.py games` leaves set E's games out)
      and from the new engine's search, then refit. Choose between fits by tests 1–2 only.
-   - New or refined terms for the families that item 1 shows misjudging middlegame line
-     ends. The middlegame is 61% of set D's loss.
+   - New or refined terms for **king safety and threats** first: between the two line ends of
+     our middlegame losses they vary half as much as Stockfish 11's (sd ratio 0.47 and
+     0.51), while mobility, pawns and imbalance are at 0.86 to 1.06 (`docs/status.md`, log of
+     2026-12-22). Middlegame passed pawns (0.51) and pieces (0.79) come next. The weights
+     were fitted, so look for what the terms don't see, rather than scaling them up. The
+     middlegame is 61% of set D's loss.
    - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
      pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
    - Won endings: played out against full-strength Stockfish, 12 of 70 weren't won (queen
