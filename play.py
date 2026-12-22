@@ -145,8 +145,17 @@ def make_player(spec, args):
     if spec == "us" and getattr(args, "play_mode", False):
         # As a GUI plays it: the UCI engine in play mode (no explanations), --movetime per
         # move with its clock-based node budget and hard stop, its own book.
-        return UCIPlayer(UCI_ENGINE, movetime=args.movetime,
-                         name=f"human-chess {engine_version()} UCI play mode")
+        # With --our-nodes a fixed node count per move instead (deterministic), and with
+        # --our-set switches over play mode (the UCI option Set).
+        nodes = getattr(args, "our_nodes", None)
+        switches = getattr(args, "our_set", None)
+        name = f"human-chess {engine_version()} UCI play mode"
+        if nodes:
+            name += f" {nodes} nodes"
+        if switches:
+            name += f" {switches}"
+        return UCIPlayer(UCI_ENGINE, {"Set": switches} if switches else None,
+                         movetime=args.movetime, name=name, nodes=nodes)
     if spec == "us":
         return Ours(args.depth, args.book_choice, not args.no_book, args.seed, not args.no_explain)
     if spec == "human":

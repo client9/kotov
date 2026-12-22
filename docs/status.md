@@ -1327,3 +1327,43 @@ A review of `rust-engine/` found nine problems; all are fixed.
   same 1,931 solved (no move changes); unstable 62 → 68, accuracy stable 97.6 → 97.8%,
   unstable 64.5 → 61.8% (`search_stable.json`). Both fixes together are what the two set D
   runs above measured.
+
+### 2026-12-21: Stockfish 11 at fixed nodes: play mode against ProbCut, paired by game
+
+To settle which measure to trust for search changes (self-play at 50k rewarded ProbCut,
++14 Elo; set D at 576k passed it, t +2.03; set F didn't, t +1.04), each setting played
+Stockfish 11 with both sides at fixed nodes: us 576,000 per move, Stockfish 11 27,000 (a
+scout of 20 games per count: play mode 50.0% against 27k, 30.0% against 54k), the same 500
+openings (seed 31) with both colours, 1,000 games each, the code of 2ac199b (with the two
+fixes above). Fixed nodes on both sides make the games deterministic (a smoke test ran twice
+gave identical PGNs), so a pair differs only where our setting changed a move. New:
+`bench_play.py --our-nodes N --our-set NAME=VALUE,...` (with `--play-mode`) and
+`pair_games.py RUN_A RUN_B` (pairs by level, opening and colour; mean score difference, its
+t, Elo with 95%). About 3.6 hours per arm on 10 jobs.
+
+| arm | W-D-L | score | Elo vs Stockfish 11 at 27k | our mean loss | blunders 30+ |
+|---|---|---|---|---|---|
+| play mode (`data/played/sf11fixed-play-20261221`) | 368-338-294 | 53.7% | +26 (+8 .. +43) | 1.3 | 54 in 50,781 moves |
+| ProbCut margin 30 (`sf11fixed-probcut-20261221`) | 405-347-248 | 57.9% | +55 (+38 .. +73) | 1.3 | 63 in 49,561 |
+
+**Paired:** ProbCut better in 344 games, worse in 298, the same in 358; mean score
++0.0415 per game (se 0.0171), **t +2.42, +29 Elo (95% +5 .. +54) at equal nodes.**
+Time: in the games ProbCut took about 5% more time per move in the same phase (1.37 against
+1.30 s; 10 games at once with Stockfish on 10 cores, so per-node times were 2.5x the
+single-process ones and noisy); alone, 100 set D positions at 576k, 3 runs interleaved, it is
+1.018x per node (0.949 against 0.933 us), as at 200k (1.02x). A doubling of our nodes is worth
+about 80 Elo against Stockfish 11, so 2-5% costs 2-6 Elo: at equal time about +23 to +27,
+still above zero.
+
+**Which measure to trust.** For ProbCut all four measures agree in sign: self-play +14 Elo
+at 50k, set D at 576k t +2.03, set F t +1.04, Stockfish 11 at 576k +29 Elo (t +2.42). Set F
+didn't contradict set D; it fell short of t 2 on a gain of this size (mean −0.023, se 0.022).
+The keep rule's two hurdles of t ≥ 2 each would have rejected a change that gains about 25
+Elo against an outside engine: for a true effect near t 2 per set, passing both happens about
+a quarter of the time. The gain is larger here than in self-play at 50k, although a doubling of nodes is worth
+half as much against Stockfish 11 as against ourselves: consistent with ProbCut's gain growing with depth
+(set D t +0.93 at 144k, +2.03 at 576k). This match doesn't settle the disagreement about the
+extra reductions (self-play for them, set D at 576k against): for ProbCut the measures never
+disagreed. The test that would is a third arm, ProbCut with the improving reduction (self-play
++25 over ProbCut; set D 1.40 → 1.43), paired with the ProbCut arm. ProbCut stays off
+pending the user's decision.

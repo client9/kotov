@@ -19,6 +19,7 @@ Usage:
     python bench_play.py --levels skill:3 --openings 5 --depth 2     # Stockfish Skill Level 3
     python bench_play.py --play-mode --clock 120+1 --levels sfnodes:20000 stockfish --openings 10   # full strength: 20k nodes per move / on the clock
     python bench_play.py --play-mode --clock 120+1 --levels nodes:20000:path/to/stockfish11 --openings 10   # another UCI engine at 20k nodes
+    python bench_play.py --play-mode --our-nodes 576000 --our-set AB_PROBCUT=true --levels nodes:27000:path/to/stockfish11 --openings 500   # both sides at fixed nodes (deterministic; pairs game by game with a run on the same --seed)
 --clock is the time control Stockfish's UCI_Elo scale approximates (CCRL Blitz, 2 min + 1 s). Up to
 about 2600 its limited levels pick their move within 0.2 s, so more time helps only us; from 2800
 0.2 s per move is too short for them. Rate against levels we score near 50% against.
@@ -85,7 +86,8 @@ def level_spec(level):
 def play_one(job):
     """Worker: one game. Returns a summary dict (no analysis dicts, to keep results small)."""
     args = Namespace(depth=job["depth"], book_choice="popular", no_book=False, seed=job["seed"],
-                     no_explain=False, movetime=job["movetime"], play_mode=job.get("play_mode", False))
+                     no_explain=False, movetime=job["movetime"], play_mode=job.get("play_mode", False),
+                     our_nodes=job.get("our_nodes"), our_set=job.get("our_set"))
     us = play.make_player("us", args)
     them = play.make_player(level_spec(job["level"]), args)
     referee = play.Referee(job["referee_nodes"])
@@ -247,12 +249,18 @@ def main():
     ap.add_argument("--jobs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--out")
+    ap.add_argument("--our-nodes", type=int,
+                    help="our nodes per move instead of time (needs --play-mode; deterministic, so any --jobs)")
+    ap.add_argument("--our-set", metavar="NAME=VALUE,...",
+                    help="our switches over play mode (the UCI option Set), e.g. AB_PROBCUT=true")
     ap.add_argument("--play-mode", action="store_true",
                     help="our engine through the UCI engine in play mode (as a GUI plays it), the same "
                          "--movetime as Stockfish; book moves aren't marked and moves aren't classified")
     args = ap.parse_args()
     if args.clock and not args.play_mode:
         ap.error("--clock needs --play-mode")
+    if (args.our_nodes or args.our_set) and not args.play_mode:
+        ap.error("--our-nodes and --our-set need --play-mode")
     rust_client.check_binary()
     out = args.out or os.path.join(play.PLAYED_DIR, "sweep-" + datetime.datetime.now().strftime("%Y%m%d-%H%M"))
     os.makedirs(out, exist_ok=True)
@@ -265,7 +273,7 @@ def main():
                 jobs.append({"index": len(jobs), "level": lv, "opening": o["moves"], "us_white": us_white,
                              "depth": args.depth, "movetime": args.movetime, "clock": args.clock, "referee_nodes": args.referee_nodes,
                              "max_moves": args.max_moves, "seed": args.seed, "out": out,
-                             "play_mode": args.play_mode})
+                             "play_mode": args.play_mode, "our_nodes": args.our_nodes, "our_set": args.our_set})
     results = []
     # multiprocessing.Pool, not ProcessPoolExecutor: the latter checks
     # os.sysconf("SC_SEM_NSEMS_MAX") at start, which the macOS sandbox refuses.

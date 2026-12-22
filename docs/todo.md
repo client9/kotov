@@ -45,19 +45,24 @@ held-out sets only after acceptance. Baselines: `data/cache/*_play3.json` (play 
      `AB_CUT_REDUCTION`, `AB_LMR_TT_CAPTURE`.
      - ProbCut margin 30 is the one candidate left: +14 Elo in self-play at 50k nodes. Set D at
        equal time: t +0.93 at 144k nodes, +2.03 at 576k. Set F at 576k: +1.04, so not
-       confirmed. It reaches each depth with 8-25% fewer nodes. Its likely gain is 0.02 to
-       0.04 win% per move. Set F at 144k was run but never read (`posf_probcut.json`).
+       confirmed by the keep rule. Against Stockfish 11 at fixed nodes (us 576k, it 27k;
+       1,000 games each, paired by game; 2026-12-21): **+29 Elo (95% +5 .. +54), t +2.42**,
+       about +25 at equal time (1.018x per node). It reaches each depth with 8-25% fewer
+       nodes. **Decision for the user: keep it in play mode on the strength of the games.**
      - Singular extensions: no gain at any margin, at 50k or 150k nodes. Razoring: no gain.
      - Improving, cut-node and table-capture reductions each gained 9 to 25 Elo in self-play
        on top of ProbCut. But on set D at 576k each took away part of ProbCut's gain
        (1.40 → 1.43 with improving, 1.46 with cut nodes), and the bundle of all four
        lost (1.50 against play mode's 1.46). Set F is unused for all of these.
-   - **Next: settle which measure to trust for search changes.** Self-play at 50k rewards
-     extra reductions, and set D at 576k punishes them. Proposed to the user, not yet decided:
-     play mode and ProbCut alone, each about 1,000 games against Stockfish 11, both sides at
-     fixed nodes (us 576k, Stockfish 11 about 44k), the same openings, paired game by game.
-     That resolves about ±15 Elo, at about 7 hours. `bench_play.py` first needs options for
-     our node count and switches; today it takes only `--clock` or `--movetime` for us.
+   - **Which measure to trust for search changes: partly settled (2026-12-21).** The fixed-node
+     Stockfish 11 match (`bench_play.py --our-nodes 576000 --our-set ... --levels
+     nodes:27000:data/cache/engines/stockfish11 --openings 500 --seed 31`, then
+     `pair_games.py`; `docs/status.md`, log of 2026-12-21) agreed in sign with self-play,
+     set D and set F for ProbCut; set F's t +1.04 was too little power, not a contradiction.
+     The keep rule's two t ≥ 2 hurdles at 576k miss gains of about 25 Elo. Still open: the
+     extra reductions, where self-play and set D disagree. Proposed next: a third arm,
+     ProbCut + `AB_IMPROVING=true` (same openings, about 3.6 hours), paired with
+     `data/played/sf11fixed-probcut-20261221`.
    - Then, depending on the answer: screen search changes at more nodes (200k or more) or
      against Stockfish 11 instead of at 50k in self-play. Multicut and double extensions are
      still untried; double extensions need working singular extensions. Study Stockfish 11
