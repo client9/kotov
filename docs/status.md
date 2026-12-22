@@ -81,15 +81,17 @@ History is in git, not here:
 ## 2. The baseline
 
 The evaluation of 2026-12-11 (aebce50, `fitted_weights.json`); play mode with the pruning of
-2026-12-12 and the search round of 2026-12-16 (files `*_play3.json`; `*_play2.json` before the
-search round). Explained mode is unchanged since aebce50 (files
+2026-12-12, the search round of 2026-12-16 and, since 2026-12-21, ProbCut and the code
+review's fixes (sets D and F: files `*_play4.json`, at 576k `*_play4_576k.json`; the other sets
+and earlier: `*_play3.json`; `*_play2.json` before the search round). Explained mode is unchanged since aebce50 (files
 `*_ev2.json`). The games row was played before the pruning. Saved runs are in `data/cache/`;
 compare a change against them with `--compare`.
 
 | benchmark | result | file |
 |---|---|---|
-| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.73 win%: middlegame 2.15, late middlegame 1.38, endgame 1.22; 438 moves lose 10+, 39 lose 30+ (before the search round: 1.85, 485 / 40; before the pruning: 1.99, 527 / 59) | `posd_play3.json` |
-| Set F (16,613; confirmation), same settings | 1.74: middlegame 2.09, late middlegame 1.36, endgame 1.09; 748 / 48 (before: 1.81) | `posf_play3.json` |
+| Game positions, set D (10,000; dev set), play mode at 144k nodes | mean loss 1.69 win%: middlegame 2.04, late middlegame 1.44, endgame 1.13; 425 moves lose 10+, 29 lose 30+ (before ProbCut and the fixes: 1.73, 438 / 39; before the search round: 1.85, 485 / 40; before the pruning: 1.99, 527 / 59) | `posd_play4.json` |
+| Set F (16,613; confirmation), same settings | 1.69: middlegame 2.02, late middlegame 1.33, endgame 1.08; 732 / 54 (before ProbCut and the fixes: 1.74; before the search round: 1.81) | `posf_play4.json` |
+| Set D / set F at 576k nodes (for changes whose effect grows with depth) | D 1.39: middlegame 1.71, late 1.17, endgame 0.90; 325 / 12. F 1.43: 1.73 / 1.10 / 0.91; 581 / 32 (before ProbCut and the fixes: 1.46 / 1.46) | `posd_play4_576k.json`, `posf_play4_576k.json` |
 | Set G (16,072), same settings | 1.67: middlegame 1.96, late middlegame 1.39, endgame 1.14; 676 / 55 (before: 1.76) | `posg_play3.json` |
 | Set E (8,155), same settings | 1.83: middlegame 2.29, late middlegame 1.41, endgame 0.82; 366 / 24 (before: 1.91) | `pose_play3.json` |
 | Set A / set B (1,000 each), same settings | 1.39 (26 / 3) / 1.47 (36 / 1) (before: 1.64 / 1.63) | `posa_play3.json`, `posb_play3.json` |
@@ -340,8 +342,9 @@ What went wrong in the first fit, and why the settings are what they are:
 - **Game positions:**
   `bench_positions.py run --positions data/positions/game_positions_d.json --set
   PLAY_MODE=True --set AB_NODES=144000 --jobs 9 --save out.json --compare
-  data/cache/posd_play3.json`. Set F (the confirmation): `game_positions_f.json` against
-  `posf_play3.json`; sets E / G likewise. Sets A / B: `game_positions.json` /
+  data/cache/posd_play4.json`. Set F (the confirmation): `game_positions_f.json` against
+  `posf_play4.json`; at 576k nodes against `pos{d,f}_play4_576k.json`. Play mode before
+  ProbCut (`*_play3.json`): add `--set AB_PROBCUT=False`. Sets E / G against `pos{e,g}_play3.json`. Sets A / B: `game_positions.json` /
   `game_positions_b.json` against `posa_play3.json` / `posb_play3.json`. Play mode before the
   search round of 2026-12-16 (`*_play2.json`): add `--set AB_COUNTER=False --set
   AB_ASPIRATION=0 --set QS_DELTA=False --set AB_RFP_MARGIN=120 --set AB_FUT_BASE=100 --set
@@ -1386,3 +1389,15 @@ review's fixes; new ones are to be run when the games below are done. The third 
   the effects in question are about 10. What the three runs show: self-play gains of 15-25
   Elo at 50k aren't evidence for a reduction, and the paired fixed-node match is the measure
   that reached t 2 where the position sets didn't (ProbCut).
+- **New play-mode baselines** (play mode with ProbCut, 7a9b898, and the code review's
+  fixes; paired against the `*_play3` files, so ProbCut and the fixes together):
+
+  | run | mean loss | changed, better / worse | paired mean (se), t | file |
+  |---|---|---|---|---|
+  | set D, 144k | 1.73 → 1.69 | 2,228, 522 / 517 | −0.047 (0.032), +1.48 | `posd_play4.json` |
+  | set F, 144k | 1.74 → 1.69 | 3,757, 964 / 849 | −0.050 (0.023), +2.15 | `posf_play4.json` |
+  | set D, 576k | 1.46 → 1.39 | 2,284, 502 / 453 | −0.069 (0.029), +2.38 | `posd_play4_576k.json` |
+  | set F, 576k | 1.46 → 1.43 | 3,991, 906 / 881 | −0.027 (0.022), +1.24 | `posf_play4_576k.json` |
+
+  All four improve, two of them past t 2; set F at 576k is again the weakest, as for ProbCut
+  alone. Sets A, B, E and G keep their `*_play3` baselines (not re-run).
