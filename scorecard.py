@@ -8,11 +8,8 @@ One measure decides, a few can veto, the rest explain (docs/status.md, section 3
                 paired t >= 2 on set D, then on set F (--confirm), and no veto.
   vetoes        Moves losing 20+ win%, or one game phase, clearly worse (paired t <= -2);
                 an explained line whose named terms don't add up to its score.
-  explanations  Keep for explanations: they clearly improve (fewer moves flipped by a small
-                weight change, or the blind comparison) and play is shown not to be worse by
-                more than LIMIT win% (the 95% interval, sets D and F together).
-  diagnosis     Never decides: time per node, depth and nodes per depth at equal nodes, loss
-                by phase, moves losing 10+ and 30+, near-ties.
+  diagnosis     Never decides: moves a small weight change flips, time per node, depth and nodes
+                per depth at equal nodes, loss by phase, moves losing 10+ and 30+, near-ties.
 
 Elo isn't here: a match takes hours and resolves +-25 Elo in 1,000 games. Play one on a
 bundle that passed (bench_play.py at fixed nodes, then pair_games.py).
@@ -25,9 +22,6 @@ Time per node is measured every time; run it with nothing else running.
 Usage:
     python scorecard.py run --old PATH [--new PATH] [--new-weights FILE] [--new-set NAME=VALUE]
                             [--confirm] [--save out.json]
-    python scorecard.py blind --old PATH [--new PATH] [--out blind.md]
-        (after a run: the positions where the two sides cite different reasons for the same
-        move, as A and B in random order, with the key in a separate file)
 """
 
 import argparse
@@ -36,8 +30,6 @@ import hashlib
 import json
 import math
 import os
-import random
-import re
 import shutil
 import subprocess
 import time
@@ -57,7 +49,6 @@ SPEED_NODES = 100_000
 SAME_SPEED = 0.01                # time ratios this close to 1 are noise: equal nodes
 CONTROL = {"TERM_knight_mobility": 0.67}
 BAND = 5.0                       # win%: moves this close to the best are near-ties
-LIMIT = 0.07                     # win%: the most play may lose for better explanations
 PHASES = ("middlegame (16-24)", "late middlegame (7-15)", "endgame (0-6)")
 
 
@@ -235,7 +226,7 @@ def explain_stats(old, new):
 
 
 def verdict(card):
-    """What the rule says: {"vetoes", "play", "explanations"} (texts)."""
+    """What the rule says: {"vetoes", "play"} (texts)."""
     d, f = card["play"]["D"], card["play"].get("F")
     x = card["explanations"]
     vetoes = []
@@ -259,20 +250,7 @@ def verdict(card):
         ok = f["loss"]["t"] >= 2
         play_text = f"{'YES' if ok else 'NO'}: set F t {f['loss']['t']:+.2f} (needs 2)"
 
-    # Set D alone can't show that play is safe: a neutral change would pass half the time.
-    pooled = card.get("pooled")
-    better = x["flips"]["t"] >= 2
-    if vetoes:
-        explain_text = "NO: vetoed"
-    elif not pooled:
-        explain_text = ("SO FAR: fewer moves flip" if better else "ONLY IF the blind comparison prefers it (no "
-                        "fewer moves flip)") + "; then --confirm must show that play is safe"
-    elif pooled["high"] > LIMIT:
-        explain_text = f"NO: play could be {pooled['high']:.3f} win% worse (sets D and F, 95%; limit {LIMIT})"
-    else:
-        explain_text = (("YES: fewer moves flip" if better else "ONLY IF the blind comparison prefers it (no fewer "
-                         "moves flip)") + f"; play is at most {pooled['high']:.3f} win% worse (limit {LIMIT})")
-    return {"vetoes": vetoes, "play": play_text, "explanations": explain_text}
+    return {"vetoes": vetoes, "play": play_text}
 
 
 # --- The report ---
@@ -308,8 +286,8 @@ def report(card):
                f"t {q['depth']['t']:+.2f}")]
     L += [_row(f"nodes to complete depth {d}", "1.00", f"{r['ratio']:.2f}", f"{r['n']} positions")
           for d, r in q["nodes"].items()]
-    L += ["VERDICT", *(f"  veto: {t}" for t in v["vetoes"]), f"  keep for play?         {v['play']}",
-          f"  keep for explanations? {v['explanations']}", "  Elo: not measured (match play, on bundles)"]
+    L += ["VERDICT", *(f"  veto: {t}" for t in v["vetoes"]), f"  keep? {v['play']}",
+          "  Elo: not measured (match play, on bundles)"]
     return "\n".join(L)
 
 
@@ -318,78 +296,32 @@ def run(old, new, jobs=10, confirm=False, limit=None):
     card["nodes"] = [NODES, equal_time_nodes(NODES, card["speed"]["ratio"])]
     card["search"] = search_stats(search(old, jobs, limit or 300), search(new, jobs, limit or 300))
     card["explanations"] = explain_stats(explanations(old, jobs, limit or 2500), explanations(new, jobs, limit or 2500))
-    card["play"], losses = {}, ([], [])
+    card["play"] = {}
     for name in ("D", "F") if confirm else ("D",):
         a, b = (play(s, name, nodes, jobs, limit) for s, nodes in zip((old, new), card["nodes"]))
         card["play"][name] = play_stats(a, b)
-        for out, rows in zip(losses, (a, b)):
-            out.extend(r["loss"] for r in rows)
-    if confirm:
-        card["pooled"] = paired(*losses)
     card["verdict"] = verdict(card)
     return card
-
-
-# --- The blind comparison ---
-
-def cited(row):
-    """The names an explanation cites, without the moves and numbers."""
-    text = "; ".join([row["achieves"], *(v["reason"] for v in row["versus"])])
-    return {name.strip(" -") for name in re.findall(r"[a-z][a-z' -]{3,}", text)}
-
-
-def blind(old, new, n=20, seed=1):
-    """(the sheet, the key) for `n` positions where the sides give the same move and compare it
-    with the same alternative, but cite different things."""
-    def comparable(a, b):
-        return (a["move"] == b["move"] and [v["move"] for v in a["versus"]] == [v["move"] for v in b["versus"]]
-                and cited(a) != cited(b))
-
-    cases = [(a, b) for a, b in zip(old, new, strict=True) if comparable(a, b)]
-    rng = random.Random(seed)
-    sheet, key = [f"# Which explanation is better?\n\n{min(n, len(cases))} of the {len(cases)} positions where the two "
-                  f"sides explain the same move differently. Mark A, B or = for each.\n"], []
-    for i, (a, b) in enumerate(rng.sample(cases, min(n, len(cases))), 1):
-        swap = rng.random() < 0.5
-        key.append({"position": i, "A": "new" if swap else "old", "B": "old" if swap else "new"})
-        sheet.append(f"## {i}. {a['san']}\n\n`{a['fen']}`\n")
-        for label, r in zip("AB", (b, a) if swap else (a, b)):
-            sheet.append(f"**{label}** ({r['win']:.0f}%, line {r['pv']})\n\n- Achieves: {r['achieves']}\n" +
-                         "".join(f"- Against {v['move']}: {v['reason']}\n" for v in r["versus"]))
-        sheet.append("Better: \n")
-    return "\n".join(sheet), key
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("run", "blind"):
-        p = sub.add_parser(name)
-        for which in ("old", "new"):
-            p.add_argument(f"--{which}", required=which == "old", default=rust_client.BIN, metavar="PATH",
-                           help="engine build (human-chess-analyze)" + ("" if which == "old" else "; default: the current one"))
-            p.add_argument(f"--{which}-weights", metavar="FILE")
-            p.add_argument(f"--{which}-set", action="append", default=[], metavar="NAME=VALUE")
-        p.add_argument("--jobs", type=int, default=10)
-        p.add_argument("--limit", type=int, help="positions per stage (a quick check of the tool, not a test)")
-        if name == "run":
-            p.add_argument("--confirm", action="store_true", help="also set F: once per change, never to choose")
-            p.add_argument("--save")
-        else:
-            p.add_argument("--out", default="blind.md")
+    p = sub.add_parser("run")
+    for which in ("old", "new"):
+        p.add_argument(f"--{which}", required=which == "old", default=rust_client.BIN, metavar="PATH",
+                       help="engine build (human-chess-analyze)" + ("" if which == "old" else "; default: the current one"))
+        p.add_argument(f"--{which}-weights", metavar="FILE")
+        p.add_argument(f"--{which}-set", action="append", default=[], metavar="NAME=VALUE")
+    p.add_argument("--jobs", type=int, default=10)
+    p.add_argument("--limit", type=int, help="positions per stage (a quick check of the tool, not a test)")
+    p.add_argument("--confirm", action="store_true", help="also set F: once per change, never to choose")
+    p.add_argument("--save")
     args = ap.parse_args(argv)
     if args.new == rust_client.BIN:
         rust_client.check_binary()
     old = side(args.old, args.old_weights, args.old_set)
     new = side(args.new, args.new_weights, args.new_set)
-    if args.cmd == "blind":
-        sheet, key = blind(*(explanations(s, args.jobs, args.limit or 2500) for s in (old, new)))
-        with open(args.out, "w") as f:
-            f.write(sheet)
-        with open(args.out + ".key.json", "w") as f:
-            json.dump(key, f, indent=1)
-        print(f"{args.out}; key: {args.out}.key.json")
-        return
     card = run(old, new, args.jobs, args.confirm, args.limit)
     print(report(card))
     if args.save:

@@ -133,21 +133,17 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
 
   | measure | role |
   |---|---|
-  | mean loss on set D, then set F, at equal time | decides for play: paired t ≥ 2 on both |
+  | mean loss on set D, then set F, at equal time | decides: paired t ≥ 2 on both |
   | moves losing 20+ win%; each game phase | veto when clearly worse (t ≤ -2) |
   | explained lines add up to their score | veto below 100% |
-  | moves a small weight change flips; the blind comparison | decide for explanations |
   | time per node | sets the new build's nodes (equal time) |
-  | depth, nodes per depth, 10+ / 30+ counts, near-ties | diagnosis only |
+  | moves a small weight change flips, depth, nodes per depth, 10+ / 30+ counts, near-ties | diagnosis only |
   | Elo | not in the scorecard: a match, on bundles that passed |
 
-  - **Keep for explanations:** they clearly improve (flips t ≥ 2, or the user prefers the new
-    ones in the blind comparison), no veto, and play is shown to be at most 0.07 win% worse (the
-    end of the 95% interval, sets D and F together; set D alone is too coarse, a neutral change
-    would pass half the time).
-  - **The blind comparison** (`scorecard.py blind --old BUILD --out FILE`): 20 positions where
-    both builds give the same move but cite different things, as A and B in random order; the key
-    is in a separate file. Only for changes meant to improve explanations.
+  - **No keeping for explanations alone** (decided by the user, 2026-12-28): a new evaluation
+    term that doesn't improve play is noise in the explanation. The rule of 2026-12-22
+    allowed it if the explanations clearly improved and play was shown safe; nothing was kept
+    under it.
   - **Mean loss already is a blunder measure:** moves losing under 2 win% make 8% of set D's
     total, moves losing 5+ make 71%. Ignoring the first 2 win% of each loss gave
     nearly the same t on eight past comparisons (1.48 → 1.51, 2.15 → 2.21, 10.5 → 9.6). Blunder counts are too rare to decide: 29 moves losing
@@ -1572,3 +1568,42 @@ once). First run: the build of `main` (81a2fa7) against the 26 king attack entri
   on the king". Naming the entries behind it (a pinned defender, a safe knight check) is a
   change to the explanations, possible with the current evaluation too.
 - The old side reproduced `posd_play4.json` exactly; a build against itself changes nothing.
+
+### 2026-12-22: Threats, bundled with the king attack terms: better statically, not kept
+
+**New terms** (`positional::tactical_threats`), chosen stepwise from 30 candidate counts on a
+validation fold, with the 26 king attack entries in the base: `queen_chased` (safe squares to
+attack the queen from; knight, bishop or rook), `knight_forks`, `pinned_attacked`,
+`loose_pieces`, `hanging_pawns`, `king_attacks_weak` (endgame). Each is a named term, so the
+explanations can cite it. No gain: two threats at once, overloaded defenders, discovered attacks
+on a rook, squares contested, threats counted only for the side not to move. The Rust counts
+equal the prototype's on all 240,986 positions.
+
+| | main | + king attack | + king attack and threats |
+|---|---|---|---|
+| held-out error, all | 14.049 | 13.851 | 13.717 |
+| middlegame | 12.949 | 12.573 | 12.385 |
+| endgame | 14.755 | 14.751 | 14.682 |
+| line-end R² (Stockfish 11: 0.491) | 0.480 | 0.487 | 0.502 |
+
+**Scorecard of the bundle against `main`** (`data/cache/scorecard_king_threats.json`):
+
+| | main | bundle | |
+|---|---|---|---|
+| set D mean loss, equal time (144,000 / 134,900 nodes) | 1.69 | 1.66 | -0.024 (0.035), **t +0.68: not kept**; set F not run |
+| middlegame / late / endgame | 2.04 / 1.44 / 1.13 | 2.01 / 1.41 / 1.13 | t +0.5 / +0.5 / 0.0 |
+| moves losing 10+ / 20+ / 30+ | 425 / 96 / 29 | 427 / 98 / 32 | no veto |
+| explained lines that add up | 100% | 100% | 21,639 of 21,639 |
+| moves a small weight change flips | 20.1% | 20.3% | t -0.2 |
+| time per node | 983 ns | 1,049 ns | x1.067 |
+
+- **What it says about R²:** 0.022 of line-end R² gave 0.024 win% (95% -0.045 .. +0.093), near
+  the rebuild's rate (1.0 win% per unit), not the 5.4 of switching king safety off. At that rate
+  set D would need about 0.07 more R² to show a gain, and we're already past Stockfish 11's.
+  Refining these families further is unlikely to pass the play test.
+- **Explanations:** 60% of 2,500 set C positions now cite a new threat term (loose pieces 31%,
+  attacks on the queen 20%, undefended pawns 19%, king 10%, forks 4%, pins 1%).
+- **Dropped** (decided by the user, 2026-12-28): without better play the added reasons are
+  noise. No blind comparison and no set F run. The code stays on branch `king-attack-terms`.
+- Tests: the same 8 Rust tests fail as with the king attack terms alone. The Bf6 position in
+  play mode: Bf6 at 50k-200k and 800k nodes, c4 at 400k.

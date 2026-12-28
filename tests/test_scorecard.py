@@ -18,7 +18,6 @@ def card(old, new, confirm=None, flips=(1, 1), faithful=(10, 10)):
          "explanations": scorecard.explain_stats(explained(flips[0], faithful[0]), explained(flips[1], faithful[1]))}
     if confirm:
         c["play"]["F"] = scorecard.play_stats(*confirm)
-        c["pooled"] = scorecard.paired(*([r["loss"] for r in a + b] for a, b in zip((old, new), confirm)))
     return scorecard.verdict(c)
 
 
@@ -54,7 +53,7 @@ def test_new_blunders_veto_a_better_mean():
     old = rows([10.0] * 400)
     new = rows([25.0] * 20 + [5.0] * 380, moves=CHANGED)
     v = card(old, new)
-    assert v["play"] == "NO: vetoed" and v["explanations"] == "NO: vetoed"
+    assert v["play"] == "NO: vetoed"
     assert "20+" in v["vetoes"][0]
 
 
@@ -68,13 +67,9 @@ def test_an_unfaithful_line_vetoes():
     assert "1 explained lines" in card(BASE, BETTER, faithful=(10, 9))["vetoes"][0]
 
 
-def test_explanations_need_play_shown_safe_on_both_sets():
-    same = rows([2.0, 4.0] * 200, moves=CHANGED)
-    noisy = rows([0.0, 6.0] * 200, moves=CHANGED)      # the same mean, a wider interval
-    assert card(BASE, same, flips=(9, 1))["explanations"].startswith("SO FAR")
-    assert card(BASE, same, (BASE, same), flips=(9, 1))["explanations"].startswith("YES")
-    assert card(BASE, same, (BASE, same))["explanations"].startswith("ONLY IF the blind")
-    assert card(BASE, noisy, (BASE, noisy), flips=(9, 1))["explanations"].startswith("NO: play could be")
+def test_steadier_choices_alone_dont_keep_a_change():
+    v = card(BASE, rows([2.0, 4.0] * 200, moves=CHANGED), flips=(9, 1))
+    assert v["play"].startswith("NO") and set(v) == {"vetoes", "play"}
 
 
 def test_different_positions_are_refused():
@@ -104,20 +99,3 @@ def test_the_cache_key_follows_the_build_and_its_settings(tmp_path):
     engine.write_bytes(b"two")
     keys.append(key(s))
     assert len(set(keys)) == 5
-
-
-def explained(move, achieves, reason):
-    return {"fen": "f", "move": move, "san": move, "win": 50.0, "pv": move, "achieves": achieves,
-            "versus": [{"move": "Nf3", "reason": reason}]}
-
-
-def test_the_blind_sheet_takes_the_same_move_explained_differently_and_hides_the_sides():
-    old = [explained("e4", "mobility (e4 +3, now +1)", "threats (e4 +1, Nf3 +0)"),
-           explained("e4", "mobility (e4 +3, now +1)", "threats (e4 +1, Nf3 +0)"),
-           explained("d4", "mobility (d4 +3, now +1)", "threats (d4 +1, Nf3 +0)")]
-    new = [explained("e4", "mobility (e4 +9, now +1)", "threats (e4 +7, Nf3 +0)"),       # only numbers
-           explained("e4", "king safety (e4 +3, now +1)", "threats (e4 +1, Nf3 +0)"),
-           explained("c4", "king safety (c4 +3, now +1)", "threats (c4 +1, Nf3 +0)")]    # another move
-    sheet, key = scorecard.blind(old, new)
-    assert len(key) == 1 and {key[0]["A"], key[0]["B"]} == {"old", "new"}
-    assert "king safety" in sheet and "old" not in sheet and "new" not in sheet
