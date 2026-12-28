@@ -7,7 +7,7 @@ underlying fact is computed but the idea isn't named, or only a special case is;
 
 Two different uses, judged differently:
 - **Label** (explanation only: a candidate reason or feature report, no score change). Kept
-  when it makes explanations clearer (CLAUDE.md keep rule, point 4).
+  when it makes explanations clearer.
 - **Evaluation** (changes scores or move order). Must pass the keep rule: paired puzzle test
   z >= 2, held-out puzzles, masters January / February, and now games.
 

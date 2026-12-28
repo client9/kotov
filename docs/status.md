@@ -1,4 +1,4 @@
-# Where the engine stands (2026-12-11)
+# Where the engine stands
 
 A self-contained account of the engine as it is now, the numbers any change is measured
 against, how changes are tested, what limits the engine, and what has already been tried.
@@ -166,7 +166,7 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     `data/cache/stockfish.sqlite`).
   - **Set F** (`game_positions_f.json`, 16,613 positions from `sweep-20261214-f`, opening
     seed 23, none in sets A-E) confirms, since 2026-12-15. Use it once per change, never to
-    choose. Baseline `posf_play2.json`. The first run on it takes hours (Stockfish judges
+    choose. Baseline `posf_play4.json`. The first run on it takes hours (Stockfish judges
     every position once); later runs take about as long as set D's.
   - **Set E** (`game_positions_e.json`, 8,155 positions from the rebuilt engine's sweep)
     confirmed from 2026-12-12 to 2026-12-14 (twice, for bundles not kept).
@@ -224,8 +224,8 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
 ## 4. What limits the engine now
 
 - **Middlegame choices.** The middlegame is now most of the loss:
-  - set D: middlegame 2.47 against endgame 1.22;
-  - sweep: 37 of the 53 blunders are middlegame moves;
+  - set D: middlegame 2.04 (59% of the total loss) against late middlegame 1.44 and endgame
+    1.13;
   - masters: our moves lose 2.6 against the masters' 1.2–1.8.
 
   Our losses of 5+ on set D are still about half search errors and half misjudged line ends
@@ -233,16 +233,17 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
   2026-12-11; 325 and 291 on set C before the rebuild). Among losses of 10+, search errors
   lead 268 to 157. By family, our king safety and threats vary half as much between the line
   ends as Stockfish 11's (log, 2026-12-22).
-- **Search efficiency.** Measured with the previous evaluation (2026-12-10, `uci_depths.py`,
-  the same 300 set C positions, median nodes to complete a depth):
+- **Search efficiency.** Measured on 2026-12-10/11, before play mode's extra pruning
+  (`search_stats.py` and `uci_depths.py`, the same 300 set C positions, median nodes to
+  complete a depth):
 
   | depth | 4 | 7 | 10 |
   |---|---|---|---|
-  | ours (now) | 4,590 | 44,810 | 325,481 |
+  | ours (2026-12-11) | 4,590 | 44,810 | 325,481 |
   | Stockfish 11 | 413 | 3,430 | 23,802 |
   | Clockwork | 297 | 2,558 | 16,751 |
 
-  - Ours needs about 14x Stockfish 11's nodes and 20x Clockwork's per depth.
+  - Ours needed about 14x Stockfish 11's nodes and 20x Clockwork's per depth.
   - In games (2026-12-17, play mode at 120 s + 1 s): Stockfish 11 matches us at about 44k
     nodes per move against our 2.2M (50x), Stockfish 19 at 3,400 (650x). Stockfish 11
     gains 202 Elo per doubling against us there, so the ratio grows with time: at 0.2 s per
@@ -250,8 +251,9 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     (35x, 2026-12-18).
   - Move quality at equal nodes (set A): Stockfish 11 loses 2.01 at 13k nodes and 1.33 at
     50k; Clockwork the same, 2.04 / 1.32.
-  - Ours: 1.70 at 144k nodes, Stockfish 11's quality at about 24k (6x the nodes). With the
-    previous evaluation, our 200k matched their 11.5k (17x).
+  - Ours: 1.39 at 144k nodes since the search round of 2026-12-16, close to Stockfish 11 at
+    50k. On 2026-12-11 it was 1.70, Stockfish 11's quality at about 24k (6x the nodes); with
+    the previous evaluation, our 200k matched their 11.5k (17x).
   - So the evaluation closed much of the gap; the search is the larger part of what is
     left.
   - Raw speed (`bench`, one thread): Stockfish 11 5.1M nodes per second, the previous
@@ -259,8 +261,9 @@ The rule is in `CLAUDE.md` ("Rule for keeping a change"). The working details:
     its SIMD).
   - Where our nodes go: the capture search is 69% (3.05 nodes per line end, 0.95 of them
     escapes, plus 2.9 uncounted mate probes). A plain capture search costs 1.5 per line
-    end. Pruning is light: 0.37 reduced moves per interior node, no aspiration windows,
-    ProbCut, razoring or singular extensions, no history in the reductions.
+    end. (Measured 2026-12-10/11, before play mode's plain capture search, extra pruning,
+    aspiration windows and ProbCut; razoring, singular extensions and history in the
+    reductions were tried and not kept.)
   - Untested hypothesis: pruning is only as safe as the static evaluation it trusts.
     Futility, reverse futility, null move and late-move pruning all trust the static
     score. With the previous evaluation, everything beyond late-move pruning gained
@@ -313,9 +316,9 @@ collaborative engine aiming to pass Stockfish 11 with a hand-crafted evaluation.
 | Endgame scaling | none (dropped) | scale factors | "winnable" plus scaling |
 | Tuning | jointly, to Stockfish 19's evaluations (projected Adam, in win%) | SPSA in games over years | jointly, to its own self-play game results (autograd, AdamW) |
 | Search constants | ~10; 7 tuned by SPSA in self-play (2026-12-16) | many, SPSA-tuned | 104, SPSA-tuned |
-| Pruning | PVS, TT, null move, reductions, reverse futility (depth ≤ 3), late-move pruning | adds aspiration, razoring, futility, ProbCut, singular extensions, history in reductions, SEE pruning | adds the same, plus multicut and double / triple extensions |
-| Capture search | captures + escapes + mate probe (3.05 nodes per line end) | captures (+ checks at its first ply) | captures |
-| Set A loss at equal nodes | 1.70 at 144k | 1.33 at 50k, ~1.70 at ~24k | 1.32 at 50k |
+| Pruning | PVS, TT, null move, reductions, reverse futility (depth ≤ 3), late-move pruning; play mode adds aspiration, futility, SEE pruning and ProbCut | all of these, plus razoring, singular extensions, history in reductions | adds the same, plus multicut and double / triple extensions |
+| Capture search | play mode: captures; explained mode: captures + escapes + mate probe (3.05 nodes per line end) | captures (+ checks at its first ply) | captures |
+| Set A loss at equal nodes | 1.39 at 144k | 1.33 at 50k, ~1.70 at ~24k | 1.32 at 50k |
 
 Builds used for the measurements are in scratch space: Stockfish 11 at
 `data/cache/engines/stockfish11` (git-ignored, since 2026-12-17), Clockwork 4194bd6 at

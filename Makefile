@@ -87,11 +87,11 @@ bench-play: $(RUST_BIN)
 # Game-position benchmark (docs/status.md, section 3): fixed positions from our games vs
 # Stockfish, judged by Stockfish (deterministic, paired). The keep test for changes aimed at
 # games. Default: set D (the dev set) in play mode at 144k nodes, the baseline's settings,
-# compared with the baseline. Sets A / B: POSITIONS=data/positions/game_positions.json
-# POS_BASE=data/cache/posa_play2.json (B: game_positions_b.json, posb_play2.json).
+# compared with the baseline. Set F (confirmation, once per change):
+# POSITIONS=data/positions/game_positions_f.json POS_BASE=data/cache/posf_play4.json
 #   make bench-positions SAVE=data/cache/posd_x.json
 POSITIONS ?= data/positions/game_positions_d.json
-POS_BASE ?= data/cache/posd_play2.json
+POS_BASE ?= data/cache/posd_play4.json
 bench-positions: $(RUST_BIN)
 	$(PY) bench_positions.py run --positions $(POSITIONS) --set PLAY_MODE=True --set AB_NODES=144000 --jobs 9 $(if $(SAVE),--save $(SAVE)) --compare $(POS_BASE)
 

@@ -92,7 +92,7 @@ held-out sets only after acceptance. Baselines: `data/cache/pos{d,f}_play4.json`
      0.51), while mobility, pawns and imbalance are at 0.86 to 1.06 (`docs/status.md`, log of
      2026-12-22). Middlegame passed pawns (0.51) and pieces (0.79) come next. The weights
      were fitted, so look for what the terms don't see, rather than scaling them up. The
-     middlegame is 61% of set D's loss.
+     middlegame is 59% of set D's loss.
    - `promotion_next` (hand-set 700) into the fit and under the promotion cap. With the
      pawn on a7 in K+P v K, the candidate generator lists king moves before a8=Q.
    - Won endings: played out against full-strength Stockfish, 12 of 70 weren't won (queen
