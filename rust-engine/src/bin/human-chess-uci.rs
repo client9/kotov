@@ -3,7 +3,7 @@ use std::{
     fmt::Write as _,
     io::{self, BufRead, Write},
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
@@ -18,7 +18,9 @@ use human_chess::{
     game::Game,
     notation::uci,
     positional::Weights,
-    search::{Analysis, DEFAULT_DEPTH, Extras, Options, Ply, RankedMove, analyze_with, mate_in},
+    search::{
+        Analysis, DEFAULT_DEPTH, Extras, Memory, Options, Ply, RankedMove, analyze_with, mate_in,
+    },
 };
 use shakmaty::{Color, Move, Position, uci::UciMove};
 
@@ -124,6 +126,10 @@ struct Engine {
     /// Search switches set by the `Set` option (`NAME=VALUE,NAME=VALUE`; for tuning and
     /// experiments), applied over the mode's settings at each `go`.
     overrides: Vec<(String, serde_json::Value)>,
+    /// What the game's searches learned (play mode), replaced by an empty one for a new game or
+    /// new settings. A search holds the lock until it ends, so the next one waits for a
+    /// stopped one, which ends within a few nodes.
+    memory: Arc<Mutex<Memory>>,
     full_depth_times: VecDeque<Duration>,
     next_id: u64,
     active: Option<Job>,
@@ -139,6 +145,7 @@ impl Default for Engine {
             explain: false,
             depth: DEFAULT_DEPTH,
             overrides: Vec::new(),
+            memory: Arc::default(),
             full_depth_times: VecDeque::new(),
             next_id: 0,
             active: None,
@@ -253,6 +260,7 @@ impl Engine {
             ["ucinewgame"] => {
                 self.stop(out)?;
                 self.game = Game::default();
+                self.memory = Arc::default();
             }
             ["setoption", "name", name, "value", value] => {
                 if let Some(problem) = self.option(name, value) {
@@ -305,6 +313,7 @@ impl Engine {
             "explain" => {
                 if let Ok(enabled) = value.parse() {
                     self.explain = enabled;
+                    self.memory = Arc::default();
                 }
             }
             "set" => return self.set_overrides(&value).err(),
@@ -341,6 +350,7 @@ impl Engine {
             overrides.push((name, value));
         }
         self.overrides = overrides;
+        self.memory = Arc::default();
         Ok(())
     }
 
@@ -462,7 +472,10 @@ impl Engine {
         let weighted = self.weighted;
         let explain_move = self.explain;
         let sender = sender.clone();
+        let memory = Arc::clone(&self.memory);
         thread::spawn(move || {
+            // A search that panicked leaves a memory that is still sound.
+            let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
             let cancelled =
                 || stop.load(Ordering::Relaxed) || deadline.is_some_and(|t| Instant::now() >= t);
             let time_up = || decide_by.is_some_and(|t| Instant::now() >= t);
@@ -488,6 +501,7 @@ impl Engine {
                 cancelled: Some(&cancelled),
                 time_up: decide_by.is_some().then_some(&time_up),
                 on_depth: Some(&mut on_depth),
+                memory: Some(&mut memory),
             };
             let result = analyze_with(&game, weights, options, extras);
             let Ok(analysis) = result else {
@@ -671,6 +685,24 @@ mod tests {
                 ("AB_NULL_BASE".to_owned(), serde_json::json!(3)),
             ]
         );
+    }
+
+    #[test]
+    fn memory_lasts_until_a_new_game_or_new_settings() {
+        let (sender, _events) = mpsc::channel();
+        let mut engine = Engine::default();
+        for (command, keeps) in [
+            ("position startpos moves e2e4", true),
+            ("stop", true),
+            ("setoption name Book value false", true),
+            ("setoption name Set value AB_NULL_STEP=116", false),
+            ("setoption name Explain value true", false),
+            ("ucinewgame", false),
+        ] {
+            let before = Arc::clone(&engine.memory);
+            engine.command(command, &sender, &mut Vec::new()).unwrap();
+            assert_eq!(Arc::ptr_eq(&before, &engine.memory), keeps, "{command}");
+        }
     }
 
     #[test]

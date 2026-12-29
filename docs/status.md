@@ -1610,3 +1610,94 @@ equal the prototype's on all 240,986 positions.
   noise. No blind comparison and no set F run. The code stays on branch `king-attack-terms`.
 - Tests: the same 8 Rust tests fail as with the king attack terms alone. The Bf6 position in
   play mode: Bf6 at 50k-200k and 800k nodes, c4 at 400k.
+
+### 2026-12-28: Where the search falls behind Stockfish 11: memory between moves, and later returns
+
+A measurement, no engine change. Scripts and data: `data/cache/search_measure_20261228/`. Counters
+were added to scratch copies of both engines; neither changed its search (same moves and
+statistics as our build on 15 positions; Stockfish 11's `bench` count identical).
+
+- **Nodes per depth, now** (300 set C positions, play mode at 2M nodes; median nodes to complete
+  depth 7 / 10 / 13): ours 16,250 / 98,588 / 421,450, Stockfish 11 3,430 / 23,802 / 125,356. We
+  need 3.4 to 4.7 times its nodes, and the ratio doesn't grow with depth.
+- **Tactics aren't most of the gap** (600 puzzles rated 2200+, outside our benchmark sets). At
+  equal depth we solve more (depth 10: ours 91%, Stockfish 11 84%, Clockwork 71%). By nodes:
+
+  | nodes | 20k | 50k | 100k | 200k | 400k | 800k |
+  |---|---|---|---|---|---|---|
+  | ours | 80.7% | 86.3% | 88.7% | 91.7% | 93.5% | 95.2% |
+  | Stockfish 11 | 82.8% | 87.3% | 92.3% | 95.3% | 96.8% | 97.7% |
+  | Clockwork | 72.7% | 78.5% | 84.8% | 88.8% | 93.5% | 95.5% |
+
+- **Move quality on isolated positions** (set D's first 2,500, each searched from an empty table):
+
+  | | all | middlegame | late | endgame | 20+ |
+  |---|---|---|---|---|---|
+  | ours, 144k | 1.58 | 1.90 | 1.34 | 1.19 | 18 |
+  | ours, 576k | 1.26 | 1.61 | 1.00 | 0.78 | 9 |
+  | ours, 2.2M | 1.14 | 1.51 | 0.81 | 0.74 | 6 |
+  | Stockfish 11, 16.6k | 2.28 | 2.88 | 2.05 | 1.07 | 48 |
+  | Stockfish 11, 44k | 1.65 | 2.19 | 1.28 | 0.85 | 24 |
+  | Stockfish 11, 150k | 1.09 | 1.42 | 0.84 | 0.65 | 9 |
+  | Clockwork, 65k | 1.60 | 2.12 | 1.30 | 0.74 | 26 |
+
+  - Our 144k equals Stockfish 11 at 44k (-0.06, 95% ±0.18): 3x its nodes, against 8.4x in games.
+    Our 2.2M equals it at about 150k (+0.05 ±0.12): about 15x, against 50x in games.
+  - Our returns shrink: 144k to 576k gains 0.33 (±0.13), 576k to 2.2M 0.12 (±0.09). Stockfish 11
+    gains 0.56 (±0.15) from 44k to 150k. What is left at 2.2M is mostly quiet middlegame moves
+    losing 5-20, not blunders.
+- **Memory between moves may explain part of the difference between positions and games** (built
+  and tested in the next entry: at most a small part). Our search
+  starts each move with an empty transposition table and history. Stockfish 11 and Clockwork keep
+  theirs (`play.py` never sends `ucinewgame` between moves). Along the match games, nodes to reach
+  the same depth, cleared / kept: Stockfish 11 1.86x at 16.6k and 1.99x at 44k, Clockwork 1.86x at
+  65k. A prototype that keeps ours (scratch copy, 991 and 338 moves): **1.64x at 140k, 1.66x at
+  1M**. That is depth, not yet play. Set D can't see it (isolated positions): it needs games.
+- **Where nodes go by remaining depth** (160 positions, 600k each): a node with depth 8 left costs
+  us 320 nodes, Stockfish 11 65. At nodes that search moves (depths 4-7) we try 7 to 10, it 3 to
+  4; the excess is late quiet moves. Its late moves are reduced by about one ply more and searched
+  again 5 to 10 times as often (2-4% against 0.3-0.5%); it extended 461,000 singular moves.
+- **Existing switches don't close that:** `AB_PRUNE_DEPTH=6` (alone or with `AB_FUT_DEPTH=6`) and
+  `AB_RFP_DEPTH=6` change nodes per depth by 0-6%. With `AB_IMPROVING` and depth 8 it takes 36% fewer
+  nodes, but `AB_IMPROVING` was already neutral in games (2026-12-21).
+
+### 2026-12-28: Search memory kept between moves (`AB_KEEP`): deeper, but not clearly better
+
+With `AB_KEEP=true` the UCI engine keeps the transposition table and the
+move-ordering scores (`search::Memory`) for the whole game; a new game or a changed setting
+empties them. When a search starts with more than 2M entries, those the last search didn't use
+are dropped. History scores are divided by 8 between moves.
+
+- **Depth at equal nodes:** 11.19 -> 11.77 at 144k and 14.42 -> 15.18 at 576k (571 moves each). Time
+  per node unchanged at 576k (0.733 / 0.732 us), so equal nodes are equal time.
+- **Variants, all within noise:** history kept whole, halved or divided by 8 (cleared was slightly
+  behind); a deeper entry protected from a shallower one by a margin of 2, 4 or 6 plies.
+- **Self-play at 50k** (`data/played/selfplay-20261228-keep`): +89 Elo (+55 .. +126), 115 pairs,
+  stopped by the SPRT.
+- **Stockfish 11 at fixed nodes** (`data/played/sf11fixed-keep-20261228`, 576k against 27k, 1,000
+  games): 428-338-234, 59.7%. Paired with `sf11fixed-probcut-20261221` (12 of 12 games replayed
+  identically with `AB_KEEP=false`, so it is the baseline): better 332, worse 299, same 369;
+  **t +1.08, +13 Elo (-11 .. +38)**. Endgame moves losing 20+ rose from 61 to 103 (t +2.1; 11 of
+  them in one game).
+- **New test, set D with a history** (`data/cache/keep_memory_20261228/replay.py`, `report.py`): our
+  moves in the 320 games of `sf11nodes-20261217-120+1` chosen again with the memory off and on,
+  each game replayed from its start, the moves that differ judged by Stockfish 19 (1M nodes).
+  16,561 moves at 576k, 4,630 changed; standard errors by game:
+
+  | | loss change | t (+ is better) | 20+ off / on |
+  |---|---|---|---|
+  | all | -0.029 | +1.24 | 72 / 61 |
+  | middlegame | -0.048 | +1.38 | 41 / 30 |
+  | late middlegame | -0.032 | +0.72 | 16 / 15 |
+  | endgame | +0.019 | -0.52 | 15 / 16 |
+
+- **Verdict: doesn't meet the rule** (t 2 in neither test), so `AB_KEEP` is off by default and the
+  switch stays (decided by the user). The rise in endgame blunders didn't
+  repeat. Both tests lean the same way, so there may be a small gain; the match excludes one
+  above about 40 Elo.
+- **What it teaches:** 1.65x fewer nodes to the same depth would be worth about 60 Elo if that depth
+  were as good as searched depth (a doubling is worth about 80 against Stockfish 11). It isn't:
+  **depth reached isn't a measure of strength across a change to the table.** Self-play exaggerated
+  again. Most of the difference between positions (3x) and games (8.4x) is still unexplained: it is
+  worth about 120 Elo, the memory at most about 40.
+- 12 games at 10 s + 0.1 s (`data/played/clock-check-keep-20261228`): no losses on time.

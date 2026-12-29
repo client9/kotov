@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod alphabeta;
+pub use alphabeta::Memory;
 
 pub const DEFAULT_DEPTH: u8 = 4;
 pub const EXTENSIONS: u8 = 4;
@@ -197,6 +198,10 @@ pub struct Options {
     pub ab_probcut: bool,
     pub ab_probcut_margin: i32,
     pub ab_probcut_depth: u8,
+    /// Use `Extras::memory`, when the caller has one: the search starts from what the game's
+    /// earlier searches learned. Its result then depends on them. Off in both modes: it searches
+    /// deeper, but didn't play clearly better (docs/status.md, 2026-12-28).
+    pub ab_keep: bool,
     /// Singular extensions: from depth `ab_se_depth`, when the table's move has a lower bound
     /// searched at least depth - 3, the other moves are searched at half depth against that
     /// score less `ab_se_margin` per ply. If none reaches it, the table's move is extended a
@@ -292,6 +297,7 @@ impl Default for Options {
             ab_probcut: false,
             ab_probcut_margin: 100,
             ab_probcut_depth: 5,
+            ab_keep: false,
             ab_singular: false,
             ab_se_margin: 2,
             ab_se_depth: 6,
@@ -410,6 +416,7 @@ switches! {
     "AB_PROBCUT" => ab_probcut: flag,
     "AB_PROBCUT_MARGIN" => ab_probcut_margin: int,
     "AB_PROBCUT_DEPTH" => ab_probcut_depth: small,
+    "AB_KEEP" => ab_keep: flag,
     "AB_SINGULAR" => ab_singular: flag,
     "AB_SE_MARGIN" => ab_se_margin: int,
     "AB_SE_DEPTH" => ab_se_depth: small,
@@ -882,6 +889,9 @@ pub struct Extras<'a> {
     pub time_up: Option<&'a dyn Fn() -> bool>,
     /// Called with the ranked moves after each completed depth.
     pub on_depth: Option<&'a mut OnDepth<'a>>,
+    /// Alpha-beta with `ab_keep`: what earlier searches of the same game learned, updated by
+    /// this one (also when it is cancelled). Without it a search starts from nothing.
+    pub memory: Option<&'a mut Memory>,
 }
 
 /// A callback with the depth just completed and the moves ranked at that depth.
@@ -930,6 +940,7 @@ pub fn analyze_with(
         cancelled,
         time_up: _,
         mut on_depth,
+        memory: _,
     } = extras;
     let cancelled = cancelled.unwrap_or(&never);
     let depth = options.depth.max(1);

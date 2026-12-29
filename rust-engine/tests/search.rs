@@ -4,7 +4,7 @@ use human_chess::{
     explain::{explain, explain_top_move},
     game::Game,
     positional::Weights,
-    search::{Evaluation, Extras, Options, Ply, SWITCHES, analyze, analyze_with},
+    search::{Evaluation, Extras, Memory, Options, Ply, SWITCHES, analyze, analyze_with},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -157,6 +157,42 @@ fn time_up_ends_the_decision_but_keeps_its_move() {
     let analysis = analyze_with(&game, &Weights::fitted(), options, extras).unwrap();
     assert_eq!(analysis.ranked.len(), 1);
     assert_eq!(deepest, 1);
+}
+
+#[test]
+fn ab_keep_uses_the_memory_of_earlier_searches() {
+    // The same position searched again to the same depth: with `ab_keep` much of it is found
+    // in the memory, without it the search is exactly as before. (On the next moves of a game the
+    // memory saves nodes on average, not in every position.)
+    let weights = Weights::fitted();
+    let game = Game::from_san_moves("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6").unwrap();
+    let options = Options {
+        ab_nodes: 0,
+        ab_depth: 8,
+        ab_explain: 0,
+        threat: false,
+        ..Options::default()
+    };
+    for keeps in [true, false] {
+        let options = Options {
+            ab_keep: keeps,
+            ..options.play_mode()
+        };
+        let mut memory = Memory::default();
+        let mut nodes = || {
+            let extras = Extras {
+                memory: Some(&mut memory),
+                ..Extras::default()
+            };
+            analyze_with(&game, &weights, options, extras).unwrap().nodes
+        };
+        let (first, second) = (nodes(), nodes());
+        if keeps {
+            assert!(second < first, "{first} {second}");
+        } else {
+            assert_eq!(second, first);
+        }
+    }
 }
 
 #[test]

@@ -47,6 +47,11 @@ held-out sets only after acceptance. Baselines: `data/cache/pos{d,f}_play4.json`
        on top of ProbCut. But on set D at 576k each took away part of ProbCut's gain
        (1.40 → 1.43 with improving, 1.46 with cut nodes), and the bundle of all four
        lost (1.50 against play mode's 1.46). Set F is unused for all of these.
+   - **Memory between moves: tested, not kept** (t 2 not reached; log of 2026-12-28): +13 Elo
+     (-11 .. +38) against Stockfish 11. The switch `AB_KEEP` stays, off by default.
+     `data/cache/keep_memory_20261228/replay.py` judges changes that need a game's history.
+   - **Next: why our returns shrink** (4x the nodes from 576k gains 0.12 win% on set D): search
+     or evaluation? A test: Stockfish 11's static evaluation in our search, for measuring only.
    - **Which measure to trust for search changes: partly settled (2026-12-21).** The fixed-node
      Stockfish 11 match (`bench_play.py --our-nodes 576000 --our-set ... --levels
      nodes:27000:data/cache/engines/stockfish11 --openings 500 --seed 31`, then

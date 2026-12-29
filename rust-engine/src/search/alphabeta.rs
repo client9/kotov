@@ -40,10 +40,16 @@ use crate::{
 
 /// No check extensions past this ply (keeps perpetual-check lines finite).
 const MAX_EXTENSION_PLY: i32 = 40;
-/// The transposition table's most entries (about 0.5 GB): a search without a node limit
-/// (`go infinite`, `go depth`) clears the table when it is full rather than growing without
-/// bound. Searches of up to tens of millions of nodes never reach it.
+/// The transposition table's most entries (about 0.5 GB): when it is full, a search drops the
+/// earlier searches' entries, or its own when there are too few of those (a search without
+/// a node limit), rather than growing without bound.
 const MAX_TABLE_ENTRIES: usize = 1 << 23;
+/// A kept table larger than this at the start of a search loses the entries the last search
+/// didn't use (about 0.1 GB; dropping them takes a few hundredths of a second).
+const KEPT_TABLE_ENTRIES: usize = 1 << 21;
+/// Kept history scores are divided by this before the next search, so that its own soon
+/// count more. The factor hardly matters (1, 2 and 8 reach the same depth).
+const KEPT_HISTORY: i32 = 8;
 /// The least an alternative is searched when the clock ended the decision.
 const MIN_ALTERNATIVE_NODES: u64 = 1_000;
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,20 +64,75 @@ struct Entry {
     depth: i32,
     score: i32,
     bound: Bound,
+    /// The last search that stored or used the entry (`Memory::search`).
+    search: u8,
     mv: Option<Move>,
 }
 
-struct AlphaBeta<'a> {
-    searcher: Searcher<'a>,
-    options: Options,
+/// What a search learns that the next one can use (`Extras::memory`): the transposition table
+/// and the move-ordering scores. Keep it for one game, one evaluation and one set of switches:
+/// the table's scores depend on them.
+#[derive(Default)]
+pub struct Memory {
     table: HashMap<Zobrist64, Entry>,
-    killers: Vec<[Option<Move>; 2]>,
     /// Quiet-move history by side to move, from-square and to-square.
     history: Vec<i32>,
     /// `AB_COUNTER`: the quiet move that last refuted each previous move (by its piece and
     /// destination), and the history of each quiet move after each previous move.
     counters: Vec<Option<Move>>,
     continuation: Vec<i32>,
+    /// The current search's number (wrapping).
+    search: u8,
+}
+
+impl Memory {
+    /// Prepares for the next search.
+    fn begin(&mut self, options: &Options) {
+        if self.table.len() > KEPT_TABLE_ENTRIES {
+            self.keep_current();
+        }
+        self.search = self.search.wrapping_add(1);
+        self.history.resize(2 * 64 * 64, 0);
+        if options.ab_counter {
+            self.counters.resize(PIECE_TO, None);
+            self.continuation.resize(PIECE_TO * PIECE_TO, 0);
+        }
+        for score in self.history.iter_mut().chain(&mut self.continuation) {
+            *score /= KEPT_HISTORY;
+        }
+    }
+
+    /// Drops the entries the current search neither stored nor used.
+    fn keep_current(&mut self) {
+        let current = self.search;
+        self.table.retain(|_, entry| entry.search == current);
+    }
+
+    /// The entry of a position, marked as used by the current search.
+    fn probe(&mut self, key: Zobrist64) -> Option<Entry> {
+        let current = self.search;
+        self.table.get_mut(&key).map(|entry| {
+            entry.search = current;
+            *entry
+        })
+    }
+
+    fn store(&mut self, key: Zobrist64, entry: Entry) {
+        if self.table.len() >= MAX_TABLE_ENTRIES && !self.table.contains_key(&key) {
+            self.keep_current();
+            if self.table.len() > MAX_TABLE_ENTRIES / 2 {
+                self.table.clear();
+            }
+        }
+        self.table.insert(key, entry);
+    }
+}
+
+struct AlphaBeta<'a> {
+    searcher: Searcher<'a>,
+    options: Options,
+    memory: &'a mut Memory,
+    killers: Vec<[Option<Move>; 2]>,
     /// The positions on the current line from the root (`None` after a null move: a
     /// repetition can't reach across it).
     path: Vec<Option<Zobrist64>>,
@@ -135,23 +196,13 @@ fn has_pieces(position: &Chess) -> bool {
 }
 
 impl<'a> AlphaBeta<'a> {
-    fn new(searcher: Searcher<'a>, options: Options) -> Self {
+    fn new(searcher: Searcher<'a>, options: Options, memory: &'a mut Memory) -> Self {
+        memory.begin(&options);
         Self {
             searcher,
             options,
-            table: HashMap::new(),
+            memory,
             killers: vec![[None; 2]; 256],
-            history: vec![0; 2 * 64 * 64],
-            counters: if options.ab_counter {
-                vec![None; PIECE_TO]
-            } else {
-                Vec::new()
-            },
-            continuation: if options.ab_counter {
-                vec![0; PIECE_TO * PIECE_TO]
-            } else {
-                Vec::new()
-            },
             path: Vec::new(),
             limit: u64::MAX,
             time_up: &never,
@@ -227,14 +278,14 @@ impl<'a> AlphaBeta<'a> {
         if let Some(index) = generated.iter().position(|&candidate| candidate == mv) {
             return 1_200_000 - 1_000 * index as i32;
         }
-        let history = self.history[Self::history_index(position, mv)];
+        let history = self.memory.history[Self::history_index(position, mv)];
         let Some(prev) = prev.filter(|_| self.options.ab_counter) else {
             return history.clamp(-1_000_000, 1_000_000);
         };
-        if self.counters[prev] == Some(mv) {
+        if self.memory.counters[prev] == Some(mv) {
             return 1_300_000;
         }
-        let follow = self.continuation[prev * PIECE_TO + piece_to(position, mv)];
+        let follow = self.memory.continuation[prev * PIECE_TO + piece_to(position, mv)];
         history.saturating_add(follow).clamp(-1_000_000, 1_000_000)
     }
 
@@ -255,15 +306,16 @@ impl<'a> AlphaBeta<'a> {
         // Saturating: an hours-long search must not wrap a score round to the other end.
         let bonus = depth * depth;
         let add = |score: &mut i32, change: i32| *score = score.saturating_add(change);
-        add(&mut self.history[Self::history_index(position, mv)], bonus);
+        add(&mut self.memory.history[Self::history_index(position, mv)], bonus);
         for &other in tried {
-            add(&mut self.history[Self::history_index(position, other)], -bonus);
+            add(&mut self.memory.history[Self::history_index(position, other)], -bonus);
         }
         if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
-            self.counters[prev] = Some(mv);
-            add(&mut self.continuation[prev * PIECE_TO + piece_to(position, mv)], bonus);
+            self.memory.counters[prev] = Some(mv);
+            add(&mut self.memory.continuation[prev * PIECE_TO + piece_to(position, mv)], bonus);
             for &other in tried {
-                add(&mut self.continuation[prev * PIECE_TO + piece_to(position, other)], -bonus);
+                let index = prev * PIECE_TO + piece_to(position, other);
+                add(&mut self.memory.continuation[index], -bonus);
             }
         }
     }
@@ -316,7 +368,7 @@ impl<'a> AlphaBeta<'a> {
         }
         self.stats.interior += 1;
 
-        let entry = self.table.get(&key).copied();
+        let entry = self.memory.probe(key);
         self.stats.table_probes += 1;
         self.stats.table_hits += u64::from(entry.is_some());
         if let Some(entry) = entry
@@ -574,10 +626,10 @@ impl<'a> AlphaBeta<'a> {
                         reduction(depth, index)
                     };
                     let history = if self.options.ab_lmr_history > 0 {
-                        let mut h = self.history[Self::history_index(position, mv)];
+                        let mut h = self.memory.history[Self::history_index(position, mv)];
                         if let Some(prev) = prev.filter(|_| self.options.ab_counter) {
                             h = h.saturating_add(
-                                self.continuation[prev * PIECE_TO + piece_to(position, mv)],
+                                self.memory.continuation[prev * PIECE_TO + piece_to(position, mv)],
                             );
                         }
                         (h / self.options.ab_lmr_history).clamp(-2, 2)
@@ -662,18 +714,14 @@ impl<'a> AlphaBeta<'a> {
             Bound::Upper
         };
         if excluded.is_none() {
-            if self.table.len() >= MAX_TABLE_ENTRIES && !self.table.contains_key(&key) {
-                self.table.clear();
-            }
-            self.table.insert(
-                key,
-                Entry {
-                    depth,
-                    score: to_table(line.score, ply),
-                    bound,
-                    mv: Some(mv),
-                },
-            );
+            let entry = Entry {
+                depth,
+                score: to_table(line.score, ply),
+                bound,
+                search: self.memory.search,
+                mv: Some(mv),
+            };
+            self.memory.store(key, entry);
         }
         Ok(line)
     }
@@ -940,7 +988,10 @@ pub(super) fn analyze(
         cancelled,
         time_up,
         mut on_depth,
+        memory,
     } = extras;
+    let mut fresh = Memory::default();
+    let memory = memory.filter(|_| options.ab_keep).unwrap_or(&mut fresh);
     let cancelled = cancelled.unwrap_or(&never);
     let position = game.position();
     let game_over = game.is_game_over();
@@ -966,7 +1017,8 @@ pub(super) fn analyze(
         }
     }
 
-    let mut search = AlphaBeta::new(Searcher::new(game, weights, options, cancelled), options);
+    let searcher = Searcher::new(game, weights, options, cancelled);
+    let mut search = AlphaBeta::new(searcher, options, memory);
     search.searcher.check_cancelled()?;
     let mut threat = if options.threat && !game_over {
         find_threat(game, weights, options, cancelled)?
@@ -1126,4 +1178,35 @@ pub(super) fn analyze(
         book: book_result,
         stats,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_drops_what_the_last_search_did_not_use() {
+        let entry = |memory: &Memory| Entry {
+            depth: 1,
+            score: 0,
+            bound: Bound::Exact,
+            search: memory.search,
+            mv: None,
+        };
+        let options = Options::default().play_mode();
+        let mut memory = Memory::default();
+        memory.begin(&options);
+        for key in 0..3 {
+            memory.store(Zobrist64(key), entry(&memory));
+        }
+        memory.history[0] = 80;
+        memory.begin(&options);
+        assert_eq!(memory.history[0], 80 / KEPT_HISTORY);
+        assert!(memory.probe(Zobrist64(1)).is_some());
+        memory.store(Zobrist64(3), entry(&memory));
+        memory.keep_current();
+        let mut kept: Vec<u64> = memory.table.keys().map(|key| key.0).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [1, 3]);
+    }
 }
